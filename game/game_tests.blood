@@ -348,6 +348,12 @@ test "a card says what will happen" {
     assert next.lessons == ["+2% flight speed", "pierces 1 more"]
     assert next.wakes == [.BoneHalo]
     assert b.card(.Gift(.Ricochet)).nears.len() == 1
+    // The bond that is closest comes first, wherever it stands in the list.
+    let c = Build.new()
+    for _ in 0..2 { c.raise(.Weapon(.Storm)) }
+    for _ in 0..4 { c.raise(.Weapon(.Ravens)) }
+    let stake = c.card(.Weapon(.Stake))
+    assert stake.nears.len() == 2 && stake.nears[0].0 == .WildHunt && stake.nears[1].0 == .LightningRod
     // Every card there can ever be has something to say.
     for t in all_things() {
         let c = Build.new()

@@ -140,7 +140,7 @@ pub fn Bond.does(b: Bond) -> str {
         .BoneHalo => "Every skull throws a dagger too."
         .Gaze => "Every skull casts a thin ray."
         .Phoenix => "Ravens leave fire where they strike."
-        .Thunderbirds => "Ravens call down lightning, and every ninth brings the hammer."
+        .Thunderbirds => "Ravens call down lightning, every ninth a hammer blow."
         .WinterToll => "The bell's ring freezes and throws ice."
         .Hellfume => "What burns in the miasma explodes."
         .ThousandCuts => "Every sweep flings daggers."
@@ -148,7 +148,7 @@ pub fn Bond.does(b: Bond) -> str {
         .LightningRod => "Stakes call lightning into the staked."
         .FrostGraves => "Graves burst into ice."
         .Gravemist => "Graves leave clouds of poison."
-        .WildHunt => "The whole flock dives on what you stake, and strikes twice as many foes."
+        .WildHunt => "The flock dives on what you stake, and strikes twice as many foes."
         .Prism => "The ray splits at the first foe."
         .Serpent => "The ray bends from foe to foe."
         .KnifeStorm => "Every fifth throw goes all around."
@@ -286,6 +286,8 @@ pub fn Build.card(b: Build, t: Thing) -> Card {
         if b.bound(x) { continue }
         if after.bound(x) { wakes.push(x) } else if b.level(mate) > 0 { nears.push((x, mate, b.level(mate))) }
     }
+    // The closest first, by how far its other half has come: a card may have room for only that.
+    nears.sort_by_key { x => -std.num.min(x.2, BOND_LEVEL) }
     let gains: Vec<str> = []
     let does = match t {
         .Weapon(w) => {

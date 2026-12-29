@@ -75,7 +75,7 @@
 .enter input::placeholder { color: #8a7a94; }
 .best { color: var(--gold); }
 
-.choice { display: grid; justify-items: center; gap: calc(6 * var(--px)); text-shadow: var(--px) var(--px) 0 var(--ink); max-width: 100%; max-height: 100%; overflow-y: auto; scrollbar-width: none; pointer-events: auto; padding: calc(3 * var(--px)); box-sizing: border-box; }
+.choice { display: grid; justify-items: center; gap: calc(4 * var(--px)); text-shadow: var(--px) var(--px) 0 var(--ink); max-width: 100%; max-height: 100%; overflow-y: auto; scrollbar-width: none; pointer-events: auto; padding: calc(3 * var(--px)); box-sizing: border-box; }
 /* How long the dead keep away while others play on. */
 #guard { display: none; } #guard.on { display: flex; align-items: center; gap: calc(5 * var(--px)); padding: calc(3 * var(--px)) calc(5 * var(--px)); background: var(--panel); box-shadow: 0 0 0 var(--px) #bfe4ff; text-shadow: none; }
 #guard-says { color: #bfe4ff !important; min-width: calc(48 * var(--px)); white-space: nowrap; }
@@ -94,7 +94,7 @@
 .pips .on { background: #a81824; } .gift .pips .on { background: #a8702a; }
 .pips .new { background: var(--gold); animation: blink .7s steps(2) infinite; }
 @keyframes blink { 50% { background: #fff3c8; } }
-.card .body { display: grid; gap: calc(4 * var(--px)); align-content: start; }
+.card .body { display: grid; gap: calc(3 * var(--px)); align-content: start; }
 .card p { color: var(--pale); }
 .card li { margin-bottom: calc(1.5 * var(--px)); }
 .card .gains li { color: var(--bright); } .card .gains li::before { content: ''; display: inline-block; width: calc(2 * var(--px)); height: calc(2 * var(--px)); margin: 0 calc(3 * var(--px)) calc(2 * var(--px)) 0; background: var(--red); }
@@ -163,9 +163,8 @@
 /* Upright or narrow: the cards lie one below the other. */
 @media (max-aspect-ratio: 1/1) {
   .title { font-size: calc(var(--title) * .75); }
-  .cards { flex-direction: column; width: 92vw; gap: calc(5 * var(--px)); }
+  .cards { flex-direction: column; width: 92vw; gap: calc(3 * var(--px)); }
   .card { width: 100%; max-width: none; min-height: 0; }
-  .card .body { gap: calc(3 * var(--px)); }
   .card .gains, .card .lessons { display: flex; flex-wrap: wrap; column-gap: calc(6 * var(--px)); }
   .choice .keys { display: none; }
   #bosses { left: 8%; right: 20%; }

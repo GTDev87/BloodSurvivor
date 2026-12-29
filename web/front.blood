@@ -217,12 +217,13 @@ priv fn App.cards(mut a: App) needs { Page } {
             out.push("</ul>")
         }
         for b in c.wakes { out.push("<div class='bond wakes'>${a.icon(.Seal, b.tag())}<div><b>Awakens ${b.title()}</b><span>${b.does()}</span></div></div>") }
-        // Only the two that are closest: more nobody reads in a fight.
+        // Only two, or one beside something new or awakening: more nobody reads in a fight, and the card must not be taller than the view.
+        let most: u64 = if c.does.len() > 0 || c.wakes.len() > 0 { 1 } else { 2 }
         let shown: u64 = 0
         for (b, mate, level) in c.nears {
-            if shown == 2 || (c.wakes.len() > 0 && shown == 1) { break }
+            if shown == most { break }
             shown += 1
-            out.push("<div class='bond'>${a.icon(.Seal, b.tag())}<div><b>Towards ${b.title()}</b><span class='does'>${b.does()}</span><span>${mate.title()} ${std.num.min(level, game.BOND_LEVEL)}/${game.BOND_LEVEL}, this ${std.num.min(c.level, game.BOND_LEVEL)}/${game.BOND_LEVEL}</span></div></div>")
+            out.push("<div class='bond'>${a.icon(.Seal, b.tag())}<div><b>Towards ${b.title()}</b>${if shown == 1 && c.wakes.len() == 0 { "<span class='does'>${b.does()}</span>" } else { "" }}<span>${mate.title()} ${std.num.min(level, game.BOND_LEVEL)}/${game.BOND_LEVEL}, this ${std.num.min(c.level, game.BOND_LEVEL)}/${game.BOND_LEVEL}</span></div></div>")
         }
         out.push("</div></button>")
     }
