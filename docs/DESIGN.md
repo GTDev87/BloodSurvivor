@@ -1,0 +1,135 @@
+# BloodSurvivor
+
+A 2D pixel-art survival game for the browser, for everyone who has the page open at once. You walk; everything else attacks by itself. The dead come from all sides, and every level you choose one of three cards.
+
+What sets it apart: **nothing you take stands alone.** Weapons and gifts compound, as items do in The Binding of Isaac.
+
+## How things compound
+
+1. **Lessons.** Every weapon teaches all others something, more with every level: own the Pyre and your ravens, blades and bells burn too. Gifts do the same without attacking. All of it is one pool (`game.Traits`) that every attack reads, in its own way: "twin souls" is one more dagger, one more ray, one more raven.
+2. **Reactions.** Marks on a foe meet: burn on chill bursts into steam, burn on venom explodes, a heavy blow shatters ice.
+3. **Bonds.** Twenty-five pairs awaken by themselves when both halves are at level 3, and change what a weapon *does*. Those that are awake stay in sight below the weapons and gifts, and a card that leads towards one says what it would do.
+4. **Awakening.** At level 10, the last, a weapon turns into its final form.
+
+Hits caused by other hits are weaker and pass less on (`proc`), so chains are long but end.
+
+Six weapons and six gifts fit into a run, ten levels each. When all are full, a level heals instead.
+
+## Weapons (order of `game.Weapon` and of the icons)
+
+| | Name | Attack | Teaches all attacks |
+|---|---|---|---|
+| Fang | Bone Fangs | daggers at the nearest foe | pierce |
+| Stake | Heartstaker | a heavy stake at the strongest foe near you | mark: marked foes take more from everything |
+| Reaper | Red Reaper | a scythe sweeps around you | bleed |
+| Pyre | Pyre Flask | bottles that leave burning ground | burn |
+| Rime | Rime Nova | a ring of ice splinters | chill, then freeze |
+| Storm | Storm Rod | lightning from the sky | chain: hits leap to neighbours |
+| Skulls | Grinning Skulls | skulls circle you | size and duration |
+| Ravens | Murder of Ravens | ravens hunt from foe to foe and return | homing |
+| Ray | Crimson Ray | a ray of blood through everything | critical hits |
+| Bell | Grave Bell | a ring of sound pushes the dead back | echo: attacks repeat |
+| Miasma | Miasma Censer | poison cloud around you | venom |
+| Graves | Restless Graves | graves that burst under the dead | blasts: the slain explode |
+
+## Gifts (order of `game.Gift`, icons follow the weapons)
+
+Might (Black Blood: damage), Frenzy (haste), Twins (Twin Souls: more of everything), Swell (size), Splinter (hits split), Ricochet (bounces), Volatile (Volatile Blood: the slain explode), Thirst (heals from damage), Cruelty (critical), Eye (Hunter's Eye: homing and speed), Heart (Iron Heart: life, armour), Stride (Swift Boots), Lodestone (reach and learning), Catalyst (marks stronger, reactions greater)
+
+## Bonds (order of `game.Bond` and of the seals)
+
+| Bond | Of | What happens |
+|---|---|---|
+| Tesla Crown | Storm + Skulls | every storm also leaps from each skull |
+| Bone Halo | Fang + Skulls | every skull throws a dagger too |
+| Gaze of the Dead | Ray + Skulls | every skull casts a thin ray |
+| Phoenix | Ravens + Pyre | ravens leave fire where they strike |
+| Old Norse God (`Thunderbirds`) | Ravens + Storm | a raven's strike calls lightning, and every ninth raven that finds its prey brings the hammer: one great bolt |
+| Winter Toll | Bell + Rime | the bell's ring freezes and throws ice |
+| Hellfume | Miasma + Pyre | what burns in the miasma explodes |
+| Thousand Cuts | Reaper + Fang | every sweep flings daggers |
+| Doom Knell | Reaper + Bell | the reaped toll a small bell |
+| Lightning Rod | Stake + Storm | stakes call lightning into the staked |
+| Frost Graves | Graves + Rime | graves burst into ice |
+| Gravemist | Graves + Miasma | graves leave poison clouds |
+| Wild Hunt | Ravens + Stake | a stake that hits calls the whole flock: they leave their rest, dive on the staked and strike twice as many foes from there |
+| Prism | Ray + Splinter | the ray splits at the first foe |
+| Serpent | Ray + Eye | the ray bends from foe to foe |
+| Knife Storm | Fang + Twins | every fifth throw goes all around |
+| Crimson Harvest | Reaper + Thirst | reaped foes heal and widen the next sweep |
+| Corpsefire | Pyre + Volatile | exploding dead leave fire |
+| Carrion | Ravens + Volatile | ravens explode when they strike |
+| Executioner | Stake + Cruelty | stakes slay the weakened outright |
+| Plague | Miasma + Volatile | the venom of the slain leaps on |
+| Pinball | Skulls + Ricochet | skulls knock bouncing bones out of foes |
+| Quickening | Bell + Frenzy | every toll hastens all other weapons |
+| Wildfire | Pyre + Catalyst | fire spreads from foe to foe |
+| Undertow | Graves + Lodestone | graves pull the dead in before they burst |
+
+## Upgrades you can feel
+
+Every level of a weapon is a step of its own (`game/weapons.blood`): more **damage**, more **distance** (how far daggers fly, how wide the scythe and the bell reach, how far the storm and the ravens strike), one more dagger, less rest. The card says which, in numbers: "+20 distance, now 190".
+
+The ravens strike more foes in one hunt as they rise: 2 at first, 7 at level 9, 14 at level 10. That is what lets them keep up with a crowd; against a single foe they are among the best from the start, so they do not get more damage for it.
+
+## The dead
+
+Thirteen kinds, each with its own **health**, speed, harm and habit (`game/kinds.blood`); later in the night all have more.
+
+| Kind | Health | |
+|---|---|---|
+| Shambler, Bride | 10, 15 | the crowd |
+| Runner | 12 | twice as fast |
+| Crawler | 26 | low and slow, comes in packs |
+| Spitter | 22 | keeps its distance and spits acid |
+| Wraith | 32 | walks through graves and trees |
+| Howler | 46 | hastens those around it |
+| Bloater | 58 | bursts into poison |
+| Knight | 62 | armour takes four off every blow |
+| Brute | 150 | hardly to be pushed back |
+| Digger, Choir, Countess | 2400, 14000, 60000 | the bosses, at 5, 10 and 15 minutes; more for every further hunter. A fight takes about half a minute |
+
+Now and then one comes as an elite: larger, glowing, seven times the health, and it leaves a chest.
+
+## One world for everyone
+
+All who have the page open are in the same graveyard on the same night. There are no rooms and no limit: whoever opens the page watches at once, and walks in with one click.
+
+- **Together.** Every hunter draws a crowd of their own. Spilt blood (experience) goes to all who stand near, so nobody has to race for it, and those behind the others learn faster. Where hunters stand together, the dead that come are stronger. In the first minutes it is the other way round: there they share one crowd, and the dead hit less hard, because nobody has a build yet and the night does not wait for whoever reads their cards. By minute 6.5 the full rule holds. Whoever is alone is spared a little all night: nobody can lift them up.
+- **Late?** Whoever comes in the middle of a night gets levels to choose at once, or lets fate choose.
+- **Choosing.** The night goes on while you choose. For four seconds, which a bar above the cards counts down, nothing can harm you and the dead do not come for you: they turn to somebody else close by or stray about. It ends with the four seconds or with the last card, whichever comes first. Several cards in a row share the same four seconds, so nobody can hide behind saved levels; the next level begins new ones. For latecomers they begin with the first weapon. If everyone in the world is choosing or has paused, the world waits: alone it plays like a single-player game.
+- **Fallen.** Stand beside a fallen friend for three seconds and they rise; after twenty seconds they rise by themselves beside someone who still stands. The night is lost only when all have fallen.
+- **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the next night begins, for all, at level one.
+
+## What nobody expects
+
+Everything in this game teaches one thing: the dead come for you, and you walk away from them. So twice a night, for 24 seconds, they do not (`game/ball.blood`). **Do not tell people about it.** The README is silent, the achievement is a secret, and it is worth most to whoever has no idea.
+
+- **When.** First between 95 and 125 seconds into the night, when one has just understood how the game goes, then once more between 430 and 500 seconds. Never with a boss about, nor in the 28 seconds before one comes, nor while somebody there is choosing cards.
+- **What happens.** The music runs down as if somebody had pulled the plug, the dead stop in the middle of a step, the weapons rest. Two seconds of nothing. Then a single one of them, in a light of its own, begins to tap a foot. The others join in and look for their places, more come out of the ground until there are rows, every row of one kind, a ball of mirrors comes down, and all of them dance: sixteen figures of two beats, left, right, up or down.
+- **What one does.** There is nothing but the way one walks, and now that is the dance: walk where they go. An arrow says which way, a smaller one what comes next, and it is generous: a quarter of a second of delay is allowed for, eight of thirty steps are enough, a diagonal counts for both its ways. Every right figure bursts some of them into coloured paper, more the longer the row, each a note higher.
+- **What it is worth.** Eight of sixteen, and all of them burst at the last note. Twelve leave a coffin and the achievement "Danse Macabre". All sixteen give back one's whole life and make one fast for twenty seconds. Nothing at all happens to whoever just stands there and watches: nobody can be hurt, and levels wait until it is over.
+- **Together** it is one ball for everyone close by, and what the best of them dances counts for all. Whoever runs away takes it along; whoever is far off notices nothing.
+- **It does not make the night harder.** Nobody comes to be slain meanwhile, but the night grows older, so everybody gets the blood they would have missed. Bots, which only ever hit a figure by chance, won 37% of 720 nights with it and 40% of 720 without; that much is chance.
+
+## Achievements
+
+162 of them in nine chapters: the night, the dead, bosses, weapons, abilities, bonds, finds, together, secrets. The book opens from the title, the pause and the end of a night; left and right turn its leaves. What comes during a night is announced at the lower left, one after the other, each with the sound `feat`, and listed again at the end. What comes while the book or the end is open is only heard, once for all.
+
+- **What they ask for** stands in one list (`game/feats.blood`): so much in all nights together, so much in one night, something at its last level, a bond awake. What the book says is worked out from that, so it cannot promise anything else. The numbers were measured with bots: a won night has about 12 000 slain, 60 levels, 3 bonds and 14 coffins.
+- **Who waits further into the night** is hinted at. Until one has seen a boss, the book shows its outline before a red moon and says when something comes, not what, with the time held out so far as the way there (`Goal.omen`, `Feat.road`). After that it counts how much of its life was gone at best, and the end of a lost night says how close one was.
+- **Fourteen secrets** have no name, no picture and no measure until they are found, only a riddle (`Goal.riddle`). With bots: "The Last Word", "The Last Drop" and "Cut Short" come in about one night of ten, "Spring Tide" in one of two; standing still and walking away nobody does by accident. Three of them only the page can know: the clock on the wall, the name, the open book.
+- **The server counts** (`game/tally.blood`), the browser remembers: there are no accounts, so whoever clears the browser's storage begins anew. A page that is loaded again in the middle of a night counts nothing twice.
+- **Only what one has done oneself.** Time passes only with a weapon in hand. A boss belongs to all who were out there for a minute, a dawn to all who were for five. The levels a latecomer is given do not count as risen.
+- Whoever changes what an achievement asks for makes a new one of it: it is kept under that name (`Goal.key`).
+
+## Pictures
+
+Pixel art, drawn as letters in `art/*.blood` in one palette (`art/palette.blood`), what there is and how large in `art/index.blood`. The world is shown at 1 pixel to a unit, about 270 units high, then enlarged by a whole number without smoothing. The pixels of every picture stay that large, but what moves does so by quarters of them, or it would jerk. The ground trembles only as much as the strongest thing that bursts, never as the sum of all.
+
+- Night in a graveyard. Light comes from the hunter's lantern, fire and spells: pictures are drawn in plain daylight colours, the game darkens them.
+- Dark outline (`0`, or a very dark tone of the thing itself) around everything that moves, so that it stands out from the ground. The ground itself is quiet and dark: low contrast, no outlines.
+- Light from the upper left. Three or four tones to a material, hue shifting to cold in the shade and to warm in the light. No dithering in small things, no single stray pixels, no blurry in-between tones, no "pillow" shading that follows the outline.
+- Silhouette first: every foe is known by its shape at a glance, in a crowd, at three times its size.
+- Glowing letters (`! @ # % & *`) only for what really shines: eyes, flames, spells.
+- Heads and hands a little too large. Exaggerate the pose.

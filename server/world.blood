@@ -1,0 +1,45 @@
+/// The world and its visitors: everything that is done with the hall.
+namespace server
+
+/// More than this waits for somebody: they are not spoken to until it is gone, and sent away if it is not in time.
+priv const CLOGGED: u64 = 64 * 1024
+priv const TO_UNCLOG: u64 = 15 * SECOND
+
+pub fn House.enter(mut h: House, slot: u64) {
+    // The clock stands while nobody is here.
+    if h.here == 0 {
+        h.hall.rest((h.now - h.left).to_f64() / SECOND.to_f64())
+        h.beat = Beat { from: h.now }
+    }
+    h.here += 1
+    h.callers[slot].phase = .Visiting(h.hall.enter())
+}
+
+pub fn House.leave(mut h: House, slot: u64) {
+    if h.callers[slot].phase is .Visiting(visitor) {
+        h.hall.leave(visitor)
+        h.here -= 1
+        h.left = h.now
+    }
+}
+
+/// One step of the world, and everybody is told of it.
+pub fn House.turn(mut h: House) needs { Lines } {
+    h.hall.step()
+    for slot in 0..h.callers.len() {
+        let .Visiting(visitor) = h.callers[slot].phase else { continue }
+        if h.callers[slot].waiting() > CLOGGED {
+            if h.callers[slot].clogged == 0 { h.callers[slot].clogged = h.now }
+            if h.now - h.callers[slot].clogged > TO_UNCLOG { h.drop(slot) }
+            continue
+        }
+        h.callers[slot].clogged = 0
+        for _ in 0..4u64 {
+            h.said.clear()
+            h.hall.speak(visitor, mut h.said)
+            if h.said.is_empty() { break }
+            wrap(mut h.callers[slot].tx, BINARY, h.said)
+        }
+        let _ = h.flush(slot)
+    }
+}

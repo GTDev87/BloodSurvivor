@@ -1,0 +1,295 @@
+/// What a hunter has done is counted right, and what is made of it.
+namespace game
+
+priv fn of(w: World, d: Deed) -> u64 { w.heroes[0].account()[d.place()] }
+
+test "no two achievements are the same, and each says what it asks for" {
+    let all = feats()
+    assert all.len() > 120
+    for i in 0..all.len() {
+        let f = all[i]
+        must(f.key.len() > 0 && std.text.split(f.key, " ").len() == 1 && std.text.split(f.key, "=").len() == 1, f.key)
+        must(f.title.len() > 0 && f.goal.does().len() > 10, f.key)
+        for k in 0..i { must(all[k].key != f.key && all[k].title != f.title && all[k].goal.does() != f.goal.does(), "${f.key}: ${f.title}") }
+    }
+    for c in Chapter.values() { must(all.any { f => f.chapter == c }, c.name()) }
+}
+
+test "whoever has done nothing has achieved nothing, and nothing is out of reach" {
+    let all = feats()
+    let r = Record.new()
+    assert r.weigh(all, Build.new(), Around {}).len() == 0
+    let b = Build.new()
+    for k in 0..Weapon.count() { b.weapons[k] = MAX_LEVEL }
+    for k in 0..Gift.count() { b.gifts[k] = MAX_LEVEL }
+    let much = Vec.filled<u64>(tallied(), 2000000000)
+    much[Deed.Falls.place()] = 0
+    assert !r.hear(much)
+    let around = Around { others: 40, hour: 0, name: " Van Helsing", reading: true }
+    let _ = r.weigh(all, b, around)
+    b.weapons = Vec.filled(Weapon.count(), 0)
+    b.weapons[0] = 1
+    much[Deed.Falls.place()] = 25
+    let _ = r.hear(much)
+    let _ = r.weigh(all, b, around)
+    much[Deed.Time.place()] = 59
+    let _ = r.hear(much)
+    let _ = r.weigh(all, b, around)
+    for f in all { must(r.has(f.key), f.key) }
+    // And nothing twice.
+    must(r.won.len() == all.len() && r.weigh(all, b, around).len() == 0, "${r.won.len()}")
+}
+
+test "the tally adds up and never shrinks" {
+    let w = arena([(.Weapon(.Fang), 6), (.Weapon(.Pyre), 5), (.Weapon(.Rime), 8), (.Weapon(.Miasma), 5), (.Gift(.Catalyst), 5)], 20, 40.0)
+    // No cards: they would stop the world.
+    w.heroes[0].traits.learning = 0.0
+    let last = w.heroes[0].account()
+    assert last.len() == tallied()
+    for s in 0..40 {
+        if s % 4 == 0 { ring(mut w, 20, 40.0) }
+        let _ = run(mut w, 1.0)
+        let now = w.heroes[0].account()
+        for i in 0..now.len() { must(now[i] >= last[i], "number $i after $s s") }
+        last = move now
+    }
+    let kinds: u64 = 0
+    for k in Kind.values() { kinds += last[k.place()] }
+    must(kinds > 50 && kinds == last[Deed.Slain.place()] && kinds == w.heroes[0].slain, "$kinds of ${w.heroes[0].slain}")
+    must(of(w, .Time) >= 39 && of(w, .Time) <= 40, "${of(w, .Time)} s")
+    assert of(w, .Steam) > 0 && of(w, .Bursts) > 0 && of(w, .Shatters) > 0
+    assert of(w, .Blow) > 0 && of(w, .Damage) >= of(w, .Blow)
+}
+
+test "a wound ends the time without one, but not the longest" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    let _ = run(mut w, 5.0)
+    w.foes.clear()
+    w.hurt(0, 5.0)
+    assert w.heroes[0].unhurt == 0.0 && of(w, .Unhurt) >= 4
+    let _ = run(mut w, 2.0)
+    assert w.heroes[0].unhurt < 2.1 && of(w, .Unhurt) >= 4
+}
+
+test "without a weapon no time passes" {
+    let w = World.new(5)
+    for _ in 0..2 { let _ = w.join("x") }
+    w.learn(1, .Weapon(.Fang))
+    w.heroes[1].offer.clear()
+    let _ = run(mut w, 5.0)
+    assert !w.asleep && w.heroes[0].out == 0.0 && w.heroes[1].out > 4.5
+}
+
+test "helping up counts for whoever helped, falling for whoever fell" {
+    let w = World.new(5)
+    for i in 0..3 {
+        let _ = w.join("x")
+        w.learn(i, .Weapon(.Bell))
+        w.heroes[i].offer.clear()
+        w.heroes[i].owed = 0
+        w.heroes[i].x = if i == 2 { 400.0 } else { 0.0 }
+        w.heroes[i].y = 0.0
+        w.heroes[i].life = 100000.0
+    }
+    w.hurt(0, 1000000.0)
+    let _ = run(mut w, RAISING + 0.5)
+    assert w.heroes[0].standing()
+    assert w.heroes[0].account()[Deed.Falls.place()] == 1 && w.heroes[0].account()[Deed.Raised.place()] == 0
+    assert w.heroes[1].account()[Deed.Raised.place()] == 1 && w.heroes[1].account()[Deed.Falls.place()] == 0
+    assert w.heroes[2].account()[Deed.Raised.place()] == 0
+}
+
+test "a boss and a dawn belong to all who were there, not to who has just come" {
+    let w = World.new(5)
+    for _ in 0..3 { let _ = w.join("x") }
+    w.heroes[0].out = 400.0
+    w.heroes[1].out = 100.0
+    w.heroes[2].out = 10.0
+    w.spawn(.Countess, 50.0, 0.0, false)
+    w.die(0, 2, .Fang, 0)
+    let (bosses, dawns) = ([1u64, 1, 0], [1u64, 0, 0])
+    for i in 0..3 { assert w.heroes[i].account()[Kind.Countess.place()] == bosses[i] && w.heroes[i].account()[Deed.Dawns.place()] == dawns[i] }
+}
+
+priv fn having(slain: u64, falls: u64) -> Vec<u64> {
+    let t = Vec.filled<u64>(tallied(), 0)
+    t[Deed.Slain.place()] = slain
+    t[Deed.Falls.place()] = falls
+    t
+}
+test "nights add up, and a page that is loaded again counts nothing twice" {
+    let slain = Deed.Slain.place()
+    let r = Record.new()
+    for n in [0u64, 10, 60] { assert !r.hear(having(n, 0)) }
+    // Loaded again in the middle of the night: the same hunter goes on.
+    let again = Record.read(r.write())
+    assert !again.hear(having(75, 1))
+    assert again.total[slain] == 75 && again.most[slain] == 75
+    // Another night begins with nothing.
+    assert again.hear(having(0, 0)) && !again.hear(having(30, 0))
+    assert again.total[slain] == 105 && again.most[slain] == 75 && again.total[Deed.Falls.place()] == 1
+    // A tally of another length is from a server that counts otherwise.
+    assert !again.hear([1, 2, 3]) && again.total[slain] == 105
+}
+
+test "a record is read back as it was, and nonsense does no harm" {
+    let r = Record.new()
+    let t: Vec<u64> = []
+    for i in 0..tallied() { t.push(i * 1000 + 1) }
+    let _ = r.hear(t)
+    let _ = r.weigh(feats(), Build.new(), Around { others: 3 })
+    let s = Record.read(r.write())
+    assert s.write() == r.write() && s.total == r.total && s.most == r.most && s.seen == r.seen && s.won == r.won && r.won.len() > 5
+    assert Record.read("").write() == ""
+    let odd = Record.read("slain=5/x/ slain=1/2 =3 nobody=1/2/3 = == slain=7/-1/99999999999999999999999 shambler=2/2/2  a a")
+    assert odd.total[Deed.Slain.place()] == 7 && odd.seen[Deed.Slain.place()] == 0 && odd.total[Kind.Shambler.place()] == 2 && odd.won == ["a"]
+}
+
+test "two pages of one browser lose nothing of each other" {
+    let (a, b) = (Record.new(), Record.new())
+    let _ = a.hear(having(100, 0))
+    let _ = b.hear(having(40, 3))
+    let _ = b.weigh(feats(), Build.new(), Around {})
+    a.join(b)
+    assert a.total[Deed.Slain.place()] == 100 && a.total[Deed.Falls.place()] == 3
+    assert a.has("ever-falls-1") && a.won.len() == b.won.len()
+    // What this page's own hunter had stays its own.
+    assert a.seen[Deed.Falls.place()] == 0
+}
+
+test "whoever has every bond has the achievement for all of them" {
+    let r = Record.new()
+    let all = feats()
+    for x in Bond.values() {
+        assert !r.has("all-bonds")
+        let b = Build.new()
+        let (one, other) = x.halves()
+        for _ in 0..BOND_LEVEL {
+            b.raise(one)
+            b.raise(other)
+        }
+        assert b.bound(x)
+        let _ = r.weigh(all, b, Around {})
+    }
+    assert r.has("all-bonds") && !r.has("all-weapons") && !r.has("bonds-3")
+}
+
+priv fn find(key: str) -> Feat {
+    let all = feats()
+    let i: u64 = 0
+    while i < all.len() && all[i].key != key { i += 1 }
+    must(i < all.len(), "no $key")
+    Feat { chapter: all[i].chapter, goal: all[i].goal, title: all[i].title.clone(), key: all[i].key.clone() }
+}
+
+test "the secrets keep theirs, and whoever has not seen a boss is only told that somebody waits" {
+    let all = feats()
+    let r = Record.new()
+    let secrets: u64 = 0
+    for f in all {
+        let says = f.says(r)
+        must(says.len() > 10 && !std.text.contains(says, f.title), f.key)
+        for g in all { must(g.key == f.key || g.says(r) != says || f.dark(r), f.key) }
+        if f.hidden(r) {
+            secrets += 1
+            must(says == f.goal.riddle() && says != f.goal.does(), f.key)
+        } else { must(f.goal.riddle().len() == 0 || !(f.chapter is .Secrets), f.key) }
+        for name in ["Digger", "Choir", "Countess"] { must(!std.text.contains(says, name), "${f.key}: $says") }
+    }
+    must(secrets == 14, "$secrets")
+    // Found, it says what it was.
+    let still = find("once-still-60")
+    r.won.push(still.key.clone())
+    assert !still.hidden(r) && still.says(r) == "Stand still for one minute while the night goes on."
+    // The way to a boss is the time held out so far.
+    let (digger, choir) = (find("once-faced_digger-1"), find("once-faced_choir-1"))
+    r.most[Deed.Time.place()] = 480
+    assert digger.road(r) == .Some((300, 300)) && choir.road(r) == .Some((480, 600))
+    r.most[Deed.FacedChoir.place()] = 1
+    assert choir.road(r) is .None && choir.says(r) == "Be there when the Choir comes." && find("slay-choir-1").says(r) == "Be there when the Choir falls."
+}
+
+test "the hints say when each boss comes" {
+    let r = Record.new()
+    for (k, word) in [(Kind.Digger, "Five"), (.Choir, "Ten"), (.Countess, "Fifteen")] {
+        let n = match word { "Five" => 5.0, "Ten" => 10.0, _ => 15.0 }
+        assert k.hour() == n * 60.0
+        must((feats().any { f => f.goal.boss() == .Some(k) && f.says(r).starts_with("$word minutes") }), word)
+    }
+}
+
+test "how far a boss was brought is counted for all who were there, and how it fell" {
+    let w = World.new(5)
+    for _ in 0..4 { let _ = w.join("x") }
+    for i in 0..4 { w.heroes[i].out = if i == 3 { 10.0 } else { 400.0 } }
+    w.clock = 640.0
+    w.spawn(.Choir, 50.0, 0.0, false)
+    w.count_faced()
+    let faced = Deed.FacedChoir.place()
+    for i in 0..4 { assert w.heroes[i].account()[faced] == if i == 3 { 0 } else { 1 } }
+    w.foes[0].life = w.foes[0].most * 0.4
+    w.count_faced()
+    assert w.heroes[0].account()[faced] == 60
+    // One is without a wound since it came, one has been struck, one lies on the ground.
+    w.heroes[0].unhurt = 50.0
+    w.heroes[1].unhurt = 20.0
+    w.heroes[2].unhurt = 50.0
+    w.heroes[2].fallen = 1.0
+    w.die(0, 0, .Fang, 0)
+    for i in 0..3 {
+        let t = w.heroes[i].account()
+        assert t[faced] == 100 && t[Deed.Swift.place()] == 0
+        assert t[Deed.Clean.place()] == if i == 0 { 1 } else { 0 }
+        assert t[Deed.Prone.place()] == if i == 2 { 1 } else { 0 }
+    }
+    assert w.heroes[3].account()[faced] == 0
+    // The next one falls almost at once.
+    w.clock = 905.0
+    w.spawn(.Countess, 50.0, 0.0, false)
+    w.die(w.foes.len() - 1, 1, .Fang, 0)
+    assert w.heroes[1].account()[Deed.Swift.place()] == 1 && w.heroes[3].account()[Deed.Swift.place()] == 0
+}
+
+test "standing still, walking away, a last drop, a great call, and the last word" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    w.heroes[0].traits.learning = 0.0
+    let _ = run(mut w, 4.0)
+    let still = of(w, .Still)
+    must(still >= 3 && of(w, .Far) == 0, "$still s")
+    w.heroes[0].x += PLOT * 30.0
+    w.heroes[0].walking = true
+    w.count_time(0)
+    assert w.heroes[0].still == 0.0 && of(w, .Still) == still && of(w, .Far) >= 29
+    w.finds.clear()
+    for j in 0..40 { w.put(.Gem, w.heroes[0].x + 100.0 + j.to_f64() * 10.0, w.heroes[0].y, 1.0) }
+    w.take(0, Find { id: 0, kind: .Magnet, x: 0.0, y: 0.0, worth: 0.0 })
+    must(of(w, .Haul) == 40, "${of(w, .Haul)}")
+    let bottle = Find { id: 0, kind: .Heart, x: 0.0, y: 0.0, worth: 0.0 }
+    w.heroes[0].life = w.heroes[0].traits.life * 0.5
+    w.take(0, bottle)
+    assert of(w, .Hearts) == 1 && of(w, .Brink) == 0
+    w.heroes[0].life = 3.0
+    w.take(0, bottle)
+    assert of(w, .Hearts) == 2 && of(w, .Brink) == 1
+    w.foes.clear()
+    w.spawn(.Shambler, 50.0, 0.0, false)
+    w.spawn(.Shambler, 60.0, 0.0, false)
+    w.die(0, 0, .Fang, 0)
+    assert of(w, .Late) == 0
+    w.heroes[0].fallen = 0.0
+    w.die(1, 0, .Fang, 0)
+    assert of(w, .Late) == 1
+}
+
+priv fn whims(name: str, hour: u64, reading: bool, time: u64) -> (bool, bool, bool) {
+    let r = Record.new()
+    let t = Vec.filled<u64>(tallied(), 0)
+    t[Deed.Time.place()] = time
+    let _ = r.hear(t)
+    let _ = r.weigh(feats(), Build.new(), Around { hour, name: name.clone(), reading })
+    (r.has("named"), r.has("midnight"), r.has("reading"))
+}
+test "a name the dead know, the hour, and a book at the wrong time" {
+    assert whims("Carmilla", 12, false, 5) == (true, false, false) && whims("Karl", 0, false, 59) == (false, false, false)
+    assert whims("", 0, true, 60) == (false, true, true) && whims("Dracula", 0, false, 0) == (false, false, false)
+}

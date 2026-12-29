@@ -1,0 +1,290 @@
+/// How the dead walk, each kind in its own way.
+namespace game
+
+/// Out of the way of the others, so that a crowd surrounds its prey instead of standing in one point.
+pub fn Grid.elbow(g: Grid, foes: Vec<Foe>, i: u64) -> (f64, f64) {
+    let (x, y, size) = (foes[i].x, foes[i].y, foes[i].size)
+    let px: f64 = 0.0
+    let py: f64 = 0.0
+    let seen: u64 = 0
+    let y1 = cell_of(y + size)
+    let x1 = cell_of(x + size)
+    let cy = cell_of(y - size)
+    while cy <= y1 {
+        let cx = cell_of(x - size)
+        while cx <= x1 {
+            let b = bucket_of(cx, cy).to_u64()
+            let end = g.start[b + 1].to_u64()
+            let k = g.start[b].to_u64()
+            while k < end && seen < 6 {
+                let j = g.items[k].to_u64()
+                k += 1
+                if j == i { continue }
+                let dx = x - foes[j].x
+                let dy = y - foes[j].y
+                let least = (size + foes[j].size) * 0.86
+                let d2 = dx * dx + dy * dy
+                if d2 >= least * least { continue }
+                seen += 1
+                // The heavier one gives way less.
+                let give = foes[j].size / (size + foes[j].size)
+                if d2 < 0.01 {
+                    px += if i > j { 1.0 } else { -1.0 }
+                    continue
+                }
+                let d = std.f64.sqrt(d2)
+                px += dx / d * (least - d) * give
+                py += dy / d * (least - d) * give
+            }
+            cx += 1
+        }
+        cy += 1
+    }
+    (px, py)
+}
+
+/// So far away the dead look for somebody else while their prey is choosing.
+priv const SCENT: f64 = 260.0
+
+pub fn World.move_foes(mut w: World) {
+    let standing: Vec<u64> = []
+    for h in 0..w.heroes.len() { if w.heroes[h].standing() && w.heroes[h].armed() { standing.push(h) } }
+    if standing.len() == 0 { for h in 0..w.heroes.len() { if w.heroes[h].standing() { standing.push(h) } } }
+    if standing.len() == 0 { return }
+    // Filled before the walk as well: the elbows need to know who stands beside whom.
+    w.grid.fill(w.foes)
+    for i in 0..w.foes.len() {
+        if w.ball.since > 0 && w.joins(i) {
+            let f = w.foes[i]
+            w.glide(mut f)
+            w.foes[i] = f
+            continue
+        }
+        let f = w.foes[i]
+        let turn = (w.ticks + f.id.to_u64()) % 12
+        if turn == 0 || w.heroes[f.after].sheltered() || !w.heroes[f.after].standing() || std.f64.hypot(w.heroes[f.after].x - f.x, w.heroes[f.after].y - f.y) > 620.0 {
+            let best = std.f64.MAX
+            for h in standing {
+                let dx = w.heroes[h].x - f.x
+                let dy = w.heroes[h].y - f.y
+                let d = dx * dx + dy * dy
+                if d < best {
+                    best = d
+                    f.after = h
+                }
+            }
+            // Whoever is choosing is left alone: they turn to somebody else close by, or lose the scent.
+            if w.heroes[f.after].sheltered() {
+                best = SCENT * SCENT
+                for h in standing {
+                    let dx = w.heroes[h].x - f.x
+                    let dy = w.heroes[h].y - f.y
+                    let d = dx * dx + dy * dy
+                    if d < best && !w.heroes[h].sheltered() {
+                        best = d
+                        f.after = h
+                    }
+                }
+            }
+        }
+        let lost = w.heroes[f.after].sheltered()
+        let hx = w.heroes[f.after].x - f.x
+        let hy = w.heroes[f.after].y - f.y
+        let d = std.f64.max(std.f64.sqrt(hx * hx + hy * hy), 0.001)
+        if d > 620.0 && !(f.boss && lost) {
+            if f.boss {
+                // A boss lets nobody get away.
+                let (x, y) = w.edge(f.after)
+                f.x = x
+                f.y = y
+            } else {
+                // Left behind: gone without a trace, others come.
+                f.gone = true
+            }
+            w.foes[i] = f
+            continue
+        }
+        f.hasted = std.f64.max(f.hasted - STEP, 0.0)
+        f.vx *= 0.84
+        f.vy *= 0.84
+        if f.frozen > 0.0 {
+            f.frozen -= STEP
+            f.x += f.vx * STEP * 0.3
+            f.y += f.vy * STEP * 0.3
+            w.foes[i] = f
+            continue
+        }
+        f.chill = std.f64.max(f.chill - 0.22 * STEP, 0.0)
+        let pace = f.speed * (1.0 - 0.55 * std.f64.min(f.chill * 1.4, 1.0)) * if f.hasted > 0.0 { 1.55 } else { 1.0 }
+        // Without a scent they walk in small circles, and nobody leaps, spits or howls.
+        let stray = f.id.to_f64() * 2.4 + w.clock * 0.9
+        let (mx, my) = if lost { (std.f64.cos(stray) * 0.25, std.f64.sin(stray) * 0.25) } else { w.think(mut f, hx / d, hy / d, d) }
+        if turn % 2 == 0 {
+            let (px, py) = w.grid.elbow(w.foes, i)
+            f.x += px * 0.55
+            f.y += py * 0.55
+        }
+        f.x += (mx * pace + f.vx) * STEP
+        f.y += (my * pace + f.vy) * STEP
+        if lost {
+            f.dx = std.f64.cos(stray)
+            f.dy = std.f64.sin(stray)
+        } else if std.f64.abs(hx) > 2.0 {
+            f.dx = hx / d
+            f.dy = hy / d
+        }
+        if !f.boss && !(f.kind is .Wraith) {
+            let (x, y) = clear_of(f.x, f.y, std.f64.min(f.size, 6.0))
+            f.x = x
+            f.y = y
+        }
+        w.foes[i] = f
+    }
+}
+
+/// Where this foe wants to go, 1 is its full pace; and what else it does. `ux`, `uy` point to its prey, `d` is how far that is.
+pub fn World.think(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    f.act -= STEP
+    let sway = std.f64.sin(w.clock * 1.4 + f.id.to_f64() * 1.7)
+    match f.kind {
+        .Shambler | .Bride | .Brute | .Bloater | .Knight => (ux - uy * sway * 0.22, uy + ux * sway * 0.22)
+        .Runner => (ux - uy * sway * 0.55, uy + ux * sway * 0.55)
+        .Crawler => {
+            // Crawls, then leaps.
+            if f.act <= 0.0 {
+                f.plan = if f.plan == 0 && d < 90.0 { 1 } else { 0 }
+                f.act = if f.plan == 1 { 0.45 } else { 1.8 + w.dice.next() }
+            }
+            let by = if f.plan == 1 { 4.6 } else { 1.0 }
+            (ux * by, uy * by)
+        }
+        .Spitter => {
+            if f.act <= 0.0 && d < 170.0 {
+                f.act = 2.8 + w.dice.next()
+                w.spit(.Spit, f.x, f.y - 4.0, std.f64.atan2(uy, ux), 92.0, f.harm * 1.3, 5.0, 2.6)
+            }
+            if d < 74.0 { (-ux * 0.8, -uy * 0.8) } else if d < 118.0 { (-uy * sway * 0.5, ux * sway * 0.5) } else { (ux, uy) }
+        }
+        .Wraith => {
+            // Comes in waves, through everything.
+            let by = 0.75 + 0.45 * sway
+            (ux * by - uy * sway * 0.4, uy * by + ux * sway * 0.4)
+        }
+        .Howler => {
+            if f.act <= 0.0 && d < 210.0 {
+                f.act = 6.0 + w.dice.next() * 2.0
+                w.tell(.Howl, f.x, f.y, 95.0, 0.0)
+                w.grid.near(w.foes, f.x, f.y, 95.0, mut w.found)
+                for k in 0..w.found.len() { w.foes[w.found[k].to_u64()].hasted = 3.5 }
+            }
+            if d < 90.0 { (-uy * 0.6, ux * 0.6) } else { (ux, uy) }
+        }
+        .Digger => w.dig(mut f, ux, uy, d)
+        .Choir => w.sing(mut f, ux, uy)
+        .Countess => w.dance(mut f, ux, uy)
+    }
+}
+
+pub fn World.spit(mut w: World, form: Form, x: f64, y: f64, turn: f64, speed: f64, harm: f64, size: f64, life: f64) {
+    w.shoot(Shot { id: 0, form, by: 0, weapon: .Fang, x, y, vx: std.f64.cos(turn) * speed, vy: std.f64.sin(turn) * speed, turn, size, harm, proc: 0.0, life })
+}
+/// `n` drops of blood, spread over `arc`.
+pub fn World.shower(mut w: World, f: Foe, turn: f64, n: i64, arc: f64, speed: f64) {
+    for j in 0..n { w.spit(.Drop, f.x, f.y - f.size * 0.6, turn + arc * ((j.to_f64() + 0.5) / n.to_f64() - 0.5), speed, f.harm * 0.6, 5.0, 4.2) }
+}
+
+/// The grave digger: walks, digs himself in, breaks out under his prey and brings company, throws earth.
+pub fn World.dig(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 5
+        match f.plan {
+            0 => f.act = 2.6
+            1 => {
+                f.act = 0.7
+                w.tell(.Burrow, f.x, f.y, 26.0, 0.0)
+            }
+            2 => {
+                // Up again, close to the prey but never on top of it.
+                f.act = 0.5
+                let (hx, hy) = (f.x + ux * d, f.y + uy * d)
+                f.x = hx - ux * 58.0
+                f.y = hy - uy * 58.0
+                w.tell(.Burrow, f.x, f.y, 34.0, 0.0)
+                w.raise(.Shambler, f.x, f.y, 7)
+            }
+            3 => {
+                f.act = 1.0
+                w.shower(f, std.f64.atan2(uy, ux), 7, 1.3, 105.0)
+            }
+            _ => {
+                f.act = 1.6
+                w.shower(f, std.f64.atan2(uy, ux), 9, 1.7, 90.0)
+            }
+        }
+    }
+    let by = match f.plan {
+        0 => 1.0
+        4 => 2.1
+        _ => 0.0
+    }
+    (ux * by, uy * by)
+}
+
+/// The choir: a wall of voices, rings of blood with gaps, and brides that come to listen.
+pub fn World.sing(mut w: World, mut f: Foe, ux: f64, uy: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 6
+        f.act = if f.plan == 0 { 2.4 } else { 1.15 }
+        if f.plan == 0 { w.raise(.Bride, f.x, f.y, 6) } else if f.plan == 3 { w.raise(.Wraith, f.x, f.y, 3) } else {
+            w.tell(.Howl, f.x, f.y, 60.0, 0.0)
+            w.shower(f, w.clock * 0.9, 13, std.f64.TAU, 62.0 + 10.0 * f.plan.to_f64())
+        }
+    }
+    (ux, uy)
+}
+
+/// The countess: chases, darts, vanishes, and lets blood fall in spirals.
+pub fn World.dance(mut w: World, mut f: Foe, ux: f64, uy: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 9
+        match f.plan {
+            0 => f.act = 2.2
+            1 | 3 | 5 => {
+                f.act = 0.42
+                f.vx = ux * 330.0
+                f.vy = uy * 330.0
+                w.tell(.Howl, f.x, f.y, 30.0, 0.0)
+            }
+            2 | 4 => {
+                f.act = 0.5
+                w.shower(f, std.f64.atan2(uy, ux), 5, 0.9, 118.0)
+            }
+            6 => {
+                f.act = 0.8
+                w.tell(.Burrow, f.x, f.y, 24.0, 1.0)
+                let a = w.dice.next() * std.f64.TAU
+                f.x += ux * 40.0 + std.f64.cos(a) * 100.0
+                f.y += uy * 40.0 + std.f64.sin(a) * 75.0
+                w.tell(.Burrow, f.x, f.y, 24.0, 1.0)
+                w.raise(.Runner, f.x, f.y, 5)
+            }
+            _ => f.act = 1.6
+        }
+    }
+    // The spiral: a pair of drops every other step.
+    if f.plan >= 7 && w.ticks % 3 == 0 {
+        let a = w.clock * if f.plan == 7 { 3.4 } else { -3.4 }
+        w.spit(.Drop, f.x, f.y - 8.0, a, 84.0, f.harm * 0.5, 5.0, 4.0)
+        w.spit(.Drop, f.x, f.y - 8.0, a + std.f64.PI, 84.0, f.harm * 0.5, 5.0, 4.0)
+        return (0.0, 0.0)
+    }
+    // Her darts use the thrust that otherwise throws foes back; it fades faster than that of a hero's blow would.
+    if f.plan is 1 | 3 | 5 { (0.0, 0.0) } else { (ux, uy) }
+}
+
+pub fn World.raise(mut w: World, kind: Kind, x: f64, y: f64, n: i64) {
+    for j in 0..n {
+        let a = std.f64.TAU * j.to_f64() / n.to_f64()
+        w.spawn(kind, x + std.f64.cos(a) * 34.0, y + std.f64.sin(a) * 28.0, false)
+    }
+}

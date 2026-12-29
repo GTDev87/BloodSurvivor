@@ -1,0 +1,34 @@
+/// When the world takes its next step, and how much a visitor may say.
+namespace server
+
+priv const SECOND: u64 = 1_000_000_000
+priv const STEPS: u64 = 30
+priv const CATCH_UP: u64 = 3
+
+/// Steps are counted from one beginning, so that rounding never adds up.
+@derive(Copy)
+pub struct Beat { from: u64, done: u64 = 0 }
+
+/// The moment of the next step.
+pub fn Beat.next(b: Beat) -> u64 { b.from + (b.done + 1) * SECOND / STEPS }
+
+/// How many steps are due now. After a stall it is three at most, and the rest is dropped.
+pub fn Beat.owed(mut b: Beat, now: u64) -> u64 {
+    let n: u64 = 0
+    while n < CATCH_UP && now >= b.next() {
+        b.done += 1
+        n += 1
+    }
+    if now >= b.next() { b = Beat { from: now } }
+    n
+}
+
+/// Ninety messages a second, and ten seconds' worth of them at once: a network that stalls delivers all of them together.
+priv const EACH_MESSAGE: u64 = SECOND / 90
+priv const MESSAGES_AT_ONCE: u64 = 10 * SECOND
+
+/// Counts one message; false if there were too many. `paid` is the moment up to which this visitor has used up their share.
+priv fn may_speak(mut paid: u64, now: u64) -> bool {
+    paid = std.num.max(paid, now) + EACH_MESSAGE
+    paid - now <= MESSAGES_AT_ONCE
+}

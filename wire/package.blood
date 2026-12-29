@@ -1,0 +1,6 @@
+// Who is there, and what server and page say to each other (docs/SEAMS.md). Bytes in, bytes out: no socket, no clock.
+Package {
+    name: "wire"
+    caps: []
+    deps: [Dep { name: "game", caps: [] }]
+}

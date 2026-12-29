@@ -1,0 +1,271 @@
+/// The achievements on the page: they are kept in this browser, announced when they come, and stand in a book that opens from the title, the pause and the end.
+namespace web
+
+/// Milliseconds after which the record is written down again while the night goes on.
+priv const WRITE: f64 = 5000.0
+/// So many of tonight's are shown at the end; the book has all.
+priv const LATEST: u64 = 6
+
+/// Whoever played before there were achievements still has their best night: what it is worth, they have already.
+pub fn App.remember(mut a: App) {
+    let slain = game.Deed.Slain.place()
+    let time = game.Deed.Time.place()
+    let dawns = game.Deed.Dawns.place()
+    let b = a.best
+    if b.slain > 0 {
+        a.record.most[slain] = std.num.max(a.record.most[slain], b.slain.to_u64())
+        a.record.total[slain] = std.num.max(a.record.total[slain], b.slain.to_u64())
+    }
+    if b.minutes > 0.0 && b.minutes < 100000.0 {
+        a.record.most[time] = std.num.max(a.record.most[time], (b.minutes * 60.0).to_u64())
+        a.record.total[time] = std.num.max(a.record.total[time], (b.minutes * 60.0).to_u64())
+    }
+    if b.dawns > 0 { a.record.total[dawns] = std.num.max(a.record.total[dawns], b.dawns.to_u64()) }
+    // A boss that came while they were out there they have met.
+    for k in [game.Kind.Digger, .Choir, .Countess] {
+        let .Some(d) = k.faced() else { continue }
+        if a.record.most[time] > k.hour().to_u64() { a.record.most[d.place()] = std.num.max(a.record.most[d.place()], 1) }
+    }
+    let _ = a.record.weigh(a.feats, game.Build.new(), game.Around {})
+    a.reckon()
+}
+/// Which ones are achieved, by their places in the list.
+priv fn App.reckon(mut a: App) {
+    a.got.clear()
+    for f in a.feats { a.got.push(a.record.has(f.key)) }
+}
+
+/// The server has said what the own hunter has done by now.
+pub fn App.achieve(mut a: App, tally: [u64], now: f64) needs { Page } {
+    let other = a.record.hear(tally)
+    if other {
+        a.tonight.clear()
+        a.heralds.clear()
+        a.herald = 0.0
+        a.chime = -1.0
+    }
+    if !a.award() && (other || now - a.written > WRITE) { a.write_down() }
+}
+/// Looks whether anything has been achieved, and has it announced.
+pub fn App.award(mut a: App) -> bool needs { Page } {
+    if !a.playing { return false }
+    let hour = std.f64.floor(std.f64.max(a.now + a.midnight, 0.0) / 3600000.0).to_u64() % 24
+    let around = game.Around { others: std.num.max(a.present, 1) - 1, hour, name: a.name.clone(), reading: a.reading && !a.over && a.bosses_seen.len() > 0 }
+    let fresh = a.record.weigh(a.feats, a.build, around)
+    for i in fresh {
+        a.tonight.push(i)
+        a.heralds.push(i)
+    }
+    if fresh.len() == 0 { return false }
+    a.reckon()
+    a.write_down()
+    true
+}
+pub fn App.write_down(mut a: App) needs { Page } {
+    a.written = a.now
+    Page.save("feats", a.record.write())
+}
+/// Another page of this browser has written its record: whatever it knows is known here too.
+pub fn App.learn_from(mut a: App, text: str) {
+    a.record.join(game.Record.read(text))
+    a.reckon()
+}
+
+priv fn App.count_got(a: App) -> u64 { a.got.count { g => g } }
+/// What stands on the buttons that open the book.
+pub fn App.book_name(a: App) -> str { "Achievements ${a.count_got()}/${a.feats.len()}" }
+
+/// One after the other at the lower left, as long as nothing else is open. `listed`: they stand on the sheet that is open, so all of them
+/// together are only heard, a moment later, or the sound that ends the night would drown them.
+pub fn App.proclaim(mut a: App, dt: f64, free: bool, listed: bool) needs { Page } {
+    if listed && a.heralds.len() > 0 {
+        a.heralds.clear()
+        a.herald = 0.0
+        if a.chime < 0.0 { a.chime = if a.reading { 0.12 } else { 1.6 } }
+    }
+    if a.chime >= 0.0 {
+        a.chime -= dt
+        if a.chime < 0.0 { a.say("feat", 1.0, 0.0, 1.0) }
+    }
+    if !free || a.heralds.len() == 0 {
+        a.html("feat", "")
+        return
+    }
+    if a.herald <= 0.0 {
+        a.herald = if a.heralds.len() > 2 { 2.2 } else { 4.0 }
+        a.say("feat", 1.0, 0.0, 1.0)
+    }
+    let i = a.heralds[0]
+    let secret = a.feats[i].chapter is .Secrets
+    a.html("feat", "<div class='note honour${if secret { " secret" } else { "" }}'>${a.emblem(a.feats[i].goal)}<div><b>${a.feats[i].title}</b><span>${a.feats[i].goal.does()}</span></div></div>")
+    a.herald -= dt
+    if a.herald <= 0.0 { a.heralds.drop_front(1) }
+}
+
+/// Who would have been next, for whoever did not get there.
+pub fn App.beckon(a: App) -> str {
+    for k in [game.Kind.Digger, .Choir, .Countess] {
+        let .Some(d) = k.faced() else { continue }
+        let gone = a.record.seen[d.place()]
+        if gone >= 100 || (gone == 0 && a.clock > k.hour()) { continue }
+        // A name is only told to those who have met it.
+        let name = if a.record.met(k) { k.title() } else if k is .Digger { "Whoever digs down there" } else if k is .Choir { "What sings down there" } else { "She who waits behind the moon" }
+        let left = k.hour() - a.clock
+        return if gone > 0 { "<br><span class='next'>$name had ${if gone >= 50 { "only " } else { "" }}<b>${100 - gone}%</b> life left.</span>" } else { "<br><span class='next'>$name was ${if left <= 90.0 { "only " } else { "" }}<b>${clock(left)}</b> away.</span>" }
+    }
+    ""
+}
+
+/// The latest of tonight, for the end of it.
+pub fn App.honours(a: App) -> str {
+    let n = a.tonight.len()
+    if n == 0 { return "" }
+    let out = "<h3>${if n == 1 { "One achievement" } else { "$n achievements" }} tonight</h3><div class='honours'>"
+    for j in 0..std.num.min(n, LATEST) {
+        let i = a.tonight[n - 1 - j]
+        out.push("<div>${a.emblem(a.feats[i].goal)}<b>${a.feats[i].title}</b></div>")
+    }
+    out.push("</div>")
+    if n > LATEST { out.push("<p class='keys'>and ${n - LATEST} more in the book</p>") }
+    out
+}
+
+// ---- the book ----
+
+/// A key or a click while it is open.
+pub fn App.leaf(mut a: App, what: str) needs { Page } {
+    let many = game.Chapter.count()
+    let to = a.chapter
+    if what == "left" { to = (a.chapter + many - 1) % many }
+    if what == "right" { to = (a.chapter + 1) % many }
+    for c in game.Chapter.values() { if what == c.name() { to = c.tag() } }
+    if what is "feats" | "escape" | "enter" { a.reading = false } else if to == a.chapter { return }
+    a.chapter = to
+    a.say("click", 1.0, 0.0, 1.0)
+}
+
+pub fn App.book(mut a: App) needs { Page } {
+    let got = a.count_got()
+    if !a.changed("screen", "book ${a.chapter} $got") { return }
+    let open = game.Chapter.values()[a.chapter]
+    let out = "<div class='sheet book'><header><h2>Achievements</h2><div class='sum'><span>$got of ${a.feats.len()}</span><div><i style='width:${share(got, a.feats.len())}%'></i></div></div></header><nav>"
+    for c in game.Chapter.values() {
+        let (have, all) = (0u64, 0u64)
+        for i in 0..a.feats.len() {
+            if a.feats[i].chapter != c { continue }
+            all += 1
+            if a.got[i] { have += 1 }
+        }
+        out.push("<button data-do='${c.name()}' class='${if c == open { "open" } else { "" }}${if have == all { " done" } else { "" }}' aria-pressed='${c == open}'>${c.title()} <em>$have/$all</em></button>")
+    }
+    out.push("</nav><div id='leaf'>")
+    for i in 0..a.feats.len() { if a.feats[i].chapter == open { out.push(a.entry(i)) } }
+    out.push("</div><div class='row'><button class='main' data-do='feats'>Back</button></div></div>")
+    Page.html("screen", out)
+}
+priv fn App.entry(a: App, i: u64) -> str {
+    let goal = a.feats[i].goal
+    // What has not been found has no name and no picture, and how far one is would give it away.
+    if a.feats[i].hidden(a.record) { return "<div class='feat hidden'><i class='icon'>?</i><div><b>? ? ?</b><span>${a.feats[i].says(a.record)}</span></div></div>" }
+    let dark = a.feats[i].dark(a.record)
+    let out = "<div class='feat${if a.got[i] { " got" } else { "" }}${if dark { " dark" } else { "" }}${if (a.tonight.any { n => n == i }) { " new" } else { "" }}'>${if dark { a.outline(goal.boss() ?? .Digger) } else { a.emblem(goal) }}<div><b>${a.feats[i].title}</b><span>${a.feats[i].says(a.record)}</span>"
+    if a.feats[i].road(a.record) is .Some((so_far, hour)) {
+        out.push(way(so_far, hour, "${clock(so_far.to_f64())} of ${clock(hour.to_f64())}"))
+    } else if !a.got[i] && !dark && goal.grows() {
+        let (have, need) = goal.way(a.record, a.build, game.Around {})
+        out.push(way(have, need, goal.measure(have, need)))
+    }
+    out.push("</div></div>")
+    out
+}
+priv fn way(have: u64, need: u64, said: str) -> str { "<div class='way'><div><i style='width:${share(have, need)}%'></i></div><em>$said</em></div>" }
+priv fn share(have: u64, need: u64) -> u64 { std.num.min(have, need) * 100 / std.num.max(need, 1) }
+
+// ---- the pictures ----
+
+/// Every achievement has a picture out of the game. What was not drawn as an icon is cut to the size of one.
+priv fn App.emblem(a: App, g: game.Goal) -> str {
+    match g {
+        .Ever(d, _) | .Once(d, _) => a.emblem_of(d)
+        .Slay(k, _) => a.face(k)
+        .Full(t) => a.icon_of(t)
+        .Bound(b) => a.icon(.Seal, b.tag())
+        .Awake(_) => a.icon_of(.Weapon(.Skulls))
+        .Bonds(_) => a.icon(.Seal, game.Bond.Pinball.tag())
+        .Laden => a.icon_of(.Gift(.Twins))
+        .Few(_) => a.icon_of(.Weapon(.Fang))
+        .Spotless => a.icon(.Sun, 0)
+        .Company(_) => a.cut(.Hero, 0, 1, 0)
+        .Thrones(_) => a.cut(.Countess, 0, 22, 0)
+        .Hasty => a.cut(.Grave, 0, 2, 3)
+        .Midnight => a.cut(.Lamp, 0, 0, 0)
+        .Named => a.cut(.Hero, 0, 1, 0)
+        .Reading => a.icon(.Seal, 0)
+        .AllWeapons => a.icon_of(.Weapon(.Stake))
+        .AllGifts => a.icon_of(.Gift(.Catalyst))
+        .AllBonds => a.icon(.Seal, game.Bond.Prism.tag())
+    }
+}
+priv fn App.emblem_of(a: App, d: game.Deed) -> str {
+    match d {
+        .Slain => a.cut(.Skull, 0, 0, 0)
+        .Elites => a.icon_of(.Weapon(.Skulls))
+        .Time => a.cut(.Lamp, 0, 0, 0)
+        .Unhurt => a.cut(.Angel, 0, 1, 3)
+        .Levels => a.cut(.Gem, 4, 0, 0)
+        .Damage => a.icon_of(.Gift(.Might))
+        .Blow => a.icon_of(.Gift(.Volatile))
+        .Falls => a.cut(.Grave, 0, 2, 3)
+        .Raised => a.cut(.Mine, 1, 0, 0)
+        .Coffins => a.cut(.Chest, 0, 6, 6)
+        .Hearts => a.cut(.Heart, 0, 0, 0)
+        .Magnets => a.cut(.Magnet, 0, 0, 0)
+        .Moonstones => a.cut(.Moonstone, 0, 0, 0)
+        .Steam => a.icon_of(.Weapon(.Pyre))
+        .Bursts => a.icon_of(.Weapon(.Miasma))
+        .Shatters => a.icon_of(.Weapon(.Rime))
+        .Dawns => a.icon(.Sun, 0)
+        .FacedDigger => a.face(.Digger)
+        .FacedChoir => a.face(.Choir)
+        .FacedCountess => a.face(.Countess)
+        .Still => a.cut(.Angel, 0, 1, 3)
+        .Far => a.icon_of(.Gift(.Stride))
+        .Late => a.cut(.Skull, 0, 0, 0)
+        .Brink => a.cut(.Heart, 0, 0, 0)
+        .Haul => a.cut(.Magnet, 0, 0, 0)
+        .Swift => a.icon_of(.Gift(.Frenzy))
+        .Clean => a.icon_of(.Gift(.Stride))
+        .Prone => a.cut(.Grave, 0, 2, 3)
+        .Danced => a.icon_of(.Gift(.Stride))
+    }
+}
+/// The heads of the dead.
+priv fn App.face(a: App, k: game.Kind) -> str {
+    match k {
+        .Shambler => a.cut(.Shambler, 0, 0, 0)
+        .Bride => a.cut(.Bride, 0, 0, 0)
+        .Runner => a.cut(.Runner, 0, 1, 0)
+        .Crawler => a.cut(.Crawler, 0, 3, 0)
+        .Spitter => a.cut(.Spitter, 0, 0, 0)
+        .Bloater => a.cut(.Bloater, 0, 1, 0)
+        .Knight => a.cut(.Knight, 0, 1, 0)
+        .Wraith => a.cut(.Wraith, 0, 0, 0)
+        .Howler => a.cut(.Howler, 0, 1, 1)
+        .Brute => a.cut(.Brute, 0, 10, 0)
+        .Digger => a.cut(.Digger, 0, 40, 6)
+        .Choir => a.cut(.Choir, 0, 18, 20)
+        .Countess => a.cut(.Countess, 0, 22, 0)
+    }
+}
+/// A boss from head to foot, made as small as an icon: its outline is all there is to see of it before it has come.
+priv fn App.outline(a: App, k: game.Kind) -> str {
+    let f = a.brush.book.frame(match k { .Digger => .Digger, .Choir => .Choir, _ => .Countess }, 0)
+    "<i class='icon whole' style='--x:${f.x};--y:${f.y};--w:${f.w};--h:${f.h};--most:${std.num.max(f.w, f.h)}'></i>"
+}
+/// At most 24 by 24 pixels of a picture, from `x`, `y` in it on.
+priv fn App.cut(a: App, art: art.Art, n: u64, x: i64, y: i64) -> str {
+    let f = a.brush.book.frame(art, n)
+    let w = std.num.min(f.w - x, 24)
+    let h = std.num.min(f.h - y, 24)
+    "<i class='icon cut' style='--x:${f.x + x};--y:${f.y + y};--w:$w;--h:$h'></i>"
+}

@@ -1,0 +1,416 @@
+/// Once or twice a night the dead do not want to bite. They want to dance.
+///
+/// All of them stop in the middle of a step. Then one begins to tap a foot, the others look for their places, and they dance: sixteen figures of two beats
+/// each, left, right, up or down, all together. Whoever is with them has nothing but the way they walk, and that is all it takes: walk where they go. With
+/// every figure that is walked along some of them burst into coloured paper, with half of them all burst at the last note. Then the night goes on.
+///
+/// The music (sound/ball.blood) has a beat every half second, so every moment of it is a step of the world.
+namespace game
+
+/// The steps of the world in one beat.
+pub const BEAT: u64 = 15
+/// So many steps after it has begun one taps a foot, all look for their places, they dance, the last note sounds, and it is over.
+pub const TAP: u64 = 60
+pub const GATHER: u64 = 120
+pub const DROP: u64 = 180
+pub const LAST: u64 = 660
+pub const OVER: u64 = 720
+/// How long a figure is, and how many there are.
+pub const FIGURE: u64 = 30
+pub const FIGURES: u64 = 16
+/// With so many right ones all burst; with so many it leaves a coffin.
+pub const PASSED: u64 = 8
+pub const ADMIRED: u64 = 12
+
+/// Whoever is so close to the middle is at the ball.
+pub const FLOOR: f64 = 330.0
+/// How far the dead go with one figure. It is a little less than a hunter walks meanwhile.
+priv const GLIDE: f64 = 64.0
+/// The middle lets nobody who stands there get further away than this: it comes along.
+priv const LEASH: f64 = 80.0
+/// The page shows the world a little late, and what the hunter does takes as long to come back.
+priv const LATE: u64 = 6
+/// So many steps of a figure have to be walked along.
+priv const ENOUGH: u64 = 8
+/// So many fill the view. Who is missing comes out of the ground, and goes back there.
+priv const COMPANY: u64 = 104
+priv const NIGHTLY: u64 = 2
+
+pub struct Ball {
+    /// Steps since it began; 0: there is none.
+    since: u64 = 0
+    /// Which figures are danced.
+    number: u64 = 0
+    /// The middle of the floor, and how far the dance has carried everyone from their places.
+    x: f64 = 0.0
+    y: f64 = 0.0
+    ox: f64 = 0.0
+    oy: f64 = 0.0
+    /// Who begins.
+    lead: u32 = 0
+    /// Places that are still free for those who come out of the ground.
+    free: Vec<(f64, f64)> = []
+    /// Whom it falls to, if it was danced well enough.
+    won: Option<u64> = .None
+    /// How many there have been tonight, and from when on there may be another.
+    held: u64 = 0
+    next: f64 = 100.0
+}
+
+/// The four ways are written L, R, U and D. Every row of four leads back to where it began.
+priv const ROWS: [str; 6] = ["UDUD", "LLRR", "DDUU", "RRLL", "UUDD", "DUDU"]
+
+/// Which way figure `n` goes. It begins simply, goes on with two rows that are different every time, and ends with a square.
+pub fn figure(number: u64, n: u64) -> (f64, f64) {
+    let one = number % 6
+    let row = match n / 4 {
+        0 => "LRLR"
+        1 => ROWS[one]
+        2 => ROWS[(one + 1 + number / 6 % 5) % 6]
+        _ => if number % 2 == 0 { "ULDR" } else { "RDLU" }
+    }
+    match row.byte(n % 4) {
+        'L' => (-1.0, 0.0)
+        'R' => (1.0, 0.0)
+        'U' => (0.0, -1.0)
+        _ => (0.0, 1.0)
+    }
+}
+
+/// How far the dance has carried everyone after `t` steps: two hops to a figure.
+pub fn sway(number: u64, t: f64) -> (f64, f64) {
+    let at = std.f64.clamp(t - DROP.to_f64(), 0.0, (LAST - DROP).to_f64())
+    let whole = (at / FIGURE.to_f64()).to_u64()
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for n in 0..whole {
+        let (dx, dy) = figure(number, n)
+        x += dx * GLIDE
+        y += dy * GLIDE
+    }
+    if whole < FIGURES {
+        let (dx, dy) = figure(number, whole)
+        let beat = (at - (whole * FIGURE).to_f64()) / BEAT.to_f64()
+        let hop = std.f64.floor(beat)
+        let part = std.f64.min((beat - hop) / 0.65, 1.0)
+        let by = (hop + part * part * (3.0 - 2.0 * part)) * GLIDE / 2.0
+        x += dx * by
+        y += dy * by
+    }
+    (x, y)
+}
+
+/// Is this place at the ball?
+pub fn World.at_ball(w: World, x: f64, y: f64) -> bool { w.ball.since > 0 && std.f64.hypot(x - w.ball.x, y - w.ball.y) < FLOOR }
+/// Is this hunter there? Nothing can harm them, and their weapons rest.
+pub fn World.invited(w: World, i: u64) -> bool { w.at_ball(w.heroes[i].x, w.heroes[i].y) }
+
+/// One step of it, or a look whether it is time.
+pub fn World.hold_ball(mut w: World) {
+    if w.ball.since == 0 {
+        if w.ball.held < NIGHTLY && w.clock >= w.ball.next && w.ticks % BEAT == 0 { w.open_ball() }
+        return
+    }
+    w.ball.since += 1
+    let t = w.ball.since
+    let (ox, oy) = sway(w.ball.number, t.to_f64())
+    w.ball.ox = ox
+    w.ball.oy = oy
+    if !w.keep_middle() {
+        w.close_ball()
+        return
+    }
+    if t == GATHER { w.take_places() }
+    if t > GATHER && t < DROP { w.let_in() }
+    // Nobody stays on the ground when this music plays.
+    if t == DROP {
+        for i in 0..w.heroes.len() {
+            if !w.heroes[i].here || w.heroes[i].fallen < 0.0 || w.heroes[i].paused || !w.invited(i) { continue }
+            w.heroes[i].raised = 1.0
+            w.rise(i)
+        }
+    }
+    w.watch_feet(t)
+    if t == LAST { w.last_note() }
+    if t >= LAST { w.fade_out(((t - LAST) * 17).to_f64()) }
+    if t >= OVER { w.close_ball() }
+}
+
+priv fn World.open_ball(mut w: World) {
+    // Not while one of the three is about, nor shortly before.
+    if (w.foes.any { f => f.boss }) || (w.bosses < 3 && w.clock + 28.0 > w.next_boss().hour()) { return }
+    let able: Vec<u64> = []
+    for i in 0..w.heroes.len() { if w.heroes[i].standing() && w.heroes[i].armed() && !w.heroes[i].paused { able.push(i) } }
+    if able.len() == 0 { return }
+    let host = able[w.dice.below(able.len())]
+    let (x, y) = (w.heroes[host].x, w.heroes[host].y)
+    // Whoever is choosing there is not to be disturbed.
+    for h in w.heroes { if h.standing() && h.sheltered() && std.f64.hypot(h.x - x, h.y - y) < FLOOR { return } }
+    // One who is not too close begins.
+    let lead: u32 = 0
+    let least = FLOOR
+    for f in w.foes {
+        let d = std.f64.hypot(f.x - x, (f.y - y) * 1.5)
+        if d > 44.0 && d < least {
+            least = d
+            lead = f.id
+        }
+    }
+    if lead == 0 {
+        w.spawn(.Shambler, x + 72.0, y + 8.0, false)
+        lead = w.foes[w.foes.len() - 1].id
+    }
+    w.ball = Ball { since: 1, number: w.dice.below(30), x, y, lead, held: w.ball.held + 1, next: w.dice.between(430.0, 500.0) }
+    for i in 0..w.foes.len() { if !w.foes[i].boss && w.at_ball(w.foes[i].x, w.foes[i].y) { w.invite(i) } }
+    for i in 0..w.shots.len() { if w.shots[i].form is .Spit | .Drop && w.at_ball(w.shots[i].x, w.shots[i].y) { w.shots[i].gone = true } }
+    for i in 0..w.heroes.len() {
+        w.heroes[i].kept = 0
+        w.heroes[i].right = 0
+        w.heroes[i].row = 0
+        w.heroes[i].hit = 0
+    }
+}
+
+/// This one dances, from where it stands.
+priv fn World.invite(mut w: World, i: u64) {
+    let f = w.foes[i]
+    f.dances = true
+    f.seat_x = f.x - w.ball.x - w.ball.ox
+    f.seat_y = f.y - w.ball.y - w.ball.oy
+    f.vx = 0.0
+    f.vy = 0.0
+    f.burn_for = 0.0
+    f.venom_for = 0.0
+    f.bleed_for = 0.0
+    f.mark_for = 0.0
+    f.chill = 0.0
+    f.frozen = 0.0
+    f.hasted = 0.0
+    // Whoever was just hit would stay white all the time.
+    f.struck = 1.0
+    w.foes[i] = f
+}
+
+/// The middle stays with those who are there. False: nobody is.
+priv fn World.keep_middle(mut w: World) -> bool {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let n: f64 = 0.0
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() || !w.invited(i) { continue }
+        x += w.heroes[i].x
+        y += w.heroes[i].y
+        n += 1.0
+    }
+    if n == 0.0 { return false }
+    let dx = x / n - w.ball.x - w.ball.ox
+    let dy = y / n - w.ball.y - w.ball.oy
+    let d = std.f64.hypot(dx, dy)
+    if d > LEASH {
+        w.ball.x += dx / d * (d - LEASH)
+        w.ball.y += dy / d * (d - LEASH)
+    }
+    true
+}
+
+/// Rows all around the hunters. Every place, from the inside out, is for whoever is closest to it.
+priv fn World.take_places(mut w: World) {
+    let seats: Vec<(i64, i64)> = []
+    for j in -9i64..=9 {
+        for i in -11i64..=11 {
+            let x = (i * 36 + if j % 2 == 0 { 0 } else { 18 }).to_f64()
+            let y = (j * 30).to_f64()
+            if (w.heroes.any { h => h.standing() && std.f64.hypot(h.x - w.ball.x - x, h.y - w.ball.y - y) < 50.0 }) { continue }
+            seats.push(((x * x / 3.0 + y * y).to_i64(), (j + 9) * 23 + i + 11))
+        }
+    }
+    seats.sort()
+    let idle: Vec<u64> = []
+    for i in 0..w.foes.len() { if w.foes[i].dances { idle.push(i) } }
+    let many = std.num.min(std.num.max(idle.len(), COMPANY), seats.len())
+    for k in 0..many {
+        let n = seats[k].1
+        let row = n / 23 - 9
+        let x = ((n % 23 - 11) * 36 + if row % 2 == 0 { 0 } else { 18 }).to_f64()
+        let y = (row * 30).to_f64()
+        if idle.len() == 0 {
+            w.ball.free.push((x, y))
+            continue
+        }
+        let best: u64 = 0
+        let least = std.f64.MAX
+        for j in 0..idle.len() {
+            let d = std.f64.hypot(w.foes[idle[j]].x - w.ball.x - x, w.foes[idle[j]].y - w.ball.y - y)
+            if d < least {
+                least = d
+                best = j
+            }
+        }
+        let f = idle[best]
+        w.foes[f].seat_x = x
+        w.foes[f].seat_y = y
+        let _ = idle.try_remove(best)
+    }
+    // Whoever finds no place dances where they stand.
+    for f in idle {
+        w.foes[f].seat_x = w.foes[f].x - w.ball.x
+        w.foes[f].seat_y = w.foes[f].y - w.ball.y
+    }
+}
+
+/// Two more come out of the ground, until every place is taken. Every row is of one kind.
+priv fn World.let_in(mut w: World) {
+    for _ in 0..2 {
+        if w.ball.free.len() == 0 { return }
+        let (x, y) = w.ball.free[0]
+        w.ball.free.drop_front(1)
+        let many = w.foes.len()
+        w.spawn(Kind.values()[(y / 30.0 + 12.0).to_u64() % 10], w.ball.x + x, w.ball.y + y, false)
+        if w.foes.len() == many { return }
+        w.foes[many].guest = true
+        w.foes[many].after = w.nearest_hunter(w.ball.x, w.ball.y)
+        w.invite(many)
+        w.tell(.Burrow, w.foes[many].x, w.foes[many].y, 8.0, 2.0)
+    }
+}
+priv fn World.nearest_hunter(w: World, x: f64, y: f64) -> u64 {
+    let best: u64 = 0
+    let least = std.f64.MAX
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() { continue }
+        let d = std.f64.hypot(w.heroes[i].x - x, w.heroes[i].y - y)
+        if d < least {
+            least = d
+            best = i
+        }
+    }
+    best
+}
+
+/// One step of one of the dead. Until they look for their places they do not move at all.
+pub fn World.glide(w: World, mut f: Foe) {
+    let t = w.ball.since
+    if t <= GATHER { return }
+    let x = w.ball.x + f.seat_x + w.ball.ox
+    let y = w.ball.y + f.seat_y + w.ball.oy
+    if t < DROP {
+        let left = (DROP - t + 1).to_f64()
+        if std.f64.abs(x - f.x) > 1.0 { f.dx = if x < f.x { -1.0 } else { 1.0 } }
+        f.x += (x - f.x) / left
+        f.y += (y - f.y) / left
+    } else {
+        f.x = x
+        f.y = y
+        if t < LAST {
+            let (dx, _) = figure(w.ball.number, (t - DROP) / FIGURE)
+            if dx != 0.0 { f.dx = dx }
+        }
+    }
+    // They make room for whoever dances along.
+    for h in w.heroes {
+        if !h.standing() { continue }
+        let dx = f.x - h.x
+        let dy = f.y - h.y
+        let d = std.f64.max(std.f64.hypot(dx, dy), 0.01)
+        if d >= 28.0 { continue }
+        f.x = h.x + dx / d * 28.0
+        f.y = h.y + dy / d * 28.0
+    }
+}
+/// Somebody else has come close while the others are dancing.
+pub fn World.joins(mut w: World, i: u64) -> bool {
+    if w.foes[i].dances { return true }
+    if w.foes[i].boss || !w.at_ball(w.foes[i].x, w.foes[i].y) { return false }
+    w.invite(i)
+    true
+}
+
+/// Who walks along?
+priv fn World.watch_feet(mut w: World, t: u64) {
+    if t <= DROP + LATE || t > LAST { return }
+    let at = t - DROP - LATE - 1
+    let n = at / FIGURE
+    if n >= FIGURES { return }
+    let (dx, dy) = figure(w.ball.number, n)
+    for i in 0..w.heroes.len() {
+        if at % FIGURE == 0 { w.heroes[i].kept = 0 }
+        if !w.heroes[i].standing() || w.heroes[i].hit == n + 1 || !w.invited(i) { continue }
+        // Halfway between two ways counts for both.
+        if w.heroes[i].walking && w.heroes[i].dx * dx + w.heroes[i].dy * dy > 0.7 { w.heroes[i].kept += 1 }
+        if w.heroes[i].kept >= ENOUGH {
+            w.heroes[i].hit = n + 1
+            w.heroes[i].right += 1
+            w.heroes[i].row += 1
+            // The longer the row, the more of them.
+            for _ in 0..1 + w.heroes[i].row / 4 { w.burst_nearest(i) }
+        } else if at % FIGURE == FIGURE - 1 { w.heroes[i].row = 0 }
+    }
+}
+
+priv fn World.burst_nearest(mut w: World, i: u64) {
+    let best: Option<u64> = .None
+    let least: f64 = 240.0
+    for k in 0..w.foes.len() {
+        if !w.foes[k].dances || w.foes[k].gone { continue }
+        let d = std.f64.hypot(w.foes[k].x - w.heroes[i].x, w.foes[k].y - w.heroes[i].y)
+        if d < least {
+            least = d
+            best = .Some(k)
+        }
+    }
+    if best is .Some(k) { w.pop(k, i) }
+}
+/// It bursts into coloured paper. Whoever came out of the ground for the ball counts for nothing.
+priv fn World.pop(mut w: World, k: u64, by: u64) {
+    let f = w.foes[k]
+    if f.gone { return }
+    w.foes[k].gone = true
+    w.tell(.Die, f.x, f.y, f.kind.tag().to_f64(), 2.0)
+    if f.guest { return }
+    w.heroes[by].slain += 1
+    w.count_slain(by, f)
+    w.spill(f)
+}
+
+priv fn World.last_note(mut w: World) {
+    let best = w.nearest_hunter(w.ball.x, w.ball.y)
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() || !w.invited(i) { continue }
+        // Nobody comes to be slain meanwhile, but the night gets no younger: this makes up for it. It was measured with bots.
+        w.gain(i, need(w.heroes[i].level) * w.clock / 360.0)
+        if w.heroes[i].right > w.heroes[best].right { best = i }
+        if w.heroes[i].right >= ADMIRED { w.count(i, .Danced) }
+        if w.heroes[i].right == FIGURES {
+            // Not one step wrong: it stays in the bones for a while.
+            w.heroes[i].quick = 20.0
+            w.heroes[i].life = w.heroes[i].traits.life
+        }
+    }
+    if w.heroes[best].right >= PASSED { w.ball.won = .Some(best) }
+    if w.heroes[best].right >= ADMIRED { w.put(.Chest, w.heroes[best].x, w.heroes[best].y + 46.0, 0.0) }
+}
+
+/// From the middle outwards: all burst, or those who only came to dance go back into the ground.
+priv fn World.fade_out(mut w: World, far: f64) {
+    for k in 0..w.foes.len() {
+        if !w.foes[k].dances || w.foes[k].gone || std.f64.hypot(w.foes[k].x - w.ball.x, w.foes[k].y - w.ball.y) > far { continue }
+        if w.ball.won is .Some(by) { w.pop(k, by) } else if w.foes[k].guest {
+            w.foes[k].gone = true
+            w.tell(.Burrow, w.foes[k].x, w.foes[k].y, 8.0, 2.0)
+        }
+    }
+}
+
+/// The night goes on as if nothing had been.
+priv fn World.close_ball(mut w: World) {
+    for i in 0..w.heroes.len() { if w.heroes[i].standing() && w.invited(i) { w.heroes[i].ward = std.f64.max(w.heroes[i].ward, 1.5) } }
+    for k in 0..w.foes.len() {
+        if !w.foes[k].dances { continue }
+        w.foes[k].dances = false
+        if w.foes[k].guest { w.foes[k].gone = true }
+    }
+    w.ball.since = 0
+    w.ball.free.clear()
+    // What was learnt meanwhile is chosen now.
+    for i in 0..w.heroes.len() { if w.heroes[i].here { w.deal(i) } }
+}

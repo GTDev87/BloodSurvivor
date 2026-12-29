@@ -1,0 +1,355 @@
+/// The page around the canvas: what one owns and has done, cards, title, end. Written as markup, and only when it has changed.
+namespace web
+
+/// Is this new? Remembers it under `key`.
+pub fn App.changed(mut a: App, key: str, value: str) -> bool {
+    for i in 0..a.painted.len() {
+        if a.painted[i].0 != key { continue }
+        if a.painted[i].1 == value { return false }
+        a.painted[i].1 = value.clone()
+        return true
+    }
+    a.painted.push((key.clone(), value.clone()))
+    true
+}
+pub fn App.html(mut a: App, id: str, markup: str) needs { Page } { if a.changed(id, markup) { Page.html(id, markup) } }
+priv fn App.words(mut a: App, id: str, text: str) needs { Page } { if a.changed(id, text) { Page.text(id, text) } }
+priv fn App.part(mut a: App, id: str, value: f64) needs { Page } {
+    let v = std.f64.round(std.f64.clamp(value, 0.0, 1.0) * 200.0) / 200.0
+    if a.changed("$id%", "$v") { Page.set(id, "part", v.to_f32()) }
+}
+priv fn App.class(mut a: App, id: str, name: str, on: bool) needs { Page } { if a.changed("$id.$name", "$on") { Page.class(id, name, if on { 1 } else { 0 }) } }
+
+pub fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+/// An icon out of the atlas.
+pub fn App.icon(a: App, art: art.Art, n: u64) -> str {
+    let f = a.brush.book.frame(art, n)
+    "<i class='icon' style='--x:${f.x};--y:${f.y}'></i>"
+}
+pub fn App.icon_of(a: App, t: game.Thing) -> str {
+    a.icon(.Icon, match t {
+        .Weapon(w) => w.tag()
+        .Gift(g) => game.Weapon.count() + g.tag()
+    })
+}
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(seconds, 0.0).to_i64()
+    "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+}
+priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+
+/// The name of whoever has this slot.
+pub fn App.called(a: App, slot: u64) -> str {
+    for n in a.names { if n.slot == slot { return n.name.clone() } }
+    "Hunter"
+}
+
+/// News for the upper edge of the view. What is `big` waits its turn, so that the hunter below stays in sight.
+@derive(Copy, Eq)
+pub enum Weight { Boss, Big, Small }
+pub struct Note { markup: str, left: f64, big: bool }
+pub fn App.tell(mut a: App, weight: Weight, markup: str, seconds: f64) {
+    let big = !(weight is .Small)
+    let same = a.toasts.count { t => t.big == big }
+    if same >= (if big { 6u64 } else { 2 }) {
+        for i in 0..a.toasts.len() {
+            if a.toasts[i].big != big { continue }
+            a.toasts[i].left = 0.0
+            break
+        }
+        a.toasts.retain { t => t.left > 0.0 }
+    }
+    let note = Note { markup: markup.clone(), left: seconds, big }
+    // A boss waits for nobody.
+    if weight is .Boss { a.toasts.insert(0, note) ?? () } else { a.toasts.push(note) }
+}
+
+/// Which screen lies over the world.
+@derive(Copy, Eq, std.Name)
+enum Screen { Link, Title, Play, Cards, Pause, Fallen, End }
+priv fn App.screen(a: App) -> Screen {
+    if a.link != 1 || !a.heard { return .Link }
+    if a.over && a.playing { return .End }
+    if !a.playing { return .Title }
+    if a.own.fallen >= 0.0 { return .Fallen }
+    if a.offer.len() > 0 { return .Cards }
+    if a.paused { return .Pause }
+    .Play
+}
+
+/// The book opens where nothing hurries.
+pub fn App.may_read(a: App) -> bool { a.screen() is .Title | .Pause | .End }
+
+pub fn App.front(mut a: App, dt: f64) needs { Page } {
+    let now = a.screen()
+    if !a.may_read() { a.reading = false }
+    a.class("", "playing", a.playing && !(now is .End | .Link))
+    a.class("", "calm", now is .Cards | .Pause | .End | .Title | .Link)
+    if a.playing { a.hud() }
+    // The new life of a picture that is gone: slain and bosses are counted from the pictures as they are shown.
+    a.bosses_seen.clear()
+    if a.shelf.len() > 0 { for f in a.shelf[0].foes { if f.boss { a.bosses_seen.push((f.kind, f.life)) } } }
+    if a.reading { a.book() } else { a.over_world(now) }
+    // News waits behind cards and sheets.
+    if now is .Play {
+        a.notes(dt)
+    } else {
+        // Who came and who fell is no news any more for whoever lies there.
+        if now is .Fallen { a.toasts.retain { t => t.big } }
+        a.html("toast", "")
+    }
+    a.proclaim(dt, now is .Play, now is .End || a.reading)
+    a.keep()
+}
+priv fn App.over_world(mut a: App, now: Screen) needs { Page } {
+    match now {
+        .Link => a.html("screen", if a.link == 2 { "<div class='sheet narrow'><h2>The night has lost you</h2><p>Finding the way back&hellip;</p></div>" } else { "<h1 class='title'>BloodSurvivor</h1><p class='wait'>Lighting the lantern&hellip;</p>" })
+        .Title => a.title()
+        .Play => a.html("screen", "")
+        .Cards => a.cards()
+        .Pause => a.halt()
+        .Fallen => a.down()
+        .End => a.end()
+    }
+}
+
+priv fn App.notes(mut a: App, dt: f64) needs { Page } {
+    let waiting = a.toasts.count { t => t.big }
+    let out = ""
+    let shown = false
+    for i in 0..a.toasts.len() {
+        if a.toasts[i].big {
+            if shown { continue }
+            shown = true
+            // When more are waiting it goes by faster.
+            a.toasts[i].left -= dt * if waiting > 1 { 2.2 } else { 1.0 }
+        } else { a.toasts[i].left -= dt }
+        out.push(a.toasts[i].markup)
+    }
+    a.toasts.retain { t => t.left > 0.0 }
+    a.html("toast", out)
+}
+
+// ---- in the night ----
+
+priv fn App.hud(mut a: App) needs { Page } {
+    if a.changed("hud", "night") { Page.html("hud", "<div id='blood'><i></i></div><div id='level'></div><div id='own'></div><div id='clock'></div><div id='count'></div><div id='bosses'></div><div id='roster'></div><button id='halt' data-do='escape' aria-label='Pause'><i></i></button>") }
+    a.part("blood", a.own.blood)
+    a.words("level", "Level ${a.own.level}")
+    a.words("clock", clock(a.clock))
+    a.words("count", "${game.grouped(a.own.slain.to_i64())} slain")
+    if a.changed("own?", a.things()) {
+        let out = "<div>"
+        for w in game.Weapon.values() { if a.build.weapons[w.tag()] > 0 { out.push(a.owned(.Weapon(w))) } }
+        out.push("</div><div>")
+        for g in game.Gift.values() { if a.build.gifts[g.tag()] > 0 { out.push(a.owned(.Gift(g))) } }
+        out.push("</div><div class='seals'>")
+        for b in game.Bond.values() { if a.build.bound(b) { out.push(a.icon(.Seal, b.tag())) } }
+        out.push("</div>")
+        a.html("own", out)
+    }
+    let bosses = ""
+    for i in 0..std.num.min(a.bosses_seen.len(), 3) {
+        let (k, life) = a.bosses_seen[i]
+        bosses.push("<div class='boss'><b>${k.title()}</b><div><i style='width:${std.f64.round(life * 100.0).to_i64()}%'></i></div></div>")
+    }
+    a.html("bosses", bosses)
+    // Who else is out here; the strongest first.
+    let out = ""
+    if a.present > 1 {
+        out.push("<b>${many(a.present, "hunter", "hunters")}</b>")
+        let list: Vec<(i64, u64)> = []
+        for i in 0..a.names.len() { list.push((-a.names[i].level * 1000000 - a.names[i].slain.to_i64(), i)) }
+        list.sort_by_key { x => x.0 }
+        for j in 0..std.num.min(list.len(), 6) {
+            let i = list[j].1
+            out.push("<span class='${if a.names[i].fallen { "gone" } else { "" }}'><i style='background:${css(if a.names[i].slot == a.own.slot { 0xe03040 } else { hue(a.names[i].slot) })}'></i>${escape(a.names[i].name)} <em>${a.names[i].level}</em></span>")
+        }
+    }
+    a.html("roster", out)
+}
+priv fn css(c: u32) -> str {
+    let r = c >> 16 & 255
+    let g = c >> 8 & 255
+    let b = c & 255
+    "rgb($r,$g,$b)"
+}
+priv fn App.things(a: App) -> str {
+    let out = ""
+    for n in a.build.weapons { out.push("$n,") }
+    for n in a.build.gifts { out.push("$n,") }
+    out
+}
+priv fn App.owned(a: App, t: game.Thing) -> str {
+    let n = a.build.level(t)
+    "<span class='${if n >= game.MAX_LEVEL { "full" } else { "" }}'>${a.icon_of(t)}<em>$n</em></span>"
+}
+/// Ten marks, `level` of them filled; with `fresh` the last of these is the one a card would add.
+priv fn pips(level: i64, fresh: bool) -> str {
+    let out = "<div class='pips'>"
+    for i in 1..=game.MAX_LEVEL { out.push(if i > level { "<i></i>" } else if fresh && i == level { "<i class='new'></i>" } else { "<i class='on'></i>" }) }
+    out.push("</div>")
+    out
+}
+
+// ---- cards ----
+
+priv fn App.cards(mut a: App) needs { Page } {
+    for i in 0..a.offer.len() { a.class("card$i", "pick", i == a.pick) }
+    a.guard()
+    if !a.changed("cards", "${a.offer_number} ${a.own.owed} ${a.offer.len()} ${a.things()}") && !a.changed("screen", "cards") { return }
+    let _ = a.changed("screen", "cards")
+    let out = "<div class='choice'><h2>${if a.own.owed > 1 { "${a.own.owed} levels to spend" } else { "Level ${a.own.level}" }}</h2><div id='guard'><b id='guard-says'></b><div id='guard-left'><i></i></div></div><div class='cards'>"
+    for i in 0..a.offer.len() {
+        let t = a.offer[i]
+        let c = a.build.card(t)
+        out.push("<button id='card$i' class='card${if c.is_weapon { " arm" } else { " gift" }}' data-do='${i + 1}'><header>${a.icon_of(t)}<div><b>${c.title}</b>")
+        out.push("<span>${if c.is_weapon { "Weapon" } else { "Ability" }}, ${if c.level == 1 { "new" } else if c.level == game.MAX_LEVEL { "last level" } else { "level ${c.level}" }}</span></div></header>${pips(c.level, true)}<div class='body'>")
+        if c.does.len() > 0 { out.push("<p>${c.does}</p>") }
+        if c.gains.len() > 0 {
+            out.push("<ul class='gains'>")
+            for g in c.gains { out.push("<li>$g</li>") }
+            out.push("</ul>")
+        }
+        if c.lessons.len() > 0 {
+            out.push("<ul class='lessons'>${if c.is_weapon { "<li class='head'>To all your attacks</li>" } else { "" }}")
+            for l in c.lessons { out.push("<li>$l</li>") }
+            out.push("</ul>")
+        }
+        for b in c.wakes { out.push("<div class='bond wakes'>${a.icon(.Seal, b.tag())}<div><b>Awakens ${b.title()}</b><span>${b.does()}</span></div></div>") }
+        // Only the two that are closest: more nobody reads in a fight.
+        let shown: u64 = 0
+        for (b, mate, level) in c.nears {
+            if shown == 2 || (c.wakes.len() > 0 && shown == 1) { break }
+            shown += 1
+            out.push("<div class='bond'>${a.icon(.Seal, b.tag())}<div><b>Towards ${b.title()}</b><span class='does'>${b.does()}</span><span>${mate.title()} ${std.num.min(level, game.BOND_LEVEL)}/${game.BOND_LEVEL}, this ${std.num.min(c.level, game.BOND_LEVEL)}/${game.BOND_LEVEL}</span></div></div>")
+        }
+        out.push("</div></button>")
+    }
+    out.push("</div>")
+    out.push(if a.own.owed > 2 { "<button class='quiet' data-do='fate'>Let fate choose all ${a.own.owed}</button>" } else { "<p class='keys'>1 2 3, or arrows and Enter</p>" })
+    out.push("</div>")
+    Page.html("screen", out)
+    // The new cards know nothing yet of which one is meant.
+    for i in 0..a.offer.len() { a.forget("card$i.pick") }
+    for i in 0..a.offer.len() { a.class("card$i", "pick", i == a.pick) }
+    for key in ["guard.on", "guard.over", "guard-says", "guard-left%"] { a.forget(key) }
+    a.guard()
+}
+/// How long the dead still keep away while the cards are open. Alone the world waits, and nothing is to be shown.
+priv fn App.guard(mut a: App) needs { Page } {
+    let left = a.own.ward
+    a.class("guard", "on", a.present > 1)
+    a.class("guard", "over", left <= 0.0 && !a.asleep)
+    a.words("guard-says", if a.asleep { "The night waits" } else if left > 0.0 { "Protected ${std.f64.ceil(left).to_i64()}" } else { "The dead can reach you" })
+    a.part("guard-left", left / game.SHELTER)
+}
+
+/// All that is owned, with its level, and the bonds that are awake.
+priv fn App.owning(a: App) -> str {
+    let out = "<div class='owning'>"
+    for w in game.Weapon.values() { if a.build.weapons[w.tag()] > 0 { out.push("<div>${a.icon_of(.Weapon(w))}<div><b>${w.title()}</b>${pips(a.build.weapons[w.tag()], false)}</div></div>") } }
+    for g in game.Gift.values() { if a.build.gifts[g.tag()] > 0 { out.push("<div>${a.icon_of(.Gift(g))}<div><b>${g.title()}</b>${pips(a.build.gifts[g.tag()], false)}</div></div>") } }
+    out.push("</div>")
+    let awake = ""
+    for b in game.Bond.values() { if a.build.bound(b) { awake.push("<div class='bond wakes'>${a.icon(.Seal, b.tag())}<div><b>${b.title()}</b><span>${b.does()}</span></div></div>") } }
+    if awake.len() > 0 { out.push("<h3>Bonds awake</h3><div class='bonds'>$awake</div>") }
+    out
+}
+
+priv fn App.halt(mut a: App) needs { Page } {
+    a.html("screen", "<div class='sheet'><h2>Paused</h2>${if a.present > 1 { "<p>The night goes on, and the dead still find you.</p>" } else { "" }}${a.owning()}<div class='row'><button class='main' data-do='enter'>Back into the night</button><button class='quiet' data-do='feats'>${a.book_name()}</button><button class='quiet' data-do='m'>Sound: ${if a.quiet { "off" } else { "on" }}</button></div></div>")
+}
+
+priv fn App.down(mut a: App) needs { Page } {
+    let left = std.f64.max(game.RISING - a.own.fallen, 0.0)
+    let text = if a.own.raised > 0.0 { "A friend is raising you" } else { "You rise in ${std.f64.ceil(left).to_i64()}, or when a friend stands beside you" }
+    a.html("screen", "<div class='fallen'><h2>You have fallen</h2><p>$text</p></div>")
+}
+
+// ---- before and after ----
+
+priv fn App.title(mut a: App) needs { Page } {
+    let others = if a.visitors > 1 { a.visitors - 1 } else { 0 }
+    let who = if a.present > 0 { "${many(a.present, "hunter is", "hunters are")} out there, ${clock(a.clock)} into the night" } else { "Nobody is out there yet" }
+    let best = if a.best.level > 0 { "<p class='best'>Your best: ${clock(a.best.minutes * 60.0)}, level ${a.best.level}, ${game.grouped(a.best.slain)} slain${if a.best.dawns > 0 { ", ${many(a.best.dawns.to_u64(), "dawn", "dawns")} seen" } else { "" }}</p>" } else { "" }
+    if a.changed("screen", "title") {
+        Page.html("screen", "<div class='front'><h1 class='title'>BloodSurvivor</h1><p class='lead'>You walk. Everything else attacks by itself.</p><div class='enter'><input id='name' maxlength='16' placeholder='Your name' autocomplete='off' autocapitalize='words' spellcheck='false' aria-label='Your name' value='${escape(a.name)}'><button class='main' data-do='enter' id='go'></button></div><p id='souls'></p>$best<button class='quiet' data-do='feats' id='feats-go'></button><p class='keys'>W A S D, arrows, a gamepad or your thumb</p></div>")
+        a.forget("souls")
+        a.forget("go")
+        a.forget("feats-go")
+    }
+    a.words("souls", "$who${if others > 0 { ". ${many(others, "other", "others")} on this page" } else { "" }}.")
+    a.words("go", if a.again { if a.next is .Some(n) { "The next night begins in $n" } else { "Wait for the next night" } } else if a.over { "Join the next night" } else if a.present > 0 { "Join them" } else { "Enter the night" })
+    a.words("feats-go", a.book_name())
+}
+priv fn App.forget(mut a: App, key: str) { a.painted.retain { p => p.0 != key } }
+
+priv fn App.end(mut a: App) needs { Page } {
+    let won = a.phase is .Dawn
+    let out = "<div class='sheet end ${if won { "dawn" } else { "lost" }}'><h2>${if won { "The sun rises" } else { "The night has won" }}</h2><p>${if won { "The countess is dust. " } else { "" }}You held out ${clock(a.held)}, reached level ${a.own.level} and slew ${game.grouped(a.own.slain.to_i64())}.${if won { "" } else { a.beckon() }}</p>"
+    let most = 1.0f64
+    for d in a.deeds { most = std.f64.max(most, d) }
+    out.push("<div class='deeds'>")
+    let order: Vec<(i64, u64)> = []
+    for i in 0..a.deeds.len() { if a.deeds[i] > 0.0 || a.build.weapons[i] > 0 { order.push((-a.deeds[i].to_i64(), i)) } }
+    order.sort()
+    for (d, i) in order {
+        let w = game.Weapon.values()[i]
+        out.push("<div>${a.icon_of(.Weapon(w))}<b>${w.title()}</b><span><i style='width:${std.f64.round(-d.to_f64() / most * 100.0).to_i64()}%'></i></span><em>${game.grouped(-d)}</em></div>")
+    }
+    out.push("</div>")
+    out.push(a.honours())
+    let book = "<button class='quiet' data-do='feats'>${a.book_name()}</button>"
+    out.push(if a.again { "<p class='wait'>The next night begins${if a.next is .Some(n) { " in $n" } else { "" }}&hellip;</p><div class='row'>$book</div>" } else { "<div class='row'><button class='main' data-do='enter'>Into the next night</button>$book${if a.next is .Some(n) { "<span class='soon'>begins in $n</span>" } else { "" }}</div>" })
+    out.push("</div>")
+    a.html("screen", out)
+}
+
+/// Remembers the best night of this browser.
+priv fn App.keep(mut a: App) needs { Page } {
+    if a.playing && !a.over { a.ended = false }
+    if !a.over || !a.playing || a.ended { return }
+    a.ended = true
+    a.write_down()
+    let won = a.phase is .Dawn
+    a.say(if won { "win" } else { "dead" }, 1.0, 0.0, if won { 1.0 } else { 0.8 })
+    let best = a.best
+    // What counts is the own time out there: nobody earns a dawn by coming shortly before it.
+    if won && a.held >= 300.0 { best.dawns += 1 }
+    if a.held / 60.0 > best.minutes || (a.held / 60.0 == best.minutes && a.own.slain.to_i64() > best.slain) {
+        best.minutes = a.held / 60.0
+        best.level = a.own.level
+        best.slain = a.own.slain.to_i64()
+    }
+    a.best = best
+    Page.save("best", "${best.minutes} ${best.level} ${best.slain} ${best.dawns}")
+}
+pub fn read_best(text: str) -> Best {
+    let parts: Vec<str> = []
+    for p in text.split(" ") { parts.push(p.clone()) }
+    if parts.len() != 4 { return Best {} }
+    Best { minutes: std.num.parse_f64(parts[0]) ?? 0.0, level: std.num.parse_i64(parts[1]) ?? 0, slain: std.num.parse_i64(parts[2]) ?? 0, dawns: std.num.parse_i64(parts[3]) ?? 0 }
+}
+
+/// New cards, a new night: whatever belonged to the last is put away.
+pub fn App.learn(mut a: App, p: wire.Picture, entered: bool) needs { Page } {
+    if entered {
+        a.shows.clear()
+        a.bits.clear()
+        a.stains.clear()
+        a.paces.clear()
+        a.toasts.clear()
+        // Whoever was pausing when the line broke still is, and a page that nobody looks at must not leave its hunter standing.
+        a.paused = p.own.paused
+        if !a.shown { a.pause(true) }
+        a.pick = 0
+        // After a broken line the server goes on counting where it was.
+        a.number = p.own.walked
+        a.x = p.own.x
+        a.y = p.own.y
+        a.was_x = a.x
+        a.was_y = a.y
+    }
+    if p.offer.len() > 0 && p.offer_number != a.offer_number { a.pick = 0 }
+}

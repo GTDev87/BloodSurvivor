@@ -1,0 +1,298 @@
+/// Names and card texts. What a card says is worked out from the same tables the game runs on, so it cannot promise anything else.
+namespace game
+
+pub fn Weapon.title(w: Weapon) -> str {
+    match w {
+        .Fang => "Bone Fangs"
+        .Stake => "Heartstaker"
+        .Reaper => "Red Reaper"
+        .Pyre => "Pyre Flask"
+        .Rime => "Rime Nova"
+        .Storm => "Storm Rod"
+        .Skulls => "Grinning Skulls"
+        .Ravens => "Murder of Ravens"
+        .Ray => "Crimson Ray"
+        .Bell => "Grave Bell"
+        .Miasma => "Miasma Censer"
+        .Graves => "Restless Graves"
+    }
+}
+pub fn Weapon.does(w: Weapon) -> str {
+    match w {
+        .Fang => "Daggers fly at the nearest foe."
+        .Stake => "A heavy stake flies at the strongest foe near you, through all in its way."
+        .Reaper => "A scythe sweeps through everything close to you."
+        .Pyre => "Flasks burst among the dead and leave burning ground."
+        .Rime => "A ring of ice splinters flies out on all sides."
+        .Storm => "Lightning strikes foes around you."
+        .Skulls => "Skulls circle you and bite what they touch."
+        .Ravens => "Ravens hunt on their own, from foe to foe."
+        .Ray => "A ray of blood burns through everything in line."
+        .Bell => "Each toll sends out a ring that throws the dead back."
+        .Miasma => "A poison cloud surrounds you."
+        .Graves => "Graves open under the dead and burst."
+    }
+}
+pub fn Weapon.awakens(w: Weapon) -> str {
+    match w {
+        .Fang => "The daggers come back."
+        .Stake => "Every stake explodes at its end."
+        .Reaper => "The scythe goes all the way round."
+        .Pyre => "The fire throws embers."
+        .Rime => "What is frozen shatters into more ice."
+        .Storm => "Lightning strikes twice."
+        .Skulls => "A second ring turns against the first."
+        .Ravens => "Each hunt strikes twice as many foes."
+        .Ray => "The ray becomes a cross."
+        .Bell => "The ring returns and draws the dead back in."
+        .Miasma => "Some of the poisoned leave clouds when they die."
+        .Graves => "Graves open three times."
+    }
+}
+/// What one more of it is.
+priv fn Weapon.one(w: Weapon, n: i64) -> str {
+    let (one, many) = match w {
+        .Fang => ("dagger", "daggers")
+        .Stake => ("stake", "stakes")
+        .Reaper => ("sweep", "sweeps")
+        .Pyre => ("flask", "flasks")
+        .Rime => ("splinter", "splinters")
+        .Storm => ("strike", "strikes")
+        .Skulls => ("skull", "skulls")
+        .Ravens => ("raven", "ravens")
+        .Ray => ("ray", "rays")
+        .Bell => ("toll", "tolls")
+        .Miasma => ("cloud", "clouds")
+        .Graves => ("grave", "graves")
+    }
+    if n == 1 { one.clone() } else { many.clone() }
+}
+
+pub fn Gift.title(g: Gift) -> str {
+    match g {
+        .Might => "Black Blood"
+        .Frenzy => "Frenzy"
+        .Twins => "Twin Souls"
+        .Swell => "Swelling Moon"
+        .Splinter => "Splinterbone"
+        .Ricochet => "Ricochet"
+        .Volatile => "Volatile Blood"
+        .Thirst => "Red Thirst"
+        .Cruelty => "Cruelty"
+        .Eye => "Hunter's Eye"
+        .Heart => "Iron Heart"
+        .Stride => "Swift Boots"
+        .Lodestone => "Lodestone"
+        .Catalyst => "Catalyst"
+    }
+}
+pub fn Gift.does(g: Gift) -> str {
+    match g {
+        .Might => "Everything hits harder."
+        .Frenzy => "Everything attacks more often."
+        .Twins => "One more of whatever your weapons send out."
+        .Swell => "Everything grows and lasts longer."
+        .Splinter => "Hits break into splinters that hit again."
+        .Ricochet => "What flies bounces on to the next foe."
+        .Volatile => "The slain explode."
+        .Thirst => "Damage you deal heals you."
+        .Cruelty => "More critical hits, and worse ones."
+        .Eye => "Your shots turn towards their prey."
+        .Heart => "More life, thicker skin, wounds that close."
+        .Stride => "You walk faster and strike faster."
+        .Lodestone => "Blood comes from further away and teaches more."
+        .Catalyst => "Fire, frost, venom and wounds bite harder and react more strongly."
+    }
+}
+
+pub fn Bond.title(b: Bond) -> str {
+    match b {
+        .TeslaCrown => "Tesla Crown"
+        .BoneHalo => "Bone Halo"
+        .Gaze => "Gaze of the Dead"
+        .Phoenix => "Phoenix"
+        .Thunderbirds => "Old Norse God"
+        .WinterToll => "Winter Toll"
+        .Hellfume => "Hellfume"
+        .ThousandCuts => "Thousand Cuts"
+        .DoomKnell => "Doom Knell"
+        .LightningRod => "Lightning Rod"
+        .FrostGraves => "Frost Graves"
+        .Gravemist => "Gravemist"
+        .WildHunt => "Wild Hunt"
+        .Prism => "Prism"
+        .Serpent => "Serpent"
+        .KnifeStorm => "Knife Storm"
+        .CrimsonHarvest => "Crimson Harvest"
+        .Corpsefire => "Corpsefire"
+        .Carrion => "Carrion"
+        .Executioner => "Executioner"
+        .Plague => "Plague"
+        .Pinball => "Pinball"
+        .Quickening => "Quickening"
+        .Wildfire => "Wildfire"
+        .Undertow => "Undertow"
+    }
+}
+pub fn Bond.does(b: Bond) -> str {
+    match b {
+        .TeslaCrown => "Every storm also leaps from each skull."
+        .BoneHalo => "Every skull throws a dagger too."
+        .Gaze => "Every skull casts a thin ray."
+        .Phoenix => "Ravens leave fire where they strike."
+        .Thunderbirds => "Ravens call down lightning, and every ninth brings the hammer."
+        .WinterToll => "The bell's ring freezes and throws ice."
+        .Hellfume => "What burns in the miasma explodes."
+        .ThousandCuts => "Every sweep flings daggers."
+        .DoomKnell => "The reaped toll a small bell."
+        .LightningRod => "Stakes call lightning into the staked."
+        .FrostGraves => "Graves burst into ice."
+        .Gravemist => "Graves leave clouds of poison."
+        .WildHunt => "The whole flock dives on what you stake, and strikes twice as many foes."
+        .Prism => "The ray splits at the first foe."
+        .Serpent => "The ray bends from foe to foe."
+        .KnifeStorm => "Every fifth throw goes all around."
+        .CrimsonHarvest => "Reaped foes heal you and widen the next sweep."
+        .Corpsefire => "Exploding dead leave fire."
+        .Carrion => "Ravens explode when they strike."
+        .Executioner => "Stakes slay the weakened outright."
+        .Plague => "The venom of the slain leaps on."
+        .Pinball => "Skulls knock bouncing bones out of foes."
+        .Quickening => "Every toll hastens all other weapons."
+        .Wildfire => "Fire spreads from foe to foe."
+        .Undertow => "Graves pull the dead in before they burst."
+    }
+}
+pub fn Kind.title(k: Kind) -> str {
+    match k {
+        .Shambler => "Shambler"
+        .Bride => "Bride"
+        .Runner => "Runner"
+        .Crawler => "Crawler"
+        .Spitter => "Spitter"
+        .Bloater => "Bloater"
+        .Knight => "Knight"
+        .Wraith => "Wraith"
+        .Howler => "Howler"
+        .Brute => "Brute"
+        .Digger => "The Grave Digger"
+        .Choir => "The Choir"
+        .Countess => "Countess of the Blood Moon"
+    }
+}
+/// Things as one number: weapons first, then gifts.
+pub fn Thing.number(t: Thing) -> u64 {
+    match t {
+        .Weapon(w) => w.tag()
+        .Gift(g) => Weapon.count() + g.tag()
+    }
+}
+pub fn Thing.title(t: Thing) -> str {
+    match t {
+        .Weapon(w) => w.title()
+        .Gift(g) => g.title()
+    }
+}
+
+/// Everything a card shows.
+pub struct Card {
+    title: str
+    is_weapon: bool
+    /// The level it would have.
+    level: i64
+    /// What it is, for something new.
+    does: str
+    /// Its own numbers.
+    gains: Vec<str>
+    /// What it brings to all attacks and to the hero.
+    lessons: Vec<str>
+    /// Bonds that would awaken.
+    wakes: Vec<Bond>
+    /// Bonds that would come closer, with the other half and the level it has.
+    nears: Vec<(Bond, Thing, i64)>
+}
+
+/// 0.074 as 7, 12.0 as 12, 0.7 as 0.7.
+priv fn number(x: f64) -> str {
+    let tenths = std.f64.round(x * 10.0).to_i64()
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+priv fn share(x: f64) -> str { "${number(x * 100.0)}%" }
+
+/// What this level of a weapon adds, in words, with what it then has.
+pub fn Gain.words(g: Gain, w: Weapon, level: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    let first = w.spec(1)
+    let now = w.spec(level)
+    if g.damage > 0.0 { out.push("+${number(g.damage)} damage, now ${number(now.damage)}") }
+    if g.reach > 0.0 { out.push("+${number(g.reach)} distance, now ${number(now.reach)}") }
+    if g.count > 0 { out.push("+${g.count} ${w.one(g.count)}, now ${now.count}") }
+    if g.size > 0.0 { out.push("${share(g.size / first.size)} wider") }
+    if g.faster > 0.0 { out.push("${share(g.faster)} faster") }
+    if g.life > 0.0 { out.push("+${number(g.life)} s longer") }
+    if g.pierce > 0 { out.push(if w is .Ravens { "+${g.pierce} ${if g.pierce == 1 { "foe" } else { "foes" }} a hunt, now ${1 + now.pierce}" } else { "pierces ${g.pierce} more" }) }
+    out
+}
+/// The numbers of a weapon that is new.
+priv fn Weapon.starts(w: Weapon) -> Vec<str> {
+    let s = w.spec(1)
+    ["${number(s.damage)} damage", "${number(s.reach)} distance", "${s.count} ${w.one(s.count)}"]
+}
+
+/// The difference between two pools, in words. Parted with `;`: first what all attacks get, then what the hero gets.
+pub fn lessons(a: Traits, b: Traits) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.might > a.might { out.push("+${share(b.might - a.might)} damage") }
+    if b.haste > a.haste { out.push("+${share(b.haste - a.haste)} attack speed") }
+    if b.more > a.more { out.push("+${b.more - a.more} of everything") }
+    if b.size > a.size { out.push("+${share(b.size - a.size)} size") }
+    if b.lasting > a.lasting { out.push("+${share(b.lasting - a.lasting)} duration") }
+    if b.speed > a.speed { out.push("+${share(b.speed - a.speed)} flight speed") }
+    if b.pierce > a.pierce { out.push("pierces ${b.pierce - a.pierce} more") }
+    if b.bounce > a.bounce { out.push("bounces ${b.bounce - a.bounce} more") }
+    if b.split > a.split { out.push("+${b.split - a.split} ${if b.split - a.split == 1 { "splinter" } else { "splinters" }}") }
+    if b.split_power > a.split_power { out.push("+${share(b.split_power - a.split_power)} splinter damage") }
+    if b.homing > a.homing { out.push(if a.homing == 0.0 { "turns towards prey" } else { "turns ${number(std.f64.round((b.homing - a.homing) * 180.0 / std.f64.PI))}° sharper" }) }
+    if b.chain > a.chain { out.push("+${share(b.chain - a.chain)} to leap on") }
+    if b.echo > a.echo { out.push("+${share(b.echo - a.echo)} to strike twice") }
+    if b.burn > a.burn { out.push("+${share(b.burn - a.burn)} burning") }
+    if b.chill > a.chill { out.push("+${share(b.chill - a.chill)} chill") }
+    if b.venom > a.venom { out.push("+${share(b.venom - a.venom)} venom") }
+    if b.bleed > a.bleed { out.push("+${share(b.bleed - a.bleed)} bleeding") }
+    if b.mark > a.mark { out.push("the marked take +${share(b.mark - a.mark)}") }
+    if b.blast > a.blast { out.push("+${share(b.blast - a.blast)} of the slain explode") }
+    if b.crit > a.crit { out.push("+${share(b.crit - a.crit)} critical hits") }
+    if b.crit_power > a.crit_power { out.push("+${share(b.crit_power - a.crit_power)} critical damage") }
+    if b.leech > a.leech { out.push("+${number((b.leech - a.leech) * 100.0)}% of damage heals") }
+    if b.marks > a.marks { out.push("+${share(b.marks - a.marks)} marks and reactions") }
+    if b.life > a.life { out.push("+${number(b.life - a.life)} life") }
+    if b.armour > a.armour { out.push("+${number(b.armour - a.armour)} armour") }
+    if b.healing > a.healing { out.push("+${number((b.healing - a.healing) * 10.0)} life in 10 s") }
+    if b.stride > a.stride { out.push("+${share(b.stride - a.stride)} walking") }
+    if b.reach > a.reach { out.push("+${share(b.reach - a.reach)} reach for blood") }
+    if b.learning > a.learning { out.push("+${share(b.learning - a.learning)} learning") }
+    out
+}
+
+pub fn Build.card(b: Build, t: Thing) -> Card {
+    let level = b.level(t) + 1
+    let after = b.clone()
+    after.raise(t)
+    let wakes: Vec<Bond> = []
+    let nears: Vec<(Bond, Thing, i64)> = []
+    for x in Bond.values() {
+        let (one, other) = x.halves()
+        let mate = if one == t { other } else if other == t { one } else { continue }
+        if b.bound(x) { continue }
+        if after.bound(x) { wakes.push(x) } else if b.level(mate) > 0 { nears.push((x, mate, b.level(mate))) }
+    }
+    let gains: Vec<str> = []
+    let does = match t {
+        .Weapon(w) => {
+            gains = if level > 1 { w.gain(level).words(w, level) } else { w.starts() }
+            if level == MAX_LEVEL { w.awakens() } else if level == 1 { w.does() } else { "" }
+        }
+        .Gift(g) => if level == 1 { g.does() } else { "" }
+    }
+    Card { title: t.title(), is_weapon: t is .Weapon(_), level, does, gains, lessons: lessons(b.traits(), after.traits()), wakes, nears }
+}

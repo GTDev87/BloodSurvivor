@@ -1,0 +1,7 @@
+// Plays nights without a page: blood build tools/trial -o build/trial && build/trial [players] [nights] [minutes]
+Package {
+    name: "trial"
+    entry: "trial.main"
+    caps: [.Clock, .Stdio, .Env]
+    deps: [Dep { name: "game", caps: [] }]
+}

@@ -1,0 +1,92 @@
+/// The title: a slow waltz of 32 bars in D minor at 96 beats a minute, 60 seconds. A music box
+/// begins over a falling bass (D C# C B Bb A G# A), a reed answers, the choir sings the middle part
+/// in the brighter F, and all of them return.
+namespace bloodshot.survivor
+
+priv const WALTZ: Grid = Grid { step: 7500, bar: 12 }
+
+priv const TUNE_BOX: str = "A5:8 F5:4 | G5:6 F5:2 E5:4 | G5:8 E5:4 | F5:6 E5:2 D5:4 | D5:4 G5:4 Bb5:4 | A5:8 F5:4 | E5:4 G#5:4 B5:4 | A5:12"
+priv const TUNE_ANSWER: str = "A5:8 D6:4 | C#6:6 B5:2 A5:4 | C6:8 A5:4 | B5:6 A5:2 G5:4 | Bb5:6 A5:2 G5:4 | A5:6 F5:2 D5:4 | E5:4 G5:4 C#5:4 | D5:12"
+priv const TUNE_MIDDLE: str = "C5:4 F5:4 A5:4 | G5:8 E5:4 | F5:8 D5:4 | E5:12 | D5:4 F5:4 Bb5:4 | A5:8 F5:4 | G5:4 Bb5:4 A5:2 G5:2 | G5:4 F5:2 E5:2 C#5:4"
+priv const TUNE_LAST: str = "A5:8 D6:4 | C#6:6 D6:2 E6:4 | C6:6 D6:2 C6:4 | B5:6 C6:2 B5:4 | Bb5:4 D6:4 G5:4 | A5:6 G5:2 F5:4 | E5:6 F5:2 C#5:4 | D5:12"
+
+pub fn title() -> audio.Buffer {
+    let g = WALTZ
+    let n = g.at(32, 0)
+    let h = changes("Dm A/C# Am/C G7/B Gm/Bb Dm/A E7/G# A | Dm A/C# Am/C G7/B Gm/Bb Dm/A E0,A7 Dm | F C/E Dm Am Bb F/A Gm A7 | Dm A/C# Am/C G7/B Gm/Bb Dm/A A7 Dm")
+    let out = audio.Buffer.silent(audio.SR, n)
+    let room = Space { seconds: 2.8, before_ms: 28.0, damp: 0.45, size: 1.2, wet: 0.55, echo_ms: 468.75, feedback: 0.34, echo_wet: 0.45 }
+
+    let box = Desk.new(n, true)
+    let toy = Place { pan: 0.1, hall: 0.35, echo: 0.22 }
+    for m in tune(TUNE_BOX, 12) { box.ring(g.at(0, m.at), audio.midi_to_hz(m.midi), 1.9, 0.20 * m.weight(12), TINE, toy) }
+    for m in tune(TUNE_ANSWER, 12) { box.ring(g.at(8, m.at), audio.midi_to_hz(m.midi), 1.6, 0.11 * m.weight(12), TINE, toy) }
+    for m in tune(TUNE_LAST, 12) { box.ring(g.at(24, m.at), audio.midi_to_hz(m.midi), 1.7, 0.16 * m.weight(12), TINE, toy) }
+    // Small runs where the melody holds its breath.
+    for m in tune("-:4 A4:2 C#5:2 E5:2 A5:2", 12) { box.ring(g.at(7, m.at), audio.midi_to_hz(m.midi + 12.0), 1.2, 0.08, TINE, toy) }
+    for m in tune("-:4 F5:2 E5:2 D5:2 A4:2", 12) { box.ring(g.at(15, m.at), audio.midi_to_hz(m.midi + 12.0), 1.2, 0.08, TINE, toy) }
+    for m in tune("-:4 F5:2 D5:2 A4:2 F4:2", 12) { box.ring(g.at(31, m.at), audio.midi_to_hz(m.midi + 12.0), 1.2, 0.08, TINE, toy) }
+    layer(mut out, box, room, -22.0)
+
+    let reed = Desk.new(n, true)
+    let voice = Reed {
+        env: Env { attack: 0.020, decay: 0.5, sustain: 0.75, release: 0.10 }
+        width: 0.5, sway: 0.08, cut: 2100.0, bite: 0.3, cents: 6.0, vibrato: 14.0, wait: 0.3, under: 0.10, gain: 0.2
+        place: Place { pan: -0.08, hall: 0.35, echo: 0.18 }
+    }
+    reed.play(g, 8, tune(TUNE_ANSWER, 12), 0.0, 1.0, 0.98, voice)
+    reed.play(g, 16, tune(TUNE_MIDDLE, 12), 0.0, 0.95, 0.98, voice)
+    reed.play(g, 24, tune(TUNE_LAST, 12), 0.0, 1.0, 0.98, Reed { width: 0.25, cut: 2900.0, ..voice })
+    layer(mut out, reed, room, -23.0)
+
+    let quill = Desk.new(n, true)
+    let left = Place { pan: -0.2, hall: 0.3 }
+    for b in 0..32 {
+        for beat in 0..3 {
+            let c = if beat == 2 { b * 2 + 1 } else { b * 2 }
+            if beat == 0 {
+                quill.quill(g.at(b, 0), g.step * 10, h[c].ground(38), 1.0, left)
+                quill.quill(g.at(b, 0), g.step * 10, h[c].ground(38) + 12.0, 0.45, left)
+            } else {
+                let notes = h[c].voicing(57)
+                for k in 0..notes.len() {
+                    // Rolled a little, as a player would.
+                    quill.quill(g.at(b, beat * 4) + k * 620, g.step * 3, notes[k].to_f32(), 0.42, left)
+                }
+            }
+        }
+    }
+    layer(mut out, quill, room, -24.0)
+
+    let deep = Desk.new(n, true)
+    let bow = Strings { env: Env { attack: 0.35, decay: 1.0, sustain: 0.9, release: 0.30 }, cut: 1300.0, place: Place { hall: 0.4 } }
+    deep.pad(g, bars(8, 16), h, 53, 0.8, bow)
+    deep.pad(g, bars(16, 32), h, 53, 1.0, bow)
+    for b in 0..32 {
+        d_bass(mut deep, g, b, h[b * 2].ground(38), if b < 8 { 0.7 } else { 1.0 })
+    }
+    layer(mut out, deep, room, -26.0)
+
+    let choir = Desk.new(n, true)
+    let far = Choir { from: audio.Vowel.U, to: audio.Vowel.O, attack: 0.22, release: 0.30, bright: 0.42, hall: 0.6 }
+    choir.choir(g, bars(4, 8), h, 57, 0.45, far)
+    choir.choir(g, bars(16, 24), h, 57, 1.0, Choir { from: audio.Vowel.O, to: audio.Vowel.A, ..far })
+    choir.choir(g, bars(24, 32), h, 57, 0.8, far)
+    for m in tune(TUNE_LAST, 12) { choir.sing(g.at(24, m.at), m.len * g.step, m.midi - 12.0, 0.7, 0.0, Choir { from: audio.Vowel.A, to: audio.Vowel.O, ..far }) }
+    layer(mut out, choir, room, -25.0)
+
+    let bells = Desk.new(n, true)
+    for b in [0u64, 8, 16, 24] {
+        bells.ring(g.at(b, 0), audio.midi_to_hz(h[b * 2].ground(48)), 5.0, 0.24, BELL, Place { pan: 0.2, hall: 0.45 })
+    }
+    layer(mut out, bells, room, -27.0)
+
+    seal(out, 0.0, -2.0)
+}
+
+/// One long, dark string under each bar.
+priv fn d_bass(mut d: Desk, g: Grid, b: u64, midi: f32, vel: f32) {
+    d.strings(g.at(b, 0), g.bar * g.step, midi, 1.3 * vel, Strings {
+        env: Env { attack: 0.10, decay: 1.2, sustain: 0.7, release: 0.20 }, cut: 520.0, place: Place { hall: 0.15 }
+    })
+}

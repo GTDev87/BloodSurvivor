@@ -1,0 +1,5 @@
+// Every picture of the game, drawn as letters. No page, no canvas.
+Package {
+    name: "art"
+    caps: []
+}

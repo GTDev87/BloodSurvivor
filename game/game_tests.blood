@@ -1,0 +1,900 @@
+namespace game
+
+/// A world with one hero who owns exactly this, and `n` shamblers with much life around them.
+priv fn arena(owned: Vec<(Thing, i64)>, n: i64, life: f64) -> World {
+    let w = World.new(7)
+    let _ = w.join("test")
+    w.heroes[0].owed = 0
+    w.heroes[0].offer.clear()
+    for (t, level) in owned { for _ in 0..level { w.learn(0, t) } }
+    w.heroes[0].traits.life = 1000000.0
+    w.heroes[0].life = 1000000.0
+    ring(mut w, n, life)
+    w
+}
+priv fn ring(mut w: World, n: i64, life: f64) {
+    for j in 0..n {
+        let a = std.f64.TAU * j.to_f64() / n.to_f64()
+        let d = 34.0 + (j % 4).to_f64() * 9.0
+        w.spawn(.Shambler, w.heroes[0].x + std.f64.cos(a) * d, w.heroes[0].y + std.f64.sin(a) * d, false)
+        let k = w.foes.len() - 1
+        w.foes[k].life = life
+        w.foes[k].most = life
+    }
+}
+priv fn run(mut w: World, seconds: f64) -> Vec<Event> {
+    let all: Vec<Event> = []
+    for _ in 0..(seconds * 30.0).to_u64() {
+        w.step()
+        for e in w.events { all.push(e) }
+        w.events.clear()
+    }
+    all
+}
+priv fn dealt(w: World) -> f64 { w.heroes[0].dealt.fold(0.0f64, { sum, d => sum + d }) }
+
+priv fn must(right: bool, what: str) {
+    if !right { let _ = dbg(what.clone()) }
+    assert right
+}
+
+test "every weapon strikes by itself" {
+    for k in Weapon.values() {
+        let w = arena([(.Weapon(k), 1)], 12, 100000.0)
+        let _ = run(mut w, 6.0)
+        must(w.heroes[0].dealt[k.tag()] > 20.0, "${k.name()} did only ${dealt(w)}")
+    }
+}
+
+test "every level of a weapon is worth taking" {
+    for k in Weapon.values() {
+        let before = k.spec(1)
+        for level in 2..=MAX_LEVEL {
+            let s = k.spec(level)
+            let better = s.damage > before.damage || s.reach > before.reach || s.count > before.count || s.rest < before.rest || s.size > before.size || s.life > before.life || s.pierce > before.pierce
+            must(better && s.rest > 0.1, "${k.name()} $level")
+            before = s
+        }
+        // The user's wish: levels bring damage and distance to every weapon.
+        assert k.spec(MAX_LEVEL).damage > k.spec(1).damage * 1.5
+        must(k.spec(MAX_LEVEL).reach > k.spec(1).reach * 1.2, k.name())
+    }
+}
+
+test "every weapon teaches the others, every gift changes the pool" {
+    for t in all_things() {
+        let b = Build.new()
+        let none = b.traits()
+        b.raise(t)
+        b.raise(t)
+        b.raise(t)
+        let some = b.traits()
+        let changed = some.might != none.might || some.haste != none.haste || some.more != none.more || some.size != none.size || some.pierce != none.pierce || some.bounce != none.bounce || some.split != none.split || some.homing != none.homing || some.chain != none.chain || some.echo != none.echo || some.burn != none.burn || some.chill != none.chill || some.venom != none.venom || some.bleed != none.bleed || some.mark != none.mark || some.blast != none.blast || some.crit != none.crit || some.leech != none.leech || some.life != none.life || some.stride != none.stride || some.reach != none.reach
+        assert changed
+    }
+}
+priv fn all_things() -> Vec<Thing> {
+    let all: Vec<Thing> = []
+    for k in Weapon.values() { all.push(.Weapon(k)) }
+    for g in Gift.values() { all.push(.Gift(g)) }
+    all
+}
+
+test "things compound: together they do more than each alone" {
+    let mix: [Weapon; 4] = [.Fang, .Pyre, .Rime, .Ravens]
+    let sum: f64 = 0.0
+    let all: Vec<(Thing, i64)> = []
+    for k in mix {
+        let alone = arena([(.Weapon(k), 5)], 24, 100000.0)
+        let _ = run(mut alone, 20.0)
+        sum += dealt(alone)
+        all.push((.Weapon(k), 5))
+    }
+    let together = arena(all, 24, 100000.0)
+    let _ = run(mut together, 20.0)
+    must(dealt(together) > sum * 1.5, "$sum against ${dealt(together)}")
+}
+
+test "a pierce from the daggers is a pierce for the ice, and strength for the bell" {
+    let plain = arena([(.Weapon(.Bell), 1)], 12, 100000.0)
+    let taught = arena([(.Weapon(.Bell), 1)], 12, 100000.0)
+    taught.heroes[0].traits.pierce = 5
+    let _ = run(mut plain, 12.0)
+    let _ = run(mut taught, 12.0)
+    assert dealt(taught) > dealt(plain) * 1.2
+}
+
+/// What a bond does is seen in what is dealt, shot or shown; with the same dice nothing else can differ.
+priv fn trace(b: Bond, awake: bool, life: f64) -> str {
+    let (one, other) = b.halves()
+    let w = arena([(one, 5), (other, 5)], 30, life)
+    w.heroes[0].bonds[b.tag()] = awake
+    let forms = Vec.filled<u64>(Form.count(), 0)
+    let signs = Vec.filled<u64>(Sign.count(), 0)
+    let venom: f64 = 0.0
+    for s in 0..9 {
+        for e in run(mut w, 1.5) { signs[e.what.tag()] += 1 }
+        for x in w.shots { forms[x.form.tag()] += 1 }
+        for f in w.foes { venom += f.venom }
+        if s % 3 == 2 { ring(mut w, 16, life) }
+    }
+    "${dealt(w).to_i64()} $forms $signs ${w.heroes[0].harvest} $venom"
+}
+test "every bond changes what happens" {
+    for b in Bond.values() { must(trace(b, true, 60.0) != trace(b, false, 60.0) || trace(b, true, 220.0) != trace(b, false, 220.0), b.name()) }
+}
+test "a bond awakens when both halves are at level three" {
+    let w = arena([(.Weapon(.Storm), 3), (.Weapon(.Skulls), 2)], 0, 1.0)
+    assert !w.heroes[0].bound(.TeslaCrown)
+    w.events.clear()
+    w.learn(0, .Weapon(.Skulls))
+    assert w.heroes[0].bound(.TeslaCrown)
+    assert w.events.any { e => e.what is .Bond }
+}
+test "the last level does more than the numbers say" {
+    // Daggers return: more seen in the air after their life than without.
+    let w = arena([(.Weapon(.Fang), 10)], 12, 100000.0)
+    w.heroes[0].traits.pierce = 0
+    let _ = run(mut w, 4.0)
+    let skulls = arena([(.Weapon(.Skulls), 10)], 4, 100000.0)
+    let _ = run(mut skulls, 1.0)
+    assert skulls.shots.count { s => s.form is .Skull } == (Weapon.Skulls.spec(10).count * 2).to_u64()
+    let bell = arena([(.Weapon(.Bell), 10)], 12, 100000.0)
+    let back = false
+    for _ in 0..240 {
+        bell.step()
+        if (bell.shots.any { s => s.form is .Ring && s.seat == 1 }) { back = true }
+    }
+    assert back
+}
+
+test "fire and frost burst into steam, a frozen foe shatters" {
+    let w = arena([(.Weapon(.Pyre), 4), (.Weapon(.Rime), 4)], 24, 3000.0)
+    let steam: u64 = 0
+    let ice: u64 = 0
+    for e in run(mut w, 20.0) {
+        if e.what is .Blast && e.b == 1.0 { steam += 1 }
+        if e.what is .Blast && e.b == 3.0 { ice += 1 }
+    }
+    assert steam > 2
+    let cold = arena([(.Weapon(.Rime), 9), (.Weapon(.Stake), 6)], 24, 900.0)
+    let broken: u64 = 0
+    for e in run(mut cold, 20.0) { if e.what is .Blast && e.b == 3.0 { broken += 1 } }
+    assert broken > 1
+}
+
+test "with everything at its end and a full crowd every step still ends" {
+    let owned: Vec<(Thing, i64)> = []
+    for t in all_things() { owned.push((t, MAX_LEVEL)) }
+    let w = arena(owned, 200, 4000.0)
+    let shots: u64 = 0
+    for _ in 0..12 {
+        ring(mut w, 150, 400.0)
+        let _ = run(mut w, 0.5)
+        shots = std.num.max(shots, w.shots.len())
+        assert w.blows.len() < 20000
+    }
+    assert w.heroes[0].slain > 400
+    assert shots <= 3000
+}
+
+test "the same seed and the same steps give the same night" {
+    let a = play(99)
+    let b = play(99)
+    assert a == b
+    assert play(100) != a
+}
+priv fn play(seed: u32) -> str {
+    let w = World.new(seed)
+    let _ = w.join("a")
+    let _ = w.join("b")
+    for s in 0..2400 {
+        for h in 0..2 {
+            if w.heroes[h].offer.len() > 0 { w.choose(h, w.heroes[h].offer_number, 0) }
+            let a = s.to_f64() * 0.013 + h.to_f64()
+            w.pace(h, 0, std.f64.cos(a), std.f64.sin(a))
+        }
+        w.step()
+        w.events.clear()
+    }
+    "${w.heroes[0].x} ${w.heroes[0].life} ${w.heroes[1].blood} ${w.heroes[1].slain} ${w.foes.len()} ${w.dice.next()}"
+}
+
+test "cards: three different ones, at most six weapons and six gifts, none beyond ten" {
+    for seed in 0..12 {
+        let w = World.new(seed.to_u32())
+        let _ = w.join("a")
+        assert w.heroes[0].offer.len() == 3
+        for t in w.heroes[0].offer { assert t is .Weapon(_) }
+        w.heroes[0].owed = 140
+        let taken: u64 = 0
+        while w.heroes[0].offer.len() > 0 {
+            let o = w.heroes[0].offer.clone()
+            for i in 0..o.len() { for j in 0..i { assert o[i] != o[j] } }
+            for t in o { assert w.heroes[0].build.level(t) < MAX_LEVEL }
+            w.choose(0, w.heroes[0].offer_number, w.dice.below(o.len()))
+            taken += 1
+        }
+        assert taken == 120
+        assert (w.heroes[0].build.weapons.count { n => n == MAX_LEVEL }) == SLOTS
+        assert (w.heroes[0].build.gifts.count { n => n == MAX_LEVEL }) == SLOTS
+        // What is left over turns into strength.
+        assert w.heroes[0].build.surges == 20
+    }
+}
+test "a late click cannot take a card of the next deal" {
+    let w = World.new(3)
+    let _ = w.join("a")
+    w.heroes[0].owed = 3
+    let old = w.heroes[0].offer_number
+    w.choose(0, old, 1)
+    let cards = w.heroes[0].offer.clone()
+    w.choose(0, old, 1)
+    w.choose(0, w.heroes[0].offer_number, 9)
+    assert w.heroes[0].offer.len() == cards.len() && w.heroes[0].owed == 2
+}
+
+test "alone the world waits while cards are open, together it does not" {
+    let w = World.new(5)
+    let a = w.join("a")
+    w.step()
+    assert w.asleep && w.clock == 0.0
+    let b = w.join("b")
+    w.choose(b, w.heroes[b].offer_number, 0)
+    w.step()
+    assert !w.asleep && w.clock > 0.0
+    w.leave(b)
+    let before = w.clock
+    w.step()
+    assert w.asleep && w.clock == before
+    w.choose(a, w.heroes[a].offer_number, 0)
+    w.step()
+    assert !w.asleep
+}
+test "whoever comes late catches up, and the slot of one who left is used again" {
+    let w = World.new(5)
+    let a = w.join("a")
+    w.heroes[a].level = 40
+    let b = w.join("b")
+    assert w.heroes[b].owed == 28 && w.heroes[b].level == 28
+    w.fate(b)
+    assert w.heroes[b].owed == 0 && w.heroes[b].offer.len() == 0
+    w.leave(a)
+    assert w.join("c") == a
+}
+test "the fallen are raised by friends, and all fallen is the end" {
+    let w = World.new(5)
+    for name in ["a", "b"] {
+        let i = w.join(name.clone())
+        w.fate(i)
+    }
+    w.heroes[0].ward = 0.0
+    w.hurt(0, 5000.0)
+    assert !w.heroes[0].standing()
+    w.heroes[1].x = w.heroes[0].x + 10.0
+    w.heroes[1].y = w.heroes[0].y
+    let _ = run(mut w, RAISING + 0.2)
+    assert w.heroes[0].standing() && w.phase is .Night
+    for i in 0..2 {
+        w.heroes[i].ward = 0.0
+        w.heroes[i].spared = 0.0
+        w.hurt(i, 5000.0)
+    }
+    w.step()
+    assert w.phase is .Lost
+    w.next_night()
+    assert w.phase is .Night && w.standing() == 2 && w.heroes[0].level == 1 && w.foes.len() == 0
+}
+
+test "the bosses come at their hours, and with the countess the night ends" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    for (at, kind) in [(299.9f64, Kind.Digger), (599.9, .Choir), (899.9, .Countess)] {
+        w.fate(0)
+        w.clock = at
+        let seen = false
+        for e in run(mut w, 0.3) { if e.what is .Boss && e.a == kind.tag().to_f64() { seen = true } }
+        must(seen, kind.name())
+        // Long enough for every habit of theirs to show.
+        for _ in 0..16 {
+            let _ = run(mut w, 1.0)
+            w.heroes[0].life = 1000000.0
+            w.fate(0)
+        }
+        for i in 0..w.foes.len() { if w.foes[i].kind == kind { w.die(i, 0, .Fang, 9) } }
+    }
+    assert w.phase is .Dawn && w.heroes[0].trophies == 3
+}
+test "every kind has its own health" {
+    let seen: Vec<f64> = []
+    for k in Kind.values() {
+        must(!seen.contains(k.breed().life), k.name())
+        seen.push(k.breed().life)
+    }
+}
+
+test "nobody walks into a stone, and the page walks like the server" {
+    let w = arena([], 0, 1.0)
+    let (x, y) = (w.heroes[0].x, w.heroes[0].y)
+    for s in 0..3000 {
+        let a = s.to_f64() * 0.004
+        let (dx, dy) = (std.f64.cos(a), std.f64.sin(a))
+        w.pace(0, (s % 65536).to_u16(), dx, dy)
+        w.step()
+        let (nx, ny) = walk(x, y, dx, dy, w.heroes[0].traits.stride)
+        x = nx
+        y = ny
+        assert x == w.heroes[0].x && y == w.heroes[0].y
+        if plot(plot_of(x), plot_of(y)) is .Some(p) { assert p.size == 0.0 || std.f64.hypot(x - p.x, y - p.y) > p.size + HERO_SIZE - 0.001 }
+    }
+}
+test "props keep away from the edge of their plot" {
+    let many: u64 = 0
+    for px in -40i64..40 { for py in -40i64..40 {
+        let .Some(p) = plot(px, py) else { continue }
+        many += 1
+        assert plot_of(p.x - 14.0) == px && plot_of(p.x + 14.0) == px && plot_of(p.y - 14.0) == py && plot_of(p.y + 14.0) == py
+    } }
+    assert many > 1500 && many < 4500
+}
+test "a card says what will happen" {
+    let b = Build.new()
+    let new = b.card(.Weapon(.Fang))
+    assert new.level == 1 && new.does.len() > 0
+    assert new.gains == ["10 damage", "170 distance", "1 dagger"]
+    for _ in 0..2 { b.raise(.Weapon(.Fang)) }
+    for _ in 0..3 { b.raise(.Weapon(.Skulls)) }
+    let next = b.card(.Weapon(.Fang))
+    assert next.gains == ["+6 damage, now 16", "+20 distance, now 190"]
+    assert next.lessons == ["+2% flight speed", "pierces 1 more"]
+    assert next.wakes == [.BoneHalo]
+    assert b.card(.Gift(.Ricochet)).nears.len() == 1
+    // Every card there can ever be has something to say.
+    for t in all_things() {
+        let c = Build.new()
+        for level in 1..=MAX_LEVEL {
+            let card = c.card(t)
+            assert card.level == level && card.does.len() + card.gains.len() + card.lessons.len() > 0
+            assert card.lessons.len() <= 5
+            c.raise(t)
+        }
+    }
+}
+
+/// Somebody who neither moves nor harms, `d` away from the first hero.
+priv fn puppet(mut w: World, kind: Kind, d: f64, turn: f64) -> u64 {
+    w.spawn(kind, w.heroes[0].x + std.f64.cos(turn) * d, w.heroes[0].y + std.f64.sin(turn) * d, false)
+    let k = w.foes.len() - 1
+    w.foes[k].life = 1000000.0
+    w.foes[k].most = 1000000.0
+    w.foes[k].speed = 0.0
+    w.foes[k].harm = 0.0
+    k
+}
+/// How often the puppets are hit in twenty seconds, always in the first second of the night.
+priv fn hits(mut w: World) -> u64 {
+    let n: u64 = 0
+    for _ in 0..600 {
+        w.clock = 1.0
+        for k in 0..w.foes.len() {
+            w.foes[k].vx = 0.0
+            w.foes[k].vy = 0.0
+        }
+        w.step()
+        n += w.events.count { e => e.what is .Hit }
+        w.events.clear()
+    }
+    n
+}
+test "every hunter draws a crowd, however far from the first" {
+    let w = World.new(11)
+    for name in ["a", "b"] {
+        let i = w.join(name.clone())
+        w.fate(i)
+    }
+    // Those who only come to dance are not to be counted.
+    w.ball.next = NIGHT
+    w.heroes[1].x += 3000.0
+    for _ in 0..600 {
+        // Neither kills nor falls: what stands there is what has come.
+        for i in 0..2 {
+            w.heroes[i].life = 1000000.0
+            for k in 0..w.heroes[i].arms.len() { w.heroes[i].arms[k].wait = 9.0 }
+        }
+        w.shots.clear()
+        w.clock = 240.0
+        w.step()
+        w.events.clear()
+    }
+    let (a, b) = (w.foes.count { f => f.after == 0 }, w.foes.count { f => f.after == 1 })
+    must(b * 10 > a * 7 && a * 10 > b * 7, "$a dead around the first, $b around the second")
+}
+test "a boss comes to whoever it is meant for" {
+    let second: u64 = 0
+    for seed in 0..20 {
+        let w = World.new((seed * 77 + 1).to_u32())
+        for name in ["a", "b"] {
+            let i = w.join(name.clone())
+            w.fate(i)
+        }
+        w.heroes[1].x += 3000.0
+        w.clock = 299.99
+        w.step()
+        w.step()
+        for f in w.foes { if f.boss && std.f64.abs(f.x - w.heroes[1].x) < 700.0 { second += 1 } }
+    }
+    must(second > 3 && second < 17, "$second of 20 to the second")
+}
+test "the dead leave blood where they fall, however much lies elsewhere" {
+    let w = arena([], 0, 1.0)
+    for i in 0..400 { w.put(.Gem, 5000.0 + i.to_f64(), 0.0, 1.0) }
+    // Fresh blood stays where it is, even if it is much.
+    assert w.finds.len() == 400
+    for i in 0..400 { w.finds[i].age = 30.0 }
+    for _ in 0..100 { w.put(.Gem, 0.0, 0.0, 1.0) }
+    let near = w.finds.count { f => std.f64.abs(f.x) < 100.0 }
+    must(near == 100, "$near of 100")
+    must(w.finds.len() < 405, "${w.finds.len()} on the ground")
+    // And none of it is lost.
+    let sum: f64 = 0.0
+    for f in w.finds { sum += f.worth }
+    assert std.f64.abs(sum - 500.0) < 0.001
+}
+test "a raven that finds nobody else goes home to rest" {
+    let plain = arena([(.Weapon(.Ravens), 1)], 0, 1.0)
+    let more = arena([(.Weapon(.Ravens), 1), (.Gift(.Ricochet), 10)], 0, 1.0)
+    let _ = puppet(mut plain, .Brute, 50.0, 0.0)
+    let _ = puppet(mut more, .Brute, 50.0, 0.0)
+    let (a, b) = (hits(mut plain), hits(mut more))
+    must(a > 5 && b < a * 2, "$a hits, with ricochet $b")
+}
+/// How many foes one raven strikes before it rests, among more than enough of them.
+priv fn struck(level: i64) -> u64 {
+    let w = arena([(.Weapon(.Ravens), level)], 40, 1000000.0)
+    let most: u64 = 0
+    let row: u64 = 0
+    let last: u32 = 0
+    for _ in 0..240 {
+        w.step()
+        w.events.clear()
+        for s in w.shots {
+            if !(s.form is .Raven) || s.seat != 0 { continue }
+            if s.met[0] != 0 && s.met[0] != last { row += 1 }
+            last = s.met[0]
+            most = std.num.max(most, row)
+            if s.target == 0 { row = 0 }
+        }
+    }
+    most
+}
+test "ravens strike more foes a hunt as they rise" {
+    let all: Vec<u64> = []
+    for level in [1i64, 4, 5, 7, 8, 10] { all.push(struck(level)) }
+    must(all == [2u64, 3, 4, 5, 7, 14], "$all")
+}
+test "every ninth raven of the old god brings the hammer, and the hammer is felt" {
+    let w = arena([(.Weapon(.Ravens), 5), (.Weapon(.Storm), 3)], 30, 1000000.0)
+    let events = run(mut w, 20.0)
+    let small = events.count { e => e.what is .Bolt && e.b == 0.0 }
+    let great = events.count { e => e.what is .Bolt && e.b == 1.0 }
+    let hunts = w.heroes[0].arms[Weapon.Ravens.tag()].fired
+    must(great >= 3 && great.to_i64() == hunts / 9 && small > great * 9, "$great hammers after $hunts hunts, $small small ones")
+    // Without the storm there is no god.
+    let plain = arena([(.Weapon(.Ravens), 5), (.Weapon(.Storm), 2)], 30, 1000000.0)
+    let quiet = run(mut plain, 20.0)
+    assert !(quiet.any { e => e.what is .Bolt && e.b == 1.0 })
+}
+/// What the ravens do to one who stands beyond their own reach, but not beyond that of a stake, while another stands close by.
+priv fn preyed(awake: bool) -> (f64, f64) {
+    let w = arena([(.Weapon(.Ravens), 3), (.Weapon(.Stake), 3)], 0, 1.0)
+    w.heroes[0].bonds[Bond.WildHunt.tag()] = awake
+    let near = puppet(mut w, .Shambler, 60.0, 2.0)
+    let far = puppet(mut w, .Brute, 250.0, 0.0)
+    // The strongest is who the stake is meant for.
+    w.foes[near].life = 100000.0
+    let (x, y) = (w.foes[far].x, w.foes[far].y)
+    let (to_near, to_far): (f64, f64) = (0.0, 0.0)
+    for _ in 0..600 {
+        w.clock = 1.0
+        w.foes[far].x = x
+        w.foes[far].y = y
+        let was = [w.foes[near].life, w.foes[far].life]
+        let before = w.heroes[0].dealt[Weapon.Stake.tag()]
+        w.step()
+        w.events.clear()
+        let stakes = w.heroes[0].dealt[Weapon.Stake.tag()] - before
+        to_near += was[0] - w.foes[near].life
+        to_far += was[1] - w.foes[far].life - stakes
+    }
+    (to_near, to_far)
+}
+test "the wild hunt dives on the staked, however far, and without it nobody does" {
+    let (near, far) = preyed(true)
+    let (tame_near, tame_far) = preyed(false)
+    must(far > 300.0 && near > 0.0, "awake: $near near, $far far")
+    must(tame_far < 1.0 && tame_near > 0.0, "asleep: $tame_near near, $tame_far far")
+}
+/// Is the whole flock on its way to this one, rested and with all its strikes?
+priv fn aims(w: World, f: u64) -> bool { w.shots.all { s => s.target == w.foes[f].id && s.tick == 0.0 && s.pierce == 4 } }
+test "a called raven leaves its rest, and turns only to someone stronger" {
+    let w = arena([(.Weapon(.Ravens), 3), (.Weapon(.Stake), 3)], 0, 1.0)
+    let weak = puppet(mut w, .Shambler, 200.0, 0.0)
+    let strong = puppet(mut w, .Brute, 200.0, 3.0)
+    let weaker = puppet(mut w, .Shambler, 200.0, 1.5)
+    w.foes[weak].life = 500.0
+    w.foes[weaker].life = 400.0
+    for i in 0..w.shots.len() { w.shots[i].tick = 0.5 }
+    w.call_ravens(0, weak)
+    assert w.shots.len() == 2 && aims(w, weak)
+    w.call_ravens(0, weaker)
+    assert aims(w, weak)
+    w.call_ravens(0, strong)
+    assert aims(w, strong)
+    // One cry for the flock, not one for every turn.
+    assert (w.events.count { e => e.what is .Fire && e.a == Weapon.Ravens.tag().to_f64() }) == 1
+    // Until the hunt is over nobody weaker calls them away, or a volley of stakes would keep them from striking at all.
+    for i in 0..w.shots.len() { w.shots[i].met[0] = w.foes[strong].id }
+    w.call_ravens(0, weak)
+    assert w.shots.all { s => s.target == w.foes[strong].id && s.met[0] != 0 && !s.dives() }
+    for i in 0..w.shots.len() { w.shots[i].met = NOBODY }
+    // Slain by the stake itself: they are free again and hunt on.
+    w.foes[strong].gone = true
+    w.foes.retain { f => !f.gone }
+    w.step()
+    assert w.shots.all { s => s.called == 0.0 }
+}
+test "a raven keeps to its prey, also in a crowd and far away" {
+    let one = arena([(.Weapon(.Ravens), 4)], 0, 1.0)
+    let many = arena([(.Weapon(.Ravens), 4)], 0, 1.0)
+    let _ = puppet(mut one, .Brute, 110.0, 0.0)
+    for j in 0..16 { let _ = puppet(mut many, .Brute, 110.0, std.f64.TAU * j.to_f64() / 16.0) }
+    let (a, b) = (hits(mut one), hits(mut many))
+    must(b * 10 > a * 8, "$a hits on one, $b among sixteen")
+}
+test "the ring of winter freezes the crowd, but not a boss" {
+    let w = arena([(.Weapon(.Bell), 10), (.Weapon(.Rime), 5), (.Gift(.Twins), 5)], 0, 1.0)
+    let crowd = puppet(mut w, .Brute, 50.0, 0.0)
+    let boss = puppet(mut w, .Countess, 60.0, 2.0)
+    let (cold, still) = (0i64, 0i64)
+    for _ in 0..900 {
+        w.clock = 1.0
+        w.heroes[0].life = 1000000.0
+        w.foes[boss].x = w.heroes[0].x - 60.0
+        w.foes[boss].y = w.heroes[0].y
+        w.step()
+        w.events.clear()
+        if w.foes[crowd].frozen > 0.0 { cold += 1 }
+        if w.foes[boss].frozen > 0.0 { still += 1 }
+    }
+    must(cold > 300 && still < 150, "frozen for $cold and $still of 900 steps")
+}
+test "the ray splits at the first foe, wherever it stands" {
+    for d in [40.0f64, 90.0, 150.0] {
+        let w = arena([(.Weapon(.Ray), 6), (.Gift(.Splinter), 3)], 0, 1.0)
+        let _ = puppet(mut w, .Brute, d, 0.0)
+        let beams: u64 = 0
+        for _ in 0..300 {
+            w.clock = 1.0
+            w.foes[0].vx = 0.0
+            w.foes[0].vy = 0.0
+            w.step()
+            beams += w.events.count { e => e.what is .Beam }
+            w.events.clear()
+        }
+        must(w.heroes[0].bound(.Prism) && beams > 10, "$beams beams at ${d.to_i64()}")
+    }
+}
+test "skulls come even if the air is full" {
+    let w = arena([], 0, 1.0)
+    for _ in 0..3000 { w.shoot(Shot { id: 0, form: .Shard, by: 0, weapon: .Rime, x: 9000.0, y: 0.0, size: 1.0, harm: 1.0, proc: 0.0, life: 60.0 }) }
+    w.learn(0, .Weapon(.Skulls))
+    assert w.shots.any { s => s.form is .Skull }
+    let before = w.shots.len()
+    w.shoot(Shot { id: 0, form: .Shard, by: 0, weapon: .Rime, x: 9000.0, y: 0.0, size: 1.0, harm: 1.0, proc: 0.0, life: 60.0 })
+    assert w.shots.len() == before
+}
+test "after a dawn all begin together" {
+    for seed in 0..40 {
+        let w = World.new(seed.to_u32())
+        for i in 0..3 {
+            let _ = w.join("x")
+            w.heroes[i].x = i.to_f64() * 1000.0
+        }
+        w.next_night()
+        for h in w.heroes { assert std.f64.hypot(h.x - w.heroes[0].x, h.y - w.heroes[0].y) < 300.0 }
+    }
+}
+test "a chest that finishes what lies on the table deals anew" {
+    let w = arena([(.Weapon(.Fang), 9)], 0, 1.0)
+    w.heroes[0].owed = 1
+    w.heroes[0].offer = [.Weapon(.Fang)]
+    w.open_chest(0)
+    assert w.heroes[0].build.has(.Fang) == MAX_LEVEL && w.heroes[0].owed == 1 && w.heroes[0].offer.len() > 0
+    assert !(w.heroes[0].offer.any { t => t == .Weapon(.Fang) })
+}
+test "a won night stays won if the last hunter falls with the countess" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    w.phase = .Dawn
+    w.heroes[0].fallen = 0.0
+    w.judge()
+    assert w.phase is .Dawn
+}
+test "steps that are lost are answered all the same" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    for n in 1..41 { w.pace(0, n.to_u16(), 1.0, 0.0) }
+    for _ in 0..60 { w.step() }
+    assert w.heroes[0].walked == 40 && w.heroes[0].paces.len() == 0
+}
+test "a line that hiccups for half a second loses no step" {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    let x = w.heroes[0].x
+    for _ in 0..20 { w.step() }
+    for n in 1..16 { w.pace(0, n.to_u16(), 1.0, 0.0) }
+    for _ in 0..9 { w.step() }
+    assert w.heroes[0].walked == 15 && w.heroes[0].paces.len() == 0
+    assert std.f64.abs(w.heroes[0].x - x - PACE * w.heroes[0].traits.stride * 0.5) < 0.01
+}
+test "standing together is no burden in the first minutes, and one later" {
+    let life: Vec<f64> = []
+    for (n, clock) in [(1i64, 0.0f64), (4, 0.0), (1, 600.0), (4, 600.0)] {
+        let w = World.new(3)
+        for i in 0..n {
+            let _ = w.join("x")
+            w.fate(i.to_u64())
+        }
+        w.clock = clock
+        for _ in 0..40 { w.spawn(.Shambler, 100.0, 0.0, false) }
+        life.push(w.foes.fold(0.0f64, { sum, f => sum + f.most }))
+    }
+    assert life[1] < life[0] * 1.1 && life[3] > life[2] * 1.7
+}
+test "whoever only stands there takes nobody's dead away" {
+    let slain: Vec<u64> = []
+    for idle in [0i64, 100] {
+        let w = World.new(5)
+        let _ = w.join("honest")
+        for _ in 0..idle { let _ = w.join("idle") }
+        w.ball.next = NIGHT
+        // The same weapon in both nights and no cards, or it is luck with those that is measured.
+        for _ in 0..5 { w.learn(0, .Weapon(.Reaper)) }
+        for t in 0..3600 {
+            w.heroes[0].owed = 0
+            w.heroes[0].offer.clear()
+            w.heroes[0].life = 100.0
+            let a = t.to_f64() / 60.0
+            w.pace(0, t.to_u16(), std.f64.cos(a), std.f64.sin(a))
+            w.step()
+            w.events.clear()
+        }
+        slain.push(w.heroes[0].slain)
+    }
+    must(slain[1] * 2 > slain[0], "${slain[0]} slain alone, ${slain[1]} among a hundred")
+}
+
+/// One who has cards before them among the dead, and a friend `far` away for whom the night goes on.
+priv fn choosing(far: f64) -> World {
+    let w = arena([(.Weapon(.Fang), 1)], 0, 1.0)
+    let b = w.join("friend")
+    w.fate(b)
+    w.heroes[1].x = w.heroes[0].x + far
+    w.heroes[1].y = w.heroes[0].y
+    w.heroes[1].life = 1000000.0
+    ring(mut w, 24, 1000000.0)
+    for i in 0..2 { for k in 0..w.heroes[i].arms.len() { w.heroes[i].arms[k].wait = 60.0 } }
+    w.heroes[0].owed = 1
+    w.deal(0)
+    w
+}
+priv fn distance(w: World) -> f64 {
+    let sum: f64 = 0.0
+    for k in 0..24 { sum += std.f64.hypot(w.foes[k].x - w.heroes[0].x, w.foes[k].y - w.heroes[0].y) }
+    sum / 24.0
+}
+test "for four seconds nobody harms or chases whoever is choosing" {
+    let w = choosing(2000.0)
+    let before = distance(w)
+    for _ in 0..118 { w.step() }
+    assert !w.asleep && w.heroes[0].sheltered() && w.heroes[0].life == 1000000.0
+    must(distance(w) > before * 0.9, "${distance(w)} after $before")
+    // The time is over and the cards still lie there: they come.
+    for _ in 0..90 { w.step() }
+    assert w.heroes[0].choosing() && !w.heroes[0].sheltered() && w.heroes[0].life < 1000000.0
+    must(distance(w) < before * 0.8, "${distance(w)} after $before")
+}
+test "with the last card the protection ends, with the next level it begins again" {
+    let w = choosing(2000.0)
+    for _ in 0..30 { w.step() }
+    w.choose(0, w.heroes[0].offer_number, 0)
+    let life = w.heroes[0].life
+    w.hurt(0, 50.0)
+    assert !w.heroes[0].choosing() && w.heroes[0].life < life
+    w.heroes[0].owed = 1
+    w.deal(0)
+    assert w.heroes[0].sheltered() && w.heroes[0].shelter == SHELTER
+}
+test "many cards in a row give four seconds in all" {
+    let w = choosing(2000.0)
+    w.heroes[0].owed = 10
+    let safe = 0.0
+    for k in 0..240 {
+        // Another card every second.
+        if k % 30 == 29 { w.choose(0, w.heroes[0].offer_number, 0) }
+        if w.heroes[0].sheltered() { safe += STEP }
+        w.step()
+    }
+    must(w.heroes[0].choosing() && safe > 3.8 && safe < 4.2, "$safe s")
+}
+test "whoever walks in late has the four seconds from their first weapon on" {
+    let w = World.new(5)
+    let a = w.join("a")
+    w.fate(a)
+    let b = w.join("b")
+    w.heroes[b].owed = 5
+    for _ in 0..150 { w.step() }
+    assert !w.asleep && w.heroes[b].choosing() && !w.heroes[b].sheltered()
+    w.choose(b, w.heroes[b].offer_number, 0)
+    assert w.heroes[b].sheltered() && w.heroes[b].shelter == SHELTER
+    w.choose(b, w.heroes[b].offer_number, 0)
+    for _ in 0..121 { w.step() }
+    assert w.heroes[b].choosing() && !w.heroes[b].sheltered()
+}
+test "whoever rises with cards before them is protected like for new ones" {
+    let w = choosing(2000.0)
+    for _ in 0..150 { w.step() }
+    assert w.heroes[0].choosing() && !w.heroes[0].sheltered()
+    w.heroes[0].fallen = 0.0
+    w.heroes[0].raised = 1.0
+    w.rise(0)
+    assert w.heroes[0].sheltered()
+}
+test "the fallen hunter of someone who has gone does not keep the night awake" {
+    let w = choosing(100.0)
+    w.heroes[1].fallen = 0.0
+    w.step()
+    assert !w.asleep
+    w.heroes[1].paused = true
+    w.step()
+    assert w.asleep
+}
+test "the dead turn from whoever is choosing to a friend close by" {
+    let near = choosing(120.0)
+    let far = choosing(2000.0)
+    for _ in 0..30 { near.step(); far.step() }
+    let (a, b) = (near.foes.count { f => f.after == 1 && f.x < near.heroes[1].x + 200.0 }, far.foes.count { f => f.after == 0 })
+    must(a >= 24 && b == 24, "$a to the friend, $b stay")
+}
+test "alone the four seconds do not run, for the world waits" {
+    let w = World.new(5)
+    let _ = w.join("a")
+    for _ in 0..600 { w.step() }
+    assert w.asleep && w.heroes[0].shelter == SHELTER
+    w.fate(0)
+    w.step()
+    assert !w.asleep && w.heroes[0].shelter == 0.0 && w.heroes[0].ward == 0.0
+}
+test "a coffin says what was in it" {
+    let w = arena([(.Weapon(.Miasma), 1)], 0, 1.0)
+    w.events.clear()
+    w.open_chest(0)
+    assert w.heroes[0].build.has(.Miasma) == 2
+    let said: Vec<f64> = []
+    for e in w.events { if e.what is .Pick { said.push(e.b) } }
+    assert said.len() == 1 && said[0] == (Loot.Chest.tag() + 8 * (1 + Thing.Weapon(.Miasma).number())).to_f64()
+}
+test "every level of every thing says what gets better" {
+    for t in all_things() {
+        let b = Build.new()
+        for level in 1..=MAX_LEVEL {
+            let c = b.card(t)
+            let text = "${t.title()} $level:"
+            for g in c.gains { text.push(" $g;") }
+            for l in c.lessons { text.push(" $l;") }
+            must(c.gains.len() + c.lessons.len() > 0 && !text.contains("+0%"), text)
+            // More than flight speed alone.
+            must(c.gains.len() > 0 || c.lessons.len() > 1 || !text.contains("flight speed"), text)
+            b.raise(t)
+        }
+    }
+}
+
+/// A night in which the ball has just begun around a hunter who owns this; `n` of the dead are there already.
+priv fn at_the_ball(n: i64) -> World {
+    let w = arena([(.Weapon(.Fang), 3), (.Weapon(.Skulls), 2)], n, 40.0)
+    w.clock = 110.0
+    w.ball.next = 110.0
+    for _ in 0..20 { if w.ball.since == 0 { w.step() } }
+    must(w.ball.since > 0, "no ball")
+    w.events.clear()
+    w
+}
+/// Dances until it is over, `right` of the figures along with the others and the rest standing still, and answers `late` steps after everybody else.
+priv fn dance(mut w: World, right: u64, late: u64) {
+    while w.ball.since > 0 {
+        let t = w.ball.since
+        if t >= DROP + late && t < LAST + late {
+            let n = (t - DROP - late) / FIGURE
+            if n < right {
+                let (x, y) = figure(w.ball.number, n)
+                w.pace(0, 0, x, y)
+            }
+        }
+        w.step()
+        w.events.clear()
+    }
+}
+test "at the ball everybody stands still, then dances in rows, and ends where they began" {
+    for number in 0..30 {
+        let (x, y) = sway(number, LAST.to_f64())
+        must(std.f64.abs(x) + std.f64.abs(y) < 0.001, "$number")
+        for row in 0..4 {
+            let (dx, dy) = (0.0f64, 0.0f64)
+            for n in 0..4 {
+                let (a, b) = figure(number, row * 4 + n)
+                dx += a
+                dy += b
+            }
+            must(dx == 0.0 && dy == 0.0, "$number $row")
+        }
+    }
+    let w = at_the_ball(12)
+    let before: Vec<(f64, f64)> = []
+    for f in w.foes { before.push((f.x, f.y)) }
+    while w.ball.since < GATHER { w.step() }
+    for i in 0..before.len() { must(w.foes[i].x == before[i].0 && w.foes[i].y == before[i].1, "$i moved") }
+    while w.ball.since < DROP { w.step() }
+    must(w.foes.len() >= 90 && (w.foes.all { f => f.dances }), "${w.foes.len()} dance")
+    let (sx, sy) = (w.foes[0].x, w.foes[0].y)
+    for _ in 0..FIGURE { w.step() }
+    // The first figure goes to the left, for all of them.
+    must(w.foes[0].x < sx - 50.0 && std.f64.abs(w.foes[0].y - sy) < 1.0, "${w.foes[0].x - sx}")
+}
+test "nobody is hurt at the ball, and no cards are dealt before it is over" {
+    let w = at_the_ball(30)
+    let life = w.heroes[0].life
+    let slain = w.heroes[0].slain
+    while w.ball.since > 0 && w.ball.since < LAST - 1 {
+        if w.ball.since == 300 { w.feed(0, 400.0) }
+        w.step()
+        must(w.heroes[0].life >= life && w.heroes[0].slain == slain && w.heroes[0].offer.len() == 0, "at ${w.ball.since}")
+    }
+    must(w.heroes[0].owed > 0, "nothing learnt")
+    while w.ball.since > 0 { w.step() }
+    must(w.heroes[0].offer.len() == 3, "no cards")
+}
+test "whoever dances along sees them burst, however late the network is" {
+    for late in [0u64, 8, 16] {
+        let w = at_the_ball(30)
+        let old = w.foes.len()
+        dance(mut w, FIGURES, late)
+        must(w.heroes[0].right >= FIGURES - 1, "${w.heroes[0].right} right, $late late")
+        must(w.foes.len() == 0, "${w.foes.len()} left of $old")
+        must(w.heroes[0].tally[Deed.Danced.place()] == 1, "not counted")
+        must((w.finds.any { f => f.kind is .Chest }) || w.heroes[0].tally[Deed.Coffins.place()] > 0, "no coffin")
+        // Only those who were there before count.
+        must(w.heroes[0].slain <= old, "${w.heroes[0].slain} slain of $old")
+    }
+}
+test "whoever stands still at the ball has the same dead around them as before" {
+    let w = at_the_ball(30)
+    let old = w.foes.len()
+    dance(mut w, 3, 4)
+    must(w.heroes[0].right == 3 && w.heroes[0].tally[Deed.Danced.place()] == 0, "${w.heroes[0].right} right")
+    must(w.foes.len() <= old && w.foes.len() >= old - 6 && (w.foes.all { f => !f.dances && !f.guest }), "${w.foes.len()} of $old")
+    must(w.ball.held == 1 && w.ball.next > 400.0, "${w.ball.next}")
+}
+test "whoever runs away from the ball takes it along" {
+    let w = at_the_ball(20)
+    while w.ball.since > 0 && w.ball.since < LAST {
+        w.pace(0, 0, 1.0, 0.0)
+        w.step()
+        must(w.invited(0), "left it at ${w.ball.since}")
+    }
+    must(w.ball.since == LAST, "over too soon")
+}
+test "there is no ball while a boss is about" {
+    let w = arena([(.Weapon(.Fang), 1)], 5, 1000.0)
+    w.clock = 110.0
+    w.ball.next = 110.0
+    w.spawn(.Digger, w.heroes[0].x + 300.0, w.heroes[0].y, false)
+    let _ = run(mut w, 3.0)
+    must(w.ball.since == 0 && w.ball.held == 0, "it began")
+}

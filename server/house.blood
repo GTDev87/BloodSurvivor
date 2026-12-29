@@ -1,0 +1,352 @@
+/// Everybody who is connected, on one thread. What is done with the world is in world.blood.
+namespace server
+
+/// What it takes to talk to somebody.
+pub bundle Lines = { std.sys.Net, std.sys.Poll, std.os.Libc }
+
+priv const DOOR: u64 = std.u64.MAX - 1
+priv const SIGNAL: u64 = std.u64.MAX - 2
+
+/// How long somebody may take to say what they want, how long a line may rest between two requests, how long a file may not move, how long a visitor may be silent, and how long we wait for the other side to hang up.
+priv const TO_ASK: u64 = 10 * SECOND
+priv const TO_REST: u64 = 60 * SECOND
+priv const TO_TAKE: u64 = 30 * SECOND
+priv const TO_BE_SILENT: u64 = 40 * SECOND
+/// A page in the background may hardly speak, but its browser answers a ping by itself.
+priv const TO_ASK_AFTER: u64 = 12 * SECOND
+priv const TO_PART: u64 = 2 * SECOND
+/// Visitors from one connection: enough for a whole school class, too few to fill the graveyard alone.
+priv const FROM_ONE: u64 = 64
+/// A line that has said nothing for so long is probably dead: when a network comes back, everybody is there twice for a while.
+priv const SURELY_ALIVE: u64 = 15 * SECOND
+/// All goodbyes together, when the server is told to stop.
+priv const TO_END: u64 = SECOND / 2
+
+@derive(Copy)
+pub enum Phase {
+    Free
+    /// Talks HTTP.
+    Asking
+    /// Talks WebSocket, and is in the hall under this number.
+    Visiting { visitor: u32 }
+    /// Gets what is still to be sent, then the line is closed. Whatever they say is thrown away.
+    Parting { shut: bool }
+}
+
+pub struct Caller {
+    phase: Phase = .Free
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What the socket has not taken yet: `tx` from `sent` on, then `body`.
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+    body: Body = Body {}
+    /// When to hang up if nothing happens before.
+    due: u64 = 0
+    ear: Ear = Ear {}
+    /// Since when more waits than they can follow; 0: it does not.
+    clogged: u64 = 0
+    /// See `Ask.origin`.
+    origin: u64 = 0
+    watch: std.sys.Interest = std.sys.Interest.of(.Readable)
+}
+
+pub fn Caller.waiting(c: Caller) -> u64 { c.tx.len() - c.sent + c.body.end - c.body.from }
+
+pub linear struct House {
+    shelf: Shelf
+    hall: wire.Hall
+    poller: std.sys.Poller
+    door: std.os.Fd
+    /// `lines[i]` is the socket of `callers[i]`.
+    lines: Vec<Option<std.os.Fd>>
+    callers: Vec<Caller>
+    free: Vec<u64> = []
+    now: u64
+    beat: Beat = Beat { from: 0 }
+    here: u64 = 0
+    /// When the last of them went.
+    left: u64
+    /// The system has no socket left for us; the door is shut until the next look around.
+    deaf: bool = false
+    said: std.bytes.Bytes = std.bytes.Bytes.new()
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Serves until the process is told to stop.
+pub fn serve(port: u16, move shelf: Shelf, seed: u32) needs { Lines, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    let bell = std.sys.Signals.open([.Term, .Int])?
+    defer std.sys.Signals.close(move bell) ?? ()
+    let poller = std.sys.Poll.open()?
+    let h = House { door: listen(port)?, shelf, hall: wire.Hall.new(seed), poller, lines: Vec.new_linear(), callers: [], now: std.sys.Clock.now(), left: std.sys.Clock.now() }
+    defer h.close()
+    std.sys.Net.set_nonblocking(h.door, true)?
+    std.sys.Poll.register_fd(mut h.poller, h.door.borrow(), std.sys.Token { raw: DOOR }, std.sys.Interest.of(.Readable))?
+    if std.sys.Signals.poll_fd(bell) is .Some(fd) { std.sys.Poll.register_fd(mut h.poller, fd, std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
+    let events: Vec<std.sys.PollEvent> = []
+    let look = h.now + SECOND
+    let end = std.u64.MAX
+    loop {
+        let open = h.callers.len() - h.free.len()
+        let until = std.num.min(end, if h.here > 0 { std.num.min(look, h.beat.next()) } else { look })
+        let wait: Option<u64> = if open == 0 && !h.deaf && end == std.u64.MAX { .None } else { .Some(until - std.num.min(until, std.sys.Clock.now())) }
+        let _ = std.sys.Poll.wait(mut h.poller, mut events, wait)?
+        h.now = std.sys.Clock.now()
+        let knocks = false
+        for e in events {
+            if e.token.raw == DOOR { knocks = true } else if e.token.raw == SIGNAL {
+                if std.sys.Signals.try_recv(bell)? is .Some(_) && end == std.u64.MAX {
+                    end = h.now + TO_END
+                    h.say_goodbye()
+                }
+            } else { h.serve(e) }
+        }
+        if knocks && !h.deaf { h.answer_the_door() }
+        if h.here > 0 { for _ in 0..h.beat.owed(h.now) { h.turn() } }
+        if h.now >= look {
+            look = h.now + SECOND
+            h.look_around()
+        }
+        if end < std.u64.MAX && (h.now >= end || h.callers.len() == h.free.len()) { return }
+    }
+}
+
+/// On all addresses, those of IPv6 too where the system has them.
+priv fn listen(port: u16) -> std.os.Fd needs { Lines } fails { std.sys.IoError } {
+    let options = std.sys.ListenOptions { backlog: 1024 }
+    std.sys.Net.listen(std.sys.SocketAddr.unspecified_v6(port), std.sys.ListenOptions { v6_only: .Some(false), ..options }) catch {
+        _ => std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), options)?
+    }
+}
+
+priv fn House.close(move h: House) needs { Lines } {
+    let House { poller, door, lines, .. } = move h
+    std.sys.Net.close_quiet(move door)
+    lines.drain_with { move line => if move line is .Some(fd) { std.sys.Net.close_quiet(move fd) } }
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
+priv fn House.answer_the_door(mut h: House) needs { Lines } {
+    for _ in 0..256u64 {
+        match move (try std.sys.Net.accept_nonblocking(h.door)) {
+            .Ok(fd) => h.seat(move fd)
+            .Err(e) => {
+                if e.kind is .WouldBlock { return }
+                // Whoever has hung up meanwhile is no loss. Anything else (no sockets left) would come again at once.
+                if e.kind is .Other { code } && (code == std.os.ECONNABORTED || code == std.os.EPROTO || code == std.os.ECONNRESET) || e.kind is .Invalid { continue }
+                h.deaf = true
+                std.sys.Poll.deregister_fd(mut h.poller, h.door.borrow()) ?? ()
+                return
+            }
+        }
+    }
+}
+
+priv fn House.seat(mut h: House, move fd: std.os.Fd) needs { Lines } {
+    let caller = Caller { phase: .Asking, due: h.now + TO_ASK }
+    let slot = h.free.pop() ?? {
+        h.lines.push_linear(.None)
+        h.callers.push(Caller {})
+        h.callers.len() - 1
+    }
+    let heard = try std.sys.Poll.register_fd(mut h.poller, fd.borrow(), std.sys.Token { raw: slot }, caller.watch)
+    h.callers[slot] = move caller
+    let old = std.mem.replace(mut h.lines[slot], .Some(move fd))
+    if move old is .Some(o) { std.sys.Net.close_quiet(move o) }
+    if heard is .Err(_) { h.drop(slot) }
+}
+
+/// Hangs up at once.
+pub fn House.drop(mut h: House, slot: u64) needs { Lines } {
+    h.leave(slot)
+    h.callers[slot] = Caller {}
+    h.free.push(slot)
+    let line = std.mem.replace(mut h.lines[slot], .None)
+    if move line is .Some(fd) {
+        std.sys.Poll.deregister_fd(mut h.poller, fd.borrow()) ?? ()
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// Lets what waits still be sent, then hangs up.
+priv fn House.part(mut h: House, slot: u64) needs { Lines } {
+    h.leave(slot)
+    h.callers[slot].rx.clear()
+    h.callers[slot].phase = .Parting { shut: false }
+    h.callers[slot].due = h.now + TO_PART
+    let _ = h.flush(slot)
+}
+
+/// Something has happened on a line.
+priv fn House.serve(mut h: House, e: std.sys.PollEvent) needs { Lines } {
+    let slot = e.token.raw
+    if slot >= h.callers.len() || h.callers[slot].phase is .Free { return }
+    if (e.writable || e.hangup || e.error) && !h.flush(slot) { return }
+    if e.readable && h.callers[slot].watch.contains(.Readable) {
+        let .Some(fd) = h.lines[slot] else { return }
+        match (try std.sys.Net.recv_upto(fd, mut h.callers[slot].rx, 4096)) {
+            .Ok(0) => {
+                h.drop(slot)
+                return
+            }
+            .Ok(_) => match h.callers[slot].phase {
+                .Visiting(_) => h.callers[slot].due = h.now + TO_BE_SILENT
+                .Parting { .. } => h.callers[slot].rx.clear()
+                _ => ()
+            }
+            .Err(fault) => if !(fault.kind is .WouldBlock) {
+                h.drop(slot)
+                return
+            }
+        }
+    }
+    h.read_requests(slot)
+    h.read_messages(slot)
+}
+
+/// Answers what has arrived, one after the other: the next only when the answer before it is on its way.
+priv fn House.read_requests(mut h: House, slot: u64) needs { Lines } {
+    while h.callers[slot].phase is .Asking && h.callers[slot].waiting() == 0 {
+        let c: view Caller = h.callers[slot]
+        let .Some(end) = head_end(c.rx) else {
+            let n = c.rx.len()
+            if n > LONGEST_HEAD { h.refuse(slot, "431 Request Header Fields Too Large") } else if n > 0 { h.callers[slot].due = std.num.min(h.callers[slot].due, h.now + TO_ASK) }
+            return
+        }
+        let .Some(ask) = Ask.read(c.rx.view_range(0, end)) else {
+            h.refuse(slot, "400 Bad Request")
+            return
+        }
+        h.callers[slot].rx.consume(end)
+        if ask.path == "/ws" {
+            if !ask.upgrade || ask.version != "13" || !(ask.method is .Get) {
+                h.refuse(slot, "426 Upgrade Required")
+                return
+            }
+            let .Some(key) = accept_key(ask.key) else {
+                h.refuse(slot, "400 Bad Request")
+                return
+            }
+            if ask.origin != 0 && h.callers.count({ o => o.phase is .Visiting(_) && o.origin == ask.origin && o.due + SURELY_ALIVE > h.now + TO_BE_SILENT }) >= FROM_ONE {
+                h.refuse(slot, "429 Too Many Requests")
+                return
+            }
+            h.callers[slot].origin = ask.origin
+            h.callers[slot].tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $key\r\n\r\n")
+            h.enter(slot)
+            h.callers[slot].due = h.now + TO_BE_SILENT
+            // A short queue in the system: what waits there is old news by the time it is read, and we would not know that somebody cannot follow.
+            // And no waiting for more before a picture is sent off: that would make one late, and the next one come with it.
+            if h.lines[slot] is .Some(fd) {
+                std.os.set_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF, 65536) ?? ()
+                std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, 1) ?? ()
+            }
+        } else {
+            h.callers[slot].body = h.shelf.answer(ask, mut h.callers[slot].tx)
+            if ask.body || !ask.stays {
+                h.part(slot)
+                return
+            }
+        }
+        if !h.flush(slot) { return }
+    }
+}
+
+priv fn House.refuse(mut h: House, slot: u64, status: str) needs { Lines } {
+    brief(mut h.callers[slot].tx, Ask {}, status, if status.starts_with("426") { "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" } else { "" })
+    h.part(slot)
+}
+
+priv fn House.read_messages(mut h: House, slot: u64) needs { Lines } {
+    let at: u64 = 0
+    while h.callers[slot].phase is .Visiting(visitor) {
+        match h.callers[slot].ear.next(h.callers[slot].rx, mut at, h.now, mut h.said) {
+            .Silence => {
+                h.callers[slot].rx.consume(at)
+                let _ = h.flush(slot)
+                return
+            }
+            .Murmur => ()
+            .Message => if !h.hall.hear(visitor, h.said) { h.dismiss(slot, REFUSED) }
+            .Ping => wrap(mut h.callers[slot].tx, PONG, h.said)
+            .Bye => h.dismiss(slot, 1000)
+            .Wrong(code) => h.dismiss(slot, code)
+        }
+    }
+}
+
+/// Says goodbye to a visitor.
+priv fn House.dismiss(mut h: House, slot: u64, code: u16) needs { Lines } {
+    wrap_close(mut h.callers[slot].tx, code)
+    h.part(slot)
+}
+
+/// Sends as much as the socket takes, and sees to it that we are called when it takes more. False if the line is gone.
+pub fn House.flush(mut h: House, slot: u64) -> bool needs { Lines } {
+    loop {
+        let c: view Caller = h.callers[slot]
+        if c.waiting() == 0 { break }
+        let .Some(fd) = h.lines[slot] else { return false }
+        match (try std.sys.Net.send_vectored2(fd, c.tx.view_range(c.sent, c.tx.len()), h.shelf.piece(c.body))) {
+            .Ok(n) => {
+                let first = std.num.min(n, c.tx.len() - c.sent)
+                h.callers[slot].sent += first
+                h.callers[slot].body.from += n - first
+                if !(h.callers[slot].phase is .Visiting(_)) { h.callers[slot].due = h.now + if h.callers[slot].waiting() > 0 { TO_TAKE } else { TO_REST } }
+            }
+            .Err(e) => {
+                if e.kind is .WouldBlock { break }
+                h.drop(slot)
+                return false
+            }
+        }
+    }
+    let waits = h.callers[slot].waiting() > 0
+    if h.callers[slot].sent == h.callers[slot].tx.len() {
+        if h.callers[slot].sent > 0 { h.callers[slot].tx = std.bytes.Bytes.new() }
+        h.callers[slot].sent = 0
+    } else if h.callers[slot].sent > CLOGGED {
+        let gone = h.callers[slot].sent
+        h.callers[slot].tx.consume(gone)
+        h.callers[slot].sent = 0
+    }
+    if !waits && h.callers[slot].phase is .Parting { shut: false } {
+        h.callers[slot].phase = .Parting { shut: true }
+        h.callers[slot].due = h.now + TO_PART
+        if h.lines[slot] is .Some(fd) { std.sys.Net.shutdown_write(fd) ?? () }
+    }
+    // While an answer waits, the next request does too.
+    let watch = if !waits { std.sys.Interest.of(.Readable) } else if h.callers[slot].phase is .Asking { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable).with(.Writable) }
+    if watch != h.callers[slot].watch {
+        h.callers[slot].watch = watch
+        if h.lines[slot] is .Some(fd) { std.sys.Poll.modify_fd(mut h.poller, fd.borrow(), std.sys.Token { raw: slot }, watch) ?? () }
+    }
+    true
+}
+
+/// Once a second: who has been silent for too long?
+priv fn House.look_around(mut h: House) needs { Lines } {
+    for slot in 0..h.callers.len() {
+        if h.callers[slot].phase is .Free { continue }
+        if h.now >= h.callers[slot].due {
+            h.drop(slot)
+            continue
+        }
+        if h.callers[slot].phase is .Visiting(_) && h.callers[slot].waiting() == 0 && h.callers[slot].due < h.now + TO_BE_SILENT - TO_ASK_AFTER {
+            wrap(mut h.callers[slot].tx, PING, [])
+            let _ = h.flush(slot)
+        }
+    }
+    if h.deaf { h.deaf = (try std.sys.Poll.register_fd(mut h.poller, h.door.borrow(), std.sys.Token { raw: DOOR }, std.sys.Interest.of(.Readable))) is .Err(_) }
+}
+
+priv fn House.say_goodbye(mut h: House) needs { Lines } {
+    if !h.deaf { std.sys.Poll.deregister_fd(mut h.poller, h.door.borrow()) ?? () }
+    h.deaf = true
+    for slot in 0..h.callers.len() {
+        match h.callers[slot].phase {
+            .Visiting(_) => h.dismiss(slot, GOING_AWAY)
+            .Asking => h.part(slot)
+            _ => ()
+        }
+    }
+}

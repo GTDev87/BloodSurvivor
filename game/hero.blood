@@ -1,0 +1,435 @@
+/// A hunter's life: walking, bleeding, falling and rising, learning and choosing.
+namespace game
+
+/// How far around a hero others share the blood that is picked up.
+priv const SHARING: f64 = 420.0
+/// So long whoever has new cards before them is safe, unless they choose sooner.
+pub const SHELTER: f64 = 4.0
+/// Seconds until the fallen rise by themselves, and that a friend needs to raise them.
+pub const RISING: f64 = 20.0
+pub const RAISING: f64 = 3.0
+
+/// What the step from this level to the next costs.
+pub fn need(level: i64) -> f64 {
+    let n = level.to_f64()
+    2.0 + n * 3.0 + n * n * 0.4
+}
+
+pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
+    // Beside someone who stands, or where the night began.
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let standing = w.standing()
+    if standing > 0 {
+        let pick = w.dice.below(standing)
+        for h in w.heroes {
+            if !h.standing() { continue }
+            if pick == 0 {
+                x = h.x
+                y = h.y
+                break
+            }
+            pick -= 1
+        }
+    }
+    let a = w.dice.next() * std.f64.TAU
+    let far = if standing > 0 { 40.0 } else { 14.0 }
+    let (px, py) = clear_of(x + std.f64.cos(a) * far, y + std.f64.sin(a) * far, HERO_SIZE)
+    let h = Hero {
+        here: true
+        name: move name
+        x: px
+        y: py
+        dx: 1.0
+        dy: 0.0
+        walking: false
+        paces: []
+        breath: BREATH
+        walked: 0
+        life: 100.0
+        fallen: -1.0
+        raised: 0.0
+        build: Build.new()
+        traits: Traits {}
+        arms: []
+        bonds: Vec.filled(Bond.count(), false)
+        level: 1
+        blood: 0.0
+        owed: 1
+        offer: []
+        offer_number: 0
+        ward: 0.0
+        ward_rest: 0.0
+        shelter: 0.0
+        came: w.clock
+        spared: 0.0
+        paused: false
+        idle: 0.0
+        slain: 0
+        dealt: Vec.filled(Weapon.count(), 0.0)
+        trophies: 0
+        quick: 0.0
+        harvest: 0.0
+        leeched: 0.0
+        near: 1
+        tally: Vec.filled(tallied(), 0)
+        out: 0.0
+        unhurt: 0.0
+        unhurt_most: 0.0
+        blow: 0.0
+        still: 0.0
+        from_x: px
+        from_y: py
+    }
+    for k in Weapon.values() { h.arms.push(Arm { spec: k.spec(1) }) }
+    h
+}
+
+/// Someone walks in. Gives the slot.
+pub fn World.join(mut w: World, move name: str) -> u64 {
+    // The first to come finds a night that has just begun.
+    if w.present() == 0 {
+        w.next_night()
+        w.night -= 1
+    }
+    let sum: f64 = 0.0
+    let many: f64 = 0.0
+    for h in w.heroes {
+        if h.here {
+            sum += h.level.to_f64()
+            many += 1.0
+        }
+    }
+    let h = w.fresh_hero(move name)
+    // Whoever is late gets most of what the others have learnt, as levels to choose.
+    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), 1) }
+    h.level = h.owed
+    let slot = w.heroes.len()
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here {
+            slot = i
+            break
+        }
+    }
+    let (x, y) = (h.x, h.y)
+    if slot == w.heroes.len() { w.heroes.push(move h) } else { w.heroes[slot] = move h }
+    w.tell(.Enter, x, y, slot.to_f64(), 0.0)
+    w.deal(slot)
+    slot
+}
+
+pub fn World.leave(mut w: World, slot: u64) {
+    if slot >= w.heroes.len() { return }
+    w.heroes[slot].here = false
+    w.heroes[slot].offer.clear()
+    for i in 0..w.shots.len() { if w.shots[i].by == slot && !(w.shots[i].form is .Spit | .Drop) { w.shots[i].gone = true } }
+    w.shots.retain { s => !s.gone }
+    for i in 0..w.finds.len() { if w.finds[i].to == slot + 1 { w.finds[i].to = 0 } }
+}
+
+/// So many steps may wait: a wireless network that hiccups for half a second brings them all at once.
+priv const WAITING: u64 = 18
+/// And so many may be made up for at double speed, after a hunter has stood still for as long.
+priv const BREATH: f64 = 15.0
+
+/// The page tells of one step walked.
+pub fn World.pace(mut w: World, slot: u64, number: u16, x: f64, y: f64) {
+    w.heroes[slot].idle = 0.0
+    // More than this only comes from a bad line that has just recovered, or from someone who wants to run.
+    let waiting = w.heroes[slot].paces.len()
+    if waiting < WAITING { w.heroes[slot].paces.push(Pace { number, x, y }) } else {
+        // Lost, but answered: the page must not go on believing in it.
+        w.heroes[slot].paces[waiting - 1].number = number
+    }
+}
+
+/// Does this one stand close enough to help the other up?
+priv fn World.beside(w: World, k: u64, i: u64) -> bool {
+    let dx = w.heroes[k].x - w.heroes[i].x
+    let dy = w.heroes[k].y - w.heroes[i].y
+    w.heroes[k].standing() && dx * dx + dy * dy < 26.0 * 26.0
+}
+
+pub fn World.live(mut w: World, i: u64) {
+    // Falling and rising.
+    if w.heroes[i].fallen >= 0.0 {
+        w.heroes[i].fallen += STEP
+        w.heroes[i].paces.clear()
+        let friend = false
+        for k in 0..w.heroes.len() { if k != i && w.beside(k, i) { friend = true } }
+        w.heroes[i].raised = std.f64.clamp(w.heroes[i].raised + if friend { STEP / RAISING } else { -STEP / RAISING }, 0.0, 1.0)
+        if w.heroes[i].raised >= 1.0 { for k in 0..w.heroes.len() { if k != i && w.beside(k, i) { w.count(k, .Raised) } } }
+        if w.heroes[i].raised >= 1.0 || (w.heroes[i].fallen > RISING && w.standing() > 0) { w.rise(i) }
+        return
+    }
+    w.count_time(i)
+    // Walking: one step of the page is one step here, two if some are waiting.
+    w.heroes[i].idle += STEP
+    w.heroes[i].breath = std.f64.min(w.heroes[i].breath + 1.0, BREATH)
+    let steps: u64 = if w.heroes[i].paces.len() > 2 && w.heroes[i].breath >= 2.0 { 2 } else { std.num.min(w.heroes[i].paces.len(), 1) }
+    w.heroes[i].breath -= steps.to_f64()
+    w.heroes[i].walking = false
+    for k in 0..steps {
+        let p = w.heroes[i].paces[k]
+        let (x, y) = walk(w.heroes[i].x, w.heroes[i].y, p.x, p.y, w.heroes[i].traits.stride)
+        w.heroes[i].x = x
+        w.heroes[i].y = y
+        w.heroes[i].walked = p.number
+        let d = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if d > 0.1 {
+            w.heroes[i].walking = true
+            w.heroes[i].dx = p.x / d
+            w.heroes[i].dy = p.y / d
+        }
+    }
+    w.heroes[i].paces.drop_front(steps)
+    w.heroes[i].ward = std.f64.max(w.heroes[i].ward - STEP, 0.0)
+    w.heroes[i].ward_rest = std.f64.max(w.heroes[i].ward_rest - STEP, 0.0)
+    // It ends with the time or with the last card, whichever comes first.
+    w.heroes[i].shelter = if w.heroes[i].choosing() { std.f64.max(w.heroes[i].shelter - STEP, 0.0) } else { 0.0 }
+    w.heroes[i].spared = std.f64.max(w.heroes[i].spared - STEP, 0.0)
+    w.heroes[i].quick = std.f64.max(w.heroes[i].quick - STEP, 0.0)
+    w.heroes[i].leeched = std.f64.max(w.heroes[i].leeched - STEP * 6.0, 0.0)
+    w.heroes[i].life = std.f64.min(w.heroes[i].life + w.heroes[i].traits.healing * STEP, w.heroes[i].traits.life)
+}
+
+pub fn World.rise(mut w: World, i: u64) {
+    // By themselves they rise beside someone who stands.
+    if w.heroes[i].raised < 1.0 {
+        for k in 0..w.heroes.len() {
+            if w.heroes[k].standing() {
+                let (x, y) = clear_of(w.heroes[k].x + 18.0, w.heroes[k].y + 6.0, HERO_SIZE)
+                // Carried there is not walked there.
+                w.heroes[i].from_x += x - w.heroes[i].x
+                w.heroes[i].from_y += y - w.heroes[i].y
+                w.heroes[i].x = x
+                w.heroes[i].y = y
+                break
+            }
+        }
+    }
+    w.heroes[i].fallen = -1.0
+    w.heroes[i].raised = 0.0
+    w.heroes[i].life = w.heroes[i].traits.life * 0.5
+    w.heroes[i].ward = 3.0
+    // Whoever fell with cards before them sees them again now.
+    if w.heroes[i].choosing() { w.heroes[i].shelter = SHELTER }
+    w.tell(.Rise, w.heroes[i].x, w.heroes[i].y, i.to_f64(), 0.0)
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    w.shove(x, y, 70.0, 260.0)
+}
+
+/// Throws all foes around a place back.
+pub fn World.shove(mut w: World, x: f64, y: f64, r: f64, push: f64) {
+    for k in 0..w.foes.len() {
+        let dx = w.foes[k].x - x
+        let dy = w.foes[k].y - y
+        let d = std.f64.sqrt(dx * dx + dy * dy)
+        if d > r || w.foes[k].boss { continue }
+        w.foes[k].vx += dx / std.f64.max(d, 1.0) * push
+        w.foes[k].vy += dy / std.f64.max(d, 1.0) * push
+    }
+}
+
+/// The dead lay hands on a hero.
+pub fn World.touch(mut w: World, i: u64) {
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    if w.heroes[i].spared > 0.0 { return }
+    w.grid.near(w.foes, x, y, HERO_SIZE - 1.0, mut w.found)
+    let worst: f64 = 0.0
+    let all: f64 = 0.0
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        if w.foes[f].frozen > 0.0 || w.foes[f].dances { continue }
+        worst = std.f64.max(worst, w.foes[f].harm)
+        all += w.foes[f].harm
+    }
+    if worst > 0.0 { w.hurt(i, worst + (all - worst) * 0.12) }
+}
+
+pub fn World.hurt(mut w: World, i: u64, harm: f64) {
+    if !w.heroes[i].standing() || w.heroes[i].ward > 0.0 || w.heroes[i].sheltered() || w.heroes[i].spared > 0.0 || w.invited(i) { return }
+    let lost = std.f64.max(harm - w.heroes[i].traits.armour, harm * 0.2)
+    w.heroes[i].life -= lost
+    w.heroes[i].spared = 0.45
+    w.heroes[i].unhurt = 0.0
+    w.tell(.Wound, w.heroes[i].x, w.heroes[i].y, i.to_f64(), lost)
+    if w.heroes[i].life > 0.0 { return }
+    w.heroes[i].life = 0.0
+    w.heroes[i].fallen = 0.0
+    w.heroes[i].raised = 0.0
+    w.heroes[i].paces.clear()
+    w.count(i, .Falls)
+    w.tell(.Fall, w.heroes[i].x, w.heroes[i].y, i.to_f64(), 0.0)
+}
+
+pub fn World.heal(mut w: World, i: u64, life: f64) { w.heroes[i].life = std.f64.min(w.heroes[i].life + life, w.heroes[i].traits.life) }
+
+/// Blood picked up by one feeds all who are near; together it is more than alone, and whoever is behind learns faster.
+pub fn World.feed(mut w: World, slot: u64, worth: f64) {
+    let (x, y) = (w.heroes[slot].x, w.heroes[slot].y)
+    let near: f64 = 0.0
+    let sum: f64 = 0.0
+    for h in w.heroes {
+        if h.here && std.f64.hypot(h.x - x, h.y - y) < SHARING {
+            near += 1.0
+            sum += h.level.to_f64()
+        }
+    }
+    let each = worth / std.f64.pow(near, 0.65)
+    let mean = sum / near
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here || std.f64.hypot(w.heroes[i].x - x, w.heroes[i].y - y) >= SHARING { continue }
+        let behind = std.f64.clamp(mean / w.heroes[i].level.to_f64(), 1.0, 3.0)
+        w.gain(i, each * behind * w.heroes[i].traits.learning)
+        w.deal(i)
+    }
+}
+/// So much blood for this one alone, and the levels it is enough for.
+pub fn World.gain(mut w: World, i: u64, blood: f64) {
+    w.heroes[i].blood += blood
+    while w.heroes[i].blood >= need(w.heroes[i].level) {
+        w.heroes[i].blood -= need(w.heroes[i].level)
+        w.heroes[i].level += 1
+        w.heroes[i].owed += 1
+        w.count(i, .Levels)
+        w.tell(.Level, w.heroes[i].x, w.heroes[i].y, i.to_f64(), w.heroes[i].level.to_f64())
+    }
+}
+
+/// Puts new cards on the table if a level is owed and none lie there.
+pub fn World.deal(mut w: World, i: u64) {
+    // Nobody reads cards while they dance; whoever has no weapon yet may.
+    if w.heroes[i].armed() && w.invited(i) { return }
+    while w.heroes[i].owed > 0 && w.heroes[i].offer.len() == 0 {
+        let cards = w.draw_cards(i)
+        if cards.len() == 0 {
+            // Everything is learnt: strength and life instead.
+            w.heroes[i].owed -= 1
+            w.heroes[i].build.surges += 1
+            w.learnt(i)
+            w.heal(i, 20.0)
+            continue
+        }
+        w.heroes[i].offer = move cards
+        w.heroes[i].offer_number = if w.heroes[i].offer_number == 255 { 0 } else { w.heroes[i].offer_number + 1 }
+        w.heroes[i].shelter = SHELTER
+    }
+}
+
+/// Three things that can still be learnt, the owned ones likelier, and those that would wake a bond likelier still.
+pub fn World.draw_cards(mut w: World, i: u64) -> Vec<Thing> {
+    let things: Vec<Thing> = []
+    let weights: Vec<f64> = []
+    let first = w.heroes[i].build.weapons.all { n => n == 0 }
+    let weapons = w.heroes[i].build.weapons.count { n => n > 0 }
+    let gifts = w.heroes[i].build.gifts.count { n => n > 0 }
+    for k in Weapon.values() {
+        let n = w.heroes[i].build.weapons[k.tag()]
+        if n >= MAX_LEVEL || (n == 0 && weapons >= SLOTS) { continue }
+        things.push(.Weapon(k))
+        weights.push(if n > 0 { 1.9 } else if weapons < 3 { 1.2 } else { 0.7 })
+    }
+    for g in Gift.values() {
+        let n = w.heroes[i].build.gifts[g.tag()]
+        if first || n >= MAX_LEVEL || (n == 0 && gifts >= SLOTS) { continue }
+        things.push(.Gift(g))
+        weights.push(if n > 0 { 1.6 } else { 0.7 })
+    }
+    for b in Bond.values() {
+        if w.heroes[i].build.bound(b) { continue }
+        let (one, other) = b.halves()
+        for k in 0..things.len() {
+            let mate = if things[k] == one { other } else if things[k] == other { one } else { continue }
+            if w.heroes[i].build.level(mate) >= BOND_LEVEL { weights[k] *= 1.6 }
+        }
+    }
+    let cards: Vec<Thing> = []
+    while cards.len() < 3 && things.len() > 0 {
+        let k = w.dice.weighted(weights)
+        cards.push(things[k])
+        let _ = things.try_remove(k)
+        let _ = weights.try_remove(k)
+    }
+    cards
+}
+
+/// Takes one of the cards. `number` says which deal was meant, so that a click that comes late cannot take a card of the next.
+pub fn World.choose(mut w: World, i: u64, number: u8, card: u64) {
+    if number != w.heroes[i].offer_number || card >= w.heroes[i].offer.len() { return }
+    let t = w.heroes[i].offer[card]
+    w.heroes[i].idle = 0.0
+    // Four seconds in all, however many cards follow one another. Only a first weapon begins them anew: until then
+    // the dead did not mind whoever held it.
+    let left = if w.heroes[i].armed() { w.heroes[i].shelter } else { SHELTER }
+    w.heroes[i].offer.clear()
+    w.heroes[i].owed -= 1
+    w.learn(i, t)
+    w.deal(i)
+    w.heroes[i].shelter = left
+}
+
+/// Fate chooses everything that is owed.
+pub fn World.fate(mut w: World, i: u64) {
+    while w.heroes[i].offer.len() > 0 {
+        // Fate prefers what is already owned: a build, not a heap.
+        let best: u64 = w.dice.below(w.heroes[i].offer.len())
+        for k in 0..w.heroes[i].offer.len() { if w.heroes[i].build.level(w.heroes[i].offer[k]) > w.heroes[i].build.level(w.heroes[i].offer[best]) { best = k } }
+        w.choose(i, w.heroes[i].offer_number, best)
+    }
+}
+
+/// One level more of this, and all that follows from it.
+pub fn World.learn(mut w: World, i: u64, t: Thing) {
+    w.heroes[i].build.raise(t)
+    w.learnt(i)
+    for b in Bond.values() {
+        if !w.heroes[i].bonds[b.tag()] && w.heroes[i].build.bound(b) {
+            w.heroes[i].bonds[b.tag()] = true
+            w.tell(.Bond, w.heroes[i].x, w.heroes[i].y, i.to_f64(), b.tag().to_f64())
+        }
+    }
+    if t is .Weapon(k) {
+        if w.heroes[i].build.weapons[k.tag()] == MAX_LEVEL { w.tell(.Awaken, w.heroes[i].x, w.heroes[i].y, i.to_f64(), k.tag().to_f64()) }
+    }
+}
+
+pub fn World.learnt(mut w: World, i: u64) {
+    let before = w.heroes[i].traits.life
+    let t = w.heroes[i].build.traits()
+    // The page walks with this number too, so it must fit into what is sent.
+    t.stride = std.f64.round(t.stride * 1000.0) / 1000.0
+    w.heroes[i].traits = t
+    w.heroes[i].life += std.f64.max(t.life - before, 0.0)
+    for k in Weapon.values() {
+        let n = w.heroes[i].build.weapons[k.tag()]
+        if n > 0 { w.heroes[i].arms[k.tag()].spec = k.spec(n) }
+    }
+    w.gather(i)
+}
+
+/// Owned, and not yet at its end.
+priv fn learning(level: i64) -> bool { level > 0 && level < MAX_LEVEL }
+
+/// A chest: one level of something owned, for everyone in sight.
+pub fn World.open_chest(mut w: World, slot: u64) {
+    let (x, y) = (w.heroes[slot].x, w.heroes[slot].y)
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() || std.f64.hypot(w.heroes[i].x - x, w.heroes[i].y - y) >= SHARING { continue }
+        let owned: Vec<Thing> = []
+        for k in Weapon.values() { if learning(w.heroes[i].build.weapons[k.tag()]) { owned.push(.Weapon(k)) } }
+        for g in Gift.values() { if learning(w.heroes[i].build.gifts[g.tag()]) { owned.push(.Gift(g)) } }
+        w.heal(i, 25.0)
+        if owned.len() == 0 { continue }
+        let found = owned[w.dice.below(owned.len())]
+        w.learn(i, found)
+        // A card on the table that has just been learnt to its end is worth nothing any more.
+        if (w.heroes[i].offer.any { t => w.heroes[i].build.level(t) >= MAX_LEVEL }) {
+            let left = w.heroes[i].shelter
+            w.heroes[i].offer.clear()
+            w.deal(i)
+            w.heroes[i].shelter = left
+        }
+        w.tell(.Pick, w.heroes[i].x, w.heroes[i].y, i.to_f64(), (Loot.Chest.tag() + 8 * (1 + found.number())).to_f64())
+    }
+}

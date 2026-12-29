@@ -1,0 +1,6 @@
+{
+  "title": {"start":1,"length":60,"files":["title"]},
+  "battle": {"start":1,"length":80,"files":["battle-1","battle-2","battle-3"]},
+  "boss": {"start":1,"length":48,"files":["boss-theme"]},
+  "ball": {"once":true,"start":0,"length":24,"files":["ball"]}
+}

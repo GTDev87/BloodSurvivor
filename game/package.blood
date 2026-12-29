@@ -1,0 +1,5 @@
+// The rules: no page, no picture, no clock. The same seed and the same steps give the same run, in a test as in the browser.
+Package {
+    name: "game"
+    caps: []
+}

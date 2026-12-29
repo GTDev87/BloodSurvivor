@@ -1,0 +1,122 @@
+/// What somebody asks for: the head of an HTTP/1.1 request, as far as it matters here.
+namespace server
+
+@derive(Copy, Eq, Show)
+pub enum Method { Get, Head, Other }
+
+pub struct Ask {
+    method: Method = .Other
+    path: str = ""
+    /// The line stays open for the next request.
+    stays: bool = false
+    /// Something follows the head. Nothing we serve wants that.
+    body: bool = false
+    gzip: bool = false
+    /// The marks of what the browser has already (If-None-Match).
+    has: str = ""
+    range: str = ""
+    if_range: str = ""
+    upgrade: bool = false
+    version: str = ""
+    key: str = ""
+    /// Which connection to the internet this comes from, as a number; 0 if nobody says. Fly's proxy tells it, and lets nobody else do so.
+    origin: u64 = 0
+}
+
+/// The longest head that is read.
+priv const LONGEST_HEAD: u64 = 8192
+
+/// Where the first head ends, behind its empty line.
+priv fn head_end(rx: [u8]) -> Option<u64> {
+    let at = std.bytes.find(rx, 0, rx.len(), b"\r\n\r\n")
+    if at < rx.len() { .Some(at + 4) } else { .None }
+}
+
+/// Reads a whole head, its empty line included. None if it is not one.
+pub fn Ask.read(head: [u8]) -> Option<Ask> {
+    let lines = std.text.from_utf8_lossy(head).split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || !first[1].starts_with("/") || !(first[2] == "HTTP/1.1" || first[2] == "HTTP/1.0") { return .None }
+    let ask = Ask { method: if first[0] == "GET" { .Get } else if first[0] == "HEAD" { .Head } else { .Other }, path: first[1].split("?")[0].clone(), stays: first[2] == "HTTP/1.1" }
+    let wants = false
+    let names = false
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.is_empty() { continue }
+        let colon = line.find(":") ?? return .None
+        let name = line[0..colon].clone()
+        let value = line[colon + 1..line.len()].trim()
+        match std.text.ascii_lower_str(name) {
+            "connection" => {
+                if lists(value, "close") { ask.stays = false }
+                if lists(value, "upgrade") { wants = true }
+            }
+            "upgrade" => names = lists(value, "websocket")
+            "sec-websocket-version" => ask.version = value
+            "sec-websocket-key" => ask.key = value
+            "accept-encoding" => ask.gzip = lists(value, "gzip")
+            "if-none-match" => ask.has = value
+            "range" => ask.range = value
+            "if-range" => ask.if_range = value
+            "content-length" => ask.body = ask.body || value != "0"
+            "transfer-encoding" => ask.body = true
+            "fly-client-ip" => ask.origin = origin_of(value)
+            _ => ()
+        }
+    }
+    ask.upgrade = wants && names
+    .Some(ask)
+}
+
+/// With IPv6 one connection has countless addresses: only their first half tells them apart.
+priv fn origin_of(address: str) -> u64 {
+    let parts = address.split(":")
+    let of = ""
+    for i in 0..std.num.min(parts.len(), 4) { of.push("${parts[i]}:") }
+    std.hash.xxh64(std.bytes.of_str(of), 0)
+}
+
+/// Whether a list like `gzip;q=1.0, br` has `word`, which is in small letters. `q=0` means that it is not wanted.
+priv fn lists(value: str, word: str) -> bool {
+    for part in value.split(",") {
+        let bits = part.split(";")
+        if std.text.ascii_lower_str(bits[0].trim()) != word { continue }
+        return bits.len() < 2 || (std.num.parse_f64(bits[1].trim().replace("q=", "")) ?? 1.0) > 0.0
+    }
+    false
+}
+
+@derive(Copy, Eq, Show)
+priv enum Span {
+    /// Not asked for, or in a way we need not understand.
+    All
+    Part { from: u64, end: u64 }
+    /// Asked for, and beyond the end.
+    Beyond
+}
+
+/// Reads `bytes=0-99`, `bytes=100-` or `bytes=-50` for something `size` long.
+priv fn span(range: str, size: u64) -> Span {
+    if !range.starts_with("bytes=") { return .All }
+    let ends = range[6..range.len()].clone().split("-")
+    if ends.len() != 2 { return .All }
+    let from = number(ends[0])
+    let to = number(ends[1])
+    if ends[0].is_empty() {
+        let .Some(n) = to else { return .All }
+        return if n == 0 || size == 0 { .Beyond } else { .Part { from: size - std.num.min(n, size), end: size } }
+    }
+    let .Some(a) = from else { return .All }
+    if to is .None && !ends[1].is_empty() { return .All }
+    let b = to ?? std.u64.MAX - 1
+    if b < a { return .All }
+    if a >= size { .Beyond } else { .Part { from: a, end: std.num.min(b + 1, size) } }
+}
+
+/// Digits and nothing else.
+priv fn number(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 18 { return .None }
+    let b: [u8] = s
+    for c in b { if c < '0' || c > '9' { return .None } }
+    (try std.num.parse_u64(s)).ok()
+}

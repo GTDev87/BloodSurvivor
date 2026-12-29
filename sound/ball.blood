@@ -1,0 +1,137 @@
+/// What is played at the ball: 12 bars at 120 beats a minute, 24 seconds, once and not round and round. The theme of the night, as nobody has heard it.
+///
+///   bar   1     nothing at all
+///   bar   2     somebody snaps their fingers; a bass comes along on tiptoe
+///   bar   3     the drums roll up
+///   bars  4-11  the theme in D minor         Dm Bb C A7 | Dm Gm E0 A7
+///   bar  12     the last note, and one more snap
+///
+/// A beat is fifteen steps of the world (game/ball.blood), so nothing here may be moved without moving it there.
+namespace bloodshot.survivor
+
+priv const HALL: Grid = Grid { step: 6000, bar: 16 }
+priv const SONG: Bars = Bars { from: 3, to: 11 }
+
+priv const TUNE_BALL: str = "A4:2 D5:4 E5:2 F5:4 E5:2 D5:2 | D5:6 C5:2 Bb4:4 D5:4 | G4:2 C5:4 D5:2 E5:4 D5:2 C5:2 | C#5:6 E5:2 A5:8 | A5:2 F5:4 D5:2 A5:4 G5:2 F5:2 | G5:6 A5:2 Bb5:4 G5:4 | Bb5:2 G5:4 E5:2 G5:4 F5:2 E5:2 | E5:4 F5:2 E5:2 C#5:8"
+/// The strings answer where the tune takes a breath.
+priv const TUNE_ANSWERS: str = "-:8 A5 C6 D6 C6 A5 F5 D5 F5 | -:8 Bb5 D6 F6 D6 Bb5 F5 D5 F5 | -:8 G5 Bb5 C6 Bb5 G5 E5 C5 E5 | -:4 A5 G5 E5 C#5 E5 G5 A5 C#6 E6:4 | -:8 D6 C6 A5 F5 A5 C6 D6 F6 | -:8 D6 Bb5 G5 D5 G5 Bb5 D6 G6 | -:8 E6 D6 Bb5 G5 E5 G5 Bb5 D6 | C#6 A5 E5 A5 C#6 E6 C#6 A5 G5 A5 C#6 E6 G6 E6 C#6 A5"
+
+/// Thumb and middle finger, in an empty chapel.
+priv fn Desk.snap(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: 0.12, hall: 0.55 }
+    d.gust(at, Gust { from: 2900.0, to: 1900.0, q: 2.2, attack: 0.0006, decay: 0.012, gain: 1.5 * vel, seed: 61, place })
+    d.gust(at, Gust { from: 5200.0, to: 4200.0, q: 1.0, attack: 0.0004, decay: 0.004, gain: 0.8 * vel, seed: 62, place })
+}
+/// Many bony hands that are not quite together.
+priv fn Desk.clap(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: -0.05, hall: 0.32 }
+    for k in 0..3 { d.gust(at + k * 460, Gust { from: 1500.0, to: 1250.0, q: 1.1, attack: 0.0006, decay: 0.007, gain: 0.9 * vel, seed: 63 + k, place }) }
+    d.gust(at + 1380, Gust { from: 1700.0, to: 1150.0, q: 0.8, attack: 0.0006, decay: 0.055, gain: 0.85 * vel, seed: 67, place })
+}
+
+pub fn ball() -> audio.Buffer {
+    let g = HALL
+    let n = g.at(12, 0)
+    let h = changes("Dm Dm Dm | Dm Bb C A7 Dm Gm E0 A7 | Dm")
+    let out = audio.Buffer.silent(audio.SR, n)
+    let room = Space { seconds: 1.4, before_ms: 14.0, damp: 0.5, wet: 0.40, echo_ms: 375.0, feedback: 0.28, echo_wet: 0.4 }
+
+    let bass = Desk.new(n, false)
+    bass.bass_line(g, bars(1, 2), h, 33, "r.....f.o.......", 0.6)
+    bass.bass_line(g, bars(2, 3), h, 33, "r.....f.o.f.r.ff", 0.8)
+    // Down and up an octave with every beat, as it was done in 1977.
+    bass.bass_line(g, SONG, h, 33, "r.o.r.oor.o.r.fo", 1.0)
+    bass.bass_line(g, bars(11, 12), h, 33, "r~~~............", 1.0)
+    layer(mut out, bass, room, -19.5)
+
+    let drums = Desk.new(n, false)
+    drums.beat(g, bars(2, 3), .Hat, "x...x...x.x.x.x.", 0.5)
+    drums.fill(g, 2, "........hhmmllff", 1.0)
+    drums.beat(g, SONG, .Kick, "X...X...X...X...", 1.0)
+    drums.beat(g, SONG, .Hat, "x.oxx.oxx.oxx.ox", 0.5)
+    drums.beat(g, SONG, .Open, "..x...x...x...x.", 0.95)
+    drums.beat(g, bars(3, 4), .Crash, "x...............", 1.0)
+    drums.beat(g, bars(7, 8), .Crash, "x...............", 1.0)
+    drums.fill(g, 6, "............hmlf", 0.9)
+    drums.fill(g, 10, "........hhmmllss", 1.0)
+    drums.beat(g, bars(11, 12), .Crash, "X...............", 1.0)
+    drums.beat(g, bars(11, 12), .Kick, "X...............", 1.0)
+    layer(mut out, drums, room, -20.5)
+
+    let hands = Desk.new(n, false)
+    for b in 1..3 { for s in [4u64, 12] { hands.snap(g.at(b, s), 1.0) } }
+    for b in 3..11 { for s in [4u64, 12] { hands.clap(g.at(b, s), 1.0) } }
+    hands.clap(g.at(11, 0), 1.0)
+    hands.snap(g.at(11, 8), 1.0)
+    // It draws breath before it begins.
+    hands.gust(g.at(2, 0), Gust { from: 300.0, to: 6500.0, q: 0.9, attack: 1.7, hold: 0.22, decay: 0.012, gain: 0.32, seed: 71, place: Place { hall: 0.2 } })
+    layer(mut out, hands, room, -26.0)
+
+    // Short chords between the beats, the way a guitar would.
+    let chip = Desk.new(n, false)
+    let wire = Reed { env: Env { attack: 0.002, decay: 0.035, sustain: 0.12, release: 0.02 }, width: 0.18, cut: 1500.0, bite: 1.6, cents: 6.0, gain: 0.2, place: Place { hall: 0.10, echo: 0.10 } }
+    for k in [1u64, 2, 3] {
+        let row = if k == 1 { "..1.11.1..1.11.1" } else if k == 2 { "..2.22.2..2.22.2" } else { "..3.33.3..3.33.3" }
+        chip.arpeggio(g, SONG, h, 62, row, "..x.ox.o..x.ox.o", 0.9, wire)
+    }
+    layer(mut out, chip, room, -27.0)
+
+    let pipes = Desk.new(n, false)
+    let stab = Organ { env: Env { attack: 0.004, decay: 0.10, sustain: 0.5, release: 0.05 }, place: Place { hall: 0.3 } }
+    pipes.chords(g, SONG, h, 57, "x~........x~.x~.", 1.0, stab)
+    pipes.chords(g, bars(11, 12), h, 57, "X~~~............", 1.1, stab)
+    layer(mut out, pipes, room, -25.5)
+
+    let lead = Desk.new(n, false)
+    let voice = Reed {
+        env: Env { attack: 0.005, decay: 0.26, sustain: 0.70, release: 0.045 }
+        width: 0.25, sway: 0.05, cut: 4600.0, bite: 0.7, cents: 6.0, vibrato: 18.0, wait: 0.12, under: 0.22, bend: -1.0, slide: 0.025, gain: 0.2
+        place: Place { pan: 0.05, hall: 0.22, echo: 0.20 }
+    }
+    lead.play(g, 3, tune(TUNE_BALL, 16), 0.0, 1.0, 0.88, voice)
+    layer(mut out, lead, room, -20.0)
+
+    let strings = Desk.new(n, false)
+    let bow = Strings { env: Env { attack: 0.012, decay: 0.3, sustain: 0.8, release: 0.06 }, cut: 4200.0, gain: 0.09, place: Place { pan: -0.2, hall: 0.35 } }
+    for m in tune(TUNE_ANSWERS, 16) { strings.strings(g.at(3, m.at), m.len * g.step * 9 / 10, m.midi, m.weight(16), bow) }
+    strings.pad(g, SONG, h, 69, 0.5, Strings { env: Env { attack: 0.08, decay: 0.6, sustain: 0.8, release: 0.12 }, cut: 2600.0, place: Place { hall: 0.4 } })
+    layer(mut out, strings, room, -25.0)
+
+    let choir = Desk.new(n, false)
+    let shout = Choir { from: audio.Vowel.A, to: audio.Vowel.A, attack: 0.02, release: 0.10, bright: 0.7 }
+    choir.choir(g, bars(2, 3), h, 57, 0.6, Choir { from: audio.Vowel.U, to: audio.Vowel.A, attack: 0.9 })
+    for b in 3..11 {
+        for m in h[b * 2].voicing(62) {
+            choir.sing(g.at(b, 0), g.step * 3, m.to_f32(), 1.0, 0.0, shout)
+            if b % 2 == 0 { choir.sing(g.at(b, 10), g.step * 2, m.to_f32(), 0.8, 0.0, shout) }
+        }
+    }
+    for m in h[22].voicing(62) { choir.sing(g.at(11, 0), g.step * 4, m.to_f32(), 1.1, 0.0, shout) }
+    layer(mut out, choir, room, -25.0)
+
+    let bells = Desk.new(n, false)
+    for m in [74.0f32, 81.0, 86.0] { bells.ring(g.at(11, 0), audio.midi_to_hz(m), 1.6, 0.14, TINE, Place { pan: 0.2, hall: 0.4 }) }
+    for b in [3u64, 7] { bells.ring(g.at(b, 0), audio.midi_to_hz(50.0), 2.6, 0.2, BELL, Place { hall: 0.3 }) }
+    layer(mut out, bells, room, -31.0)
+    seal(out, -0.8, -1.5)
+}
+
+/// A paper bag full of something that used to be somebody.
+priv fn pop_goes() -> audio.Buffer {
+    let d = Desk.shot(0.22)
+    d.thump(0, Thump { from: 760.0, to: 250.0, fall: 0.010, decay: 0.022, attack: 0.0006, gain: 0.55 })
+    d.gust(0, Gust { from: 3400.0, to: 1700.0, q: 0.8, attack: 0.0006, decay: 0.012, gain: 0.55, seed: 81 })
+    d.gust(960, Gust { from: 7600.0, to: 5200.0, q: 0.9, attack: 0.004, decay: 0.040, grain: 9000.0, gain: 0.12, seed: 82 })
+    d.mix(Space { seconds: 0.4, before_ms: 4.0, damp: 0.6, size: 0.6, wet: 0.25 })
+}
+pub fn popped() -> audio.Buffer { finish(pop_goes(), -27.0) }
+
+/// A right step: a small bright note on D that climbs with the row.
+pub fn in_step() -> audio.Buffer {
+    let d = Desk.shot(0.55)
+    let far = Place { hall: 0.3, echo: 0.0 }
+    d.ring(0, audio.midi_to_hz(74.0), 0.8, 0.30, TINE, far)
+    d.ring(0, audio.midi_to_hz(81.0), 0.6, 0.16, TINE, far)
+    d.reed(0, frames(0.05), 74.0, 1.0, Reed { env: Env { attack: 0.0012, decay: 0.06, sustain: 0.0, release: 0.02 }, width: 0.25, cut: 5200.0, cents: 5.0, gain: 0.22, place: far })
+    finish(d.mix(Space { seconds: 0.9, before_ms: 8.0, damp: 0.5, wet: 0.35 }), -22.0)
+}

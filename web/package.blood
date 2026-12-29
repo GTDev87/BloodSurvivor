@@ -1,0 +1,10 @@
+// What the page shows of what it hears. Compiled to web.wasm; host/ gives it a canvas, sound and a socket (docs/SEAMS.md).
+Package {
+    name: "web"
+    caps: []
+    deps: [Dep { name: "art", caps: [] }, Dep { name: "game", caps: [] }, Dep { name: "wire", caps: [] }]
+    ffi: Ffi {
+        symbols: ["js_*", "g_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

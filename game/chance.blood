@@ -1,0 +1,44 @@
+/// Seeded chance. The state is one whole number in the run, so a run can be played again exactly.
+namespace game
+
+@derive(Copy)
+pub struct Dice { state: u32 }
+
+/// The next number in 0..1.
+@overflow(wrap)
+pub fn Dice.next(mut d: Dice) -> f64 {
+    d.state += 0x6d2b79f5
+    let t = d.state
+    t = (t ^ (t >> 15)) * (t | 1)
+    t = t ^ (t + (t ^ (t >> 7)) * (t | 61))
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+pub fn Dice.between(mut d: Dice, lo: f64, hi: f64) -> f64 { lo + d.next() * (hi - lo) }
+pub fn Dice.chance(mut d: Dice, p: f64) -> bool { d.next() < p }
+/// A whole number below `n`.
+pub fn Dice.below(mut d: Dice, n: u64) -> u64 { (d.next() * n.to_f64()).to_u64() }
+/// A place in a list of weights, likelier where the weight is greater.
+pub fn Dice.weighted(mut d: Dice, weights: [f64]) -> u64 {
+    let sum: f64 = 0.0
+    for w in weights { sum += w }
+    let left = d.next() * sum
+    for i in 0..weights.len() {
+        left -= weights[i]
+        if left < 0.0 { return i }
+    }
+    weights.len() - 1
+}
+/// Whole parts for sure, the rest by chance: 2.3 is 2, and in three of ten cases 3.
+pub fn Dice.about(mut d: Dice, x: f64) -> i64 {
+    let whole = std.f64.floor(x)
+    whole.to_i64() + if d.next() < x - whole { 1 } else { 0 }
+}
+
+/// 0..1 for a place on the endless ground, always the same one.
+@overflow(wrap)
+pub fn place_hash(x: i64, y: i64, salt: u32) -> f64 {
+    let h = x.to_u32() * 0x9e3779b1 ^ y.to_u32() * 0x85ebca77 ^ salt * 0xc2b2ae3d
+    h = (h ^ (h >> 15)) * 0x2c1b3c6d
+    h = (h ^ (h >> 12)) * 0x297a2d39
+    (h ^ (h >> 15)).to_f64() / 4294967296.0
+}

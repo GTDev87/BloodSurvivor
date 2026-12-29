@@ -1,0 +1,410 @@
+/// One graveyard, one night, everyone in it. `World.step` moves all of it by a thirtieth of a second.
+namespace game
+
+/// Where the night stands.
+@derive(Copy, Eq, std.EnumTag)
+pub enum Phase { Night, Dawn, Lost }
+
+/// What there was to see or hear, for the page. The meaning of `a` and `b` stands beside it.
+@derive(Copy, Eq, std.EnumTag, std.Variants)
+pub enum Sign {
+    /// a: damage, b: 1 critical, 2 from fire or venom
+    Hit
+    /// a: kind, b: 1 elite
+    Die
+    /// a: radius, b: 0 fire, 1 steam, 2 venom, 3 ice, 4 blood
+    Blast
+    /// From here to (a, b): 0 lightning
+    Arc
+    /// The same, a ray of blood
+    Beam
+    /// Lightning from the sky; a: radius, b: 1 the hammer of the old god
+    Bolt
+    /// a: angle, b: radius
+    Sweep
+    /// a: slot of the hero, b: radius
+    Toll
+    /// a: weapon, b: slot of the hero
+    Fire
+    /// a: slot of the hero, b: life lost
+    Wound
+    /// a: slot of the hero, b: kind of find; a coffin adds eight times one more than the number of what was in it
+    Pick
+    /// a: slot of the hero, b: level
+    Level
+    /// a: slot of the hero, b: bond
+    Bond
+    /// a: slot of the hero, b: weapon
+    Awaken
+    /// a: slot of the hero
+    Fall
+    /// a: slot of the hero
+    Rise
+    /// a: slot of the hero
+    Enter
+    /// a: kind of the boss
+    Boss
+    /// A howl; a: radius
+    Howl
+    /// Something breaks the earth; a: radius
+    Burrow
+}
+@derive(Copy)
+pub struct Event { what: Sign, x: f64, y: f64, a: f64 = 0.0, b: f64 = 0.0 }
+
+/// What a hero does with one weapon.
+@derive(Copy)
+pub struct Arm {
+    spec: Spec
+    /// Seconds to the next attack.
+    wait: f64 = 0.0
+    /// Seconds to its echo; 0 is none.
+    again: f64 = 0.0
+    /// Attacks so far; for the ravens of the old god, hunts that found their prey.
+    fired: i64 = 0
+}
+
+@derive(Copy)
+pub struct Pace { number: u16, x: f64, y: f64 }
+
+pub struct Hero {
+    /// Is there a hero in this slot?
+    here: bool
+    name: str
+    x: f64
+    y: f64
+    /// The way the hero looks and last walked.
+    dx: f64
+    dy: f64
+    walking: bool
+    /// Steps heard but not yet walked; one is walked each step of the world, so the page can know in advance where they lead.
+    paces: Vec<Pace>
+    /// Steps the hero may still take: one more each step of the world, so that nobody runs by sending more.
+    breath: f64
+    walked: u16
+    life: f64
+    /// Seconds on the ground; below 0 the hero stands.
+    fallen: f64
+    /// How far a friend has come with raising them, 0..1.
+    raised: f64
+    build: Build
+    traits: Traits
+    arms: Vec<Arm>
+    bonds: Vec<bool>
+    level: i64
+    blood: f64
+    owed: i64
+    /// The cards on the table. Empty: nothing to choose.
+    offer: Vec<Thing>
+    offer_number: u8
+    ward: f64
+    ward_rest: f64
+    /// Seconds in which the dead still leave whoever is choosing alone.
+    shelter: f64
+    /// The hour of the night at which they walked in.
+    came: f64
+    /// Cannot be hurt again so soon.
+    spared: f64
+    paused: bool
+    /// Seconds since anything was heard from the player.
+    idle: f64
+    slain: u64
+    dealt: Vec<f64>
+    /// How many bosses fell while they stood.
+    trophies: u64
+    /// Left from the last toll of the quickening bell.
+    quick: f64
+    /// What the harvest adds to the next sweep.
+    harvest: f64
+    leeched: f64
+    near: u64
+    /// For the achievements (tally.blood): what is counted, seconds out there, seconds since the last wound and the most of them, the hardest blow, seconds without
+    /// a step, and the place where they began.
+    tally: Vec<u64>
+    out: f64
+    unhurt: f64
+    unhurt_most: f64
+    blow: f64
+    still: f64
+    from_x: f64
+    from_y: f64
+    /// At the ball (ball.blood): steps of this figure walked along, figures that were right, how many of them in a row, and the last of them counted from one.
+    kept: u64 = 0
+    right: u64 = 0
+    row: u64 = 0
+    hit: u64 = 0
+}
+
+@derive(Copy)
+pub struct Foe {
+    id: u32
+    kind: Kind
+    x: f64
+    y: f64
+    /// Thrown back.
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    size: f64
+    life: f64
+    most: f64
+    speed: f64
+    harm: f64
+    armour: f64
+    light: f64
+    elite: bool = false
+    boss: bool = false
+    gone: bool = false
+    /// The slot of the hero it is after.
+    after: u64
+    act: f64
+    plan: u8 = 0
+    /// The way it looks.
+    dx: f64 = 0.0
+    dy: f64 = 0.0
+    burn: f64 = 0.0
+    burn_for: f64 = 0.0
+    venom: f64 = 0.0
+    venom_for: f64 = 0.0
+    bleed: f64 = 0.0
+    bleed_for: f64 = 0.0
+    chill: f64 = 0.0
+    frozen: f64 = 0.0
+    /// Seconds in which a boss that was frozen cannot freeze again.
+    warm: f64 = 0.0
+    mark: f64 = 0.0
+    mark_for: f64 = 0.0
+    hasted: f64 = 0.0
+    /// Rest between two reactions.
+    settled: f64 = 0.0
+    /// The hero whose marks it wears.
+    owner: u64 = 0
+    /// Seconds since the last hit, for the white flash.
+    struck: f64 = 1.0
+    /// At the ball: does it dance, where is its place, and did it only come for that?
+    dances: bool = false
+    guest: bool = false
+    seat_x: f64 = 0.0
+    seat_y: f64 = 0.0
+}
+
+/// How something moves and strikes.
+@derive(Copy, Eq, std.EnumTag, std.Variants)
+pub enum Form { Fang, Stake, Ice, Shard, Flask, Fire, Skull, Raven, Ray, Ring, Mist, Cloud, Grave, Bone, Spit, Drop }
+
+@derive(Copy)
+pub struct Shot {
+    id: u32
+    form: Form
+    /// Slot of the hero, or for Spit and Drop nobody.
+    by: u64
+    weapon: Weapon
+    x: f64
+    y: f64
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    /// The way it points, for rays and pictures.
+    turn: f64 = 0.0
+    size: f64
+    /// The length of a ray, the end of a ring, the way left for a flask.
+    reach: f64 = 0.0
+    harm: f64
+    proc: f64
+    gen: u8 = 0
+    age: f64 = 0.0
+    life: f64
+    tick: f64 = 0.0
+    pierce: i64 = 0
+    bounce: i64 = 0
+    /// Place in the ring for skulls, step of the hunt for ravens.
+    seat: i64 = 0
+    /// Those hit last, so that nothing is hit twice in passing.
+    met: [u32; 6] = [0, 0, 0, 0, 0, 0]
+    target: u32 = 0
+    /// A raven that a stake has called: how much life the staked had then, until this hunt is over. 0 is not called.
+    called: f64 = 0.0
+    gone: bool = false
+}
+
+@derive(Copy)
+pub struct Find {
+    id: u32
+    kind: Loot
+    x: f64
+    y: f64
+    worth: f64 = 0.0
+    /// Flies to the hero in slot `to - 1`; 0 lies still.
+    to: u64 = 0
+    pull: f64 = 0.0
+    age: f64 = 0.0
+    gone: bool = false
+}
+
+/// One hit on its way to a foe. Whatever a hit causes is a new blow at the end of the same queue: no matter how long the chains get, every
+/// step ends.
+@derive(Copy)
+pub struct Blow {
+    foe: u64
+    id: u32
+    by: u64
+    weapon: Weapon
+    harm: f64
+    proc: f64
+    gen: u8 = 0
+    /// Where it came from, and how hard it throws back.
+    x: f64
+    y: f64
+    push: f64 = 0.0
+    /// Venom and fire at work: no marks, no crit.
+    slow: bool = false
+}
+
+pub struct World {
+    dice: Dice
+    /// Steps in which something moved.
+    ticks: u64
+    /// Seconds of this night.
+    clock: f64
+    night: u32
+    phase: Phase
+    since: f64
+    /// Everyone is choosing or away: nothing moves.
+    asleep: bool
+    heroes: Vec<Hero>
+    foes: Vec<Foe>
+    shots: Vec<Shot>
+    finds: Vec<Find>
+    grid: Grid
+    blows: Vec<Blow>
+    events: Vec<Event>
+    found: Vec<u32>
+    ids: u32
+    bosses: u64
+    ball: Ball
+}
+
+pub const NIGHT: f64 = 900.0
+/// Never more foes than this, however many play.
+pub const CROWD: u64 = 2600
+priv const SHOTS: u64 = 3000
+
+/// A raven on its way to the staked.
+pub fn Shot.dives(s: Shot) -> bool { s.called > 0.0 && s.met[0] == 0 }
+
+pub fn World.new(seed: u32) -> World {
+    World {
+        dice: Dice { state: seed }
+        ticks: 0
+        clock: 0.0
+        night: 1
+        phase: .Night
+        since: 0.0
+        asleep: true
+        heroes: []
+        foes: []
+        shots: []
+        finds: []
+        grid: Grid.new()
+        blows: []
+        events: []
+        found: []
+        ids: 1
+        bosses: 0
+        ball: Ball {}
+    }
+}
+
+pub fn World.id(mut w: World) -> u32 {
+    w.ids = if w.ids > 4000000000 { 1 } else { w.ids + 1 }
+    w.ids
+}
+pub fn World.tell(mut w: World, what: Sign, x: f64, y: f64, a: f64, b: f64) {
+    // However loud the fight: what concerns one hunter is told.
+    if w.events.len() < if what is .Hit | .Die | .Blast | .Arc | .Beam | .Bolt | .Sweep | .Toll | .Fire { 1200 } else { 2000 } { w.events.push(Event { what, x, y, a, b }) }
+}
+pub fn World.shoot(mut w: World, move s: Shot) {
+    // What stays with a hunter for good always finds room.
+    if w.shots.len() >= SHOTS && !(s.form is .Skull | .Raven | .Mist) { return }
+    s.id = w.id()
+    w.shots.push(s)
+}
+pub fn World.strike(mut w: World, move b: Blow) {
+    if w.blows.len() < 20000 { w.blows.push(b) }
+}
+
+pub fn Hero.standing(h: Hero) -> bool { h.here && h.fallen < 0.0 }
+/// Whoever has not taken a weapon yet only looks on: the dead do not mind them.
+pub fn Hero.armed(h: Hero) -> bool { h.build.weapons.any { n => n > 0 } }
+pub fn Hero.sheltered(h: Hero) -> bool { h.shelter > 0.0 && h.choosing() }
+pub fn Hero.choosing(h: Hero) -> bool { h.offer.len() > 0 }
+pub fn Hero.bound(h: Hero, b: Bond) -> bool { h.bonds[b.tag()] }
+pub fn World.standing(w: World) -> u64 { w.heroes.count { h => h.standing() } }
+pub fn World.present(w: World) -> u64 { w.heroes.count { h => h.here } }
+
+pub fn World.step(mut w: World) {
+    if w.phase is .Dawn | .Lost {
+        w.since += STEP
+        return
+    }
+    let awake = false
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here { continue }
+        if w.heroes[i].fallen < 0.0 && !w.heroes[i].paused && !w.heroes[i].choosing() { awake = true }
+    }
+    // A hunter alone on the ground must not stop the night for good, so the fallen count as awake, unless they have gone away.
+    for i in 0..w.heroes.len() { if w.heroes[i].here && w.heroes[i].fallen >= 0.0 && !w.heroes[i].paused { awake = true } }
+    w.asleep = !awake
+    if w.asleep { return }
+    w.ticks += 1
+    w.clock += STEP
+    for i in 0..w.heroes.len() { if w.heroes[i].here { w.live(i) } }
+    w.hold_ball()
+    w.send_waves()
+    w.move_foes()
+    w.grid.fill(w.foes)
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() { continue }
+        w.touch(i)
+        if !w.invited(i) { w.attack(i) }
+    }
+    w.move_shots()
+    w.smoulder()
+    w.settle()
+    if w.ticks % 10 == 0 { w.count_faced() }
+    w.move_finds()
+    w.foes.retain { f => !f.gone }
+    w.shots.retain { s => !s.gone }
+    w.finds.retain { f => !f.gone }
+    w.judge()
+}
+
+/// Is the night over?
+pub fn World.judge(mut w: World) {
+    if w.present() == 0 || w.phase is .Dawn { return }
+    if w.standing() == 0 {
+        w.phase = .Lost
+        w.since = 0.0
+    }
+}
+
+/// A new night for all who are still here: everyone at level one again.
+pub fn World.next_night(mut w: World) {
+    w.night += 1
+    w.phase = .Night
+    w.since = 0.0
+    w.clock = 0.0
+    w.bosses = 0
+    // Another hour every night, without a throw of the dice.
+    w.ball = Ball { next: 95.0 + 30.0 * place_hash(w.dice.state.to_i64(), w.night.to_i64(), 94) }
+    w.foes.clear()
+    w.shots.clear()
+    w.finds.clear()
+    w.blows.clear()
+    // Nobody from last night is one to begin beside.
+    for i in 0..w.heroes.len() { w.heroes[i].fallen = 0.0 }
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here { continue }
+        let name = w.heroes[i].name.clone()
+        w.heroes[i] = w.fresh_hero(move name)
+        w.tell(.Enter, w.heroes[i].x, w.heroes[i].y, i.to_f64(), 0.0)
+    }
+}

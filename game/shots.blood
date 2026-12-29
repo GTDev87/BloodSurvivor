@@ -1,0 +1,501 @@
+/// Everything that flies, burns, circles or lies in wait.
+namespace game
+
+pub fn World.move_shots(mut w: World) {
+    for i in 0..w.shots.len() {
+        if w.shots[i].gone { continue }
+        w.shots[i].age += STEP
+        match w.shots[i].form {
+            .Fang | .Stake | .Ice | .Shard | .Bone => w.fly(i)
+            .Flask => w.lob(i)
+            .Fire | .Cloud => w.linger(i)
+            .Skull => w.circle(i)
+            .Raven => w.hunt(i)
+            .Ray => w.shine(i)
+            .Ring => w.spread(i)
+            .Mist => w.reek(i)
+            .Grave => w.wait(i)
+            .Spit | .Drop => w.rain(i)
+        }
+    }
+}
+
+pub fn World.fly(mut w: World, i: u64) {
+    let s = w.shots[i]
+    let t = w.heroes[s.by].traits
+    if t.homing > 0.0 && s.age > 0.06 {
+        if w.grid.nearest(w.foes, s.x, s.y, 80.0, s.met) is .Some(f) {
+            // Turns towards the foe, no faster than the trait allows.
+            let speed = std.f64.hypot(s.vx, s.vy)
+            let want = std.f64.atan2(w.foes[f].y - s.y, w.foes[f].x - s.x)
+            let now = std.f64.atan2(s.vy, s.vx)
+            let off = std.f64.rem_euclid(want - now + std.f64.PI, std.f64.TAU) - std.f64.PI
+            let turn = now + std.f64.clamp(off, -t.homing * STEP, t.homing * STEP)
+            s.vx = std.f64.cos(turn) * speed
+            s.vy = std.f64.sin(turn) * speed
+            s.turn = turn
+        }
+    }
+    s.x += s.vx * STEP
+    s.y += s.vy * STEP
+    // A size below nothing is only a fuse: it strikes at its end.
+    if s.size > 0.0 { w.grid.near(w.foes, s.x, s.y, s.size, mut w.found) } else { w.found.clear() }
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        let id = w.foes[f].id
+        if met(s.met, id) { continue }
+        s.met = [id, s.met[0], s.met[1], s.met[2], s.met[3], s.met[4]]
+        w.strike(Blow { foe: f, id, by: s.by, weapon: s.weapon, harm: s.harm, proc: s.proc, gen: s.gen, x: s.x - s.vx * 0.1, y: s.y - s.vy * 0.1, push: if s.form is .Stake { 130.0 } else { 45.0 } })
+        if s.form is .Stake && w.heroes[s.by].bound(.WildHunt) { w.call_ravens(s.by, f) }
+        if s.form is .Stake && w.heroes[s.by].bound(.LightningRod) {
+            let (x, y) = (w.foes[f].x, w.foes[f].y)
+            let harm = w.power(s.by, .Storm) * 0.8
+            w.shoot(Shot { id: 0, form: .Bone, by: s.by, weapon: .Storm, x, y, size: -1.0, harm, proc: 0.4, gen: 1, life: 0.25 })
+        }
+        if s.pierce > 0 {
+            s.pierce -= 1
+            continue
+        }
+        if s.bounce > 0 {
+            if w.grid.nearest(w.foes, s.x, s.y, 110.0, s.met) is .Some(g) {
+                s.bounce -= 1
+                let speed = std.f64.hypot(s.vx, s.vy)
+                s.turn = std.f64.atan2(w.foes[g].y - s.y, w.foes[g].x - s.x)
+                s.vx = std.f64.cos(s.turn) * speed
+                s.vy = std.f64.sin(s.turn) * speed
+                s.age = std.f64.min(s.age, s.life * 0.5)
+                break
+            }
+        }
+        s.gone = true
+        break
+    }
+    if s.age >= s.life && !s.gone {
+        s.gone = true
+        // Awakened daggers come back to the hand; `seat` 1 is on its way.
+        if s.form is .Fang && s.seat == 0 && s.gen == 0 && w.heroes[s.by].build.has(.Fang) == MAX_LEVEL {
+            s.gone = false
+            s.seat = 1
+            s.age = 0.0
+            s.met = NOBODY
+            let speed = std.f64.hypot(s.vx, s.vy)
+            s.turn = std.f64.atan2(w.heroes[s.by].y - s.y, w.heroes[s.by].x - s.x)
+            s.vx = std.f64.cos(s.turn) * speed
+            s.vy = std.f64.sin(s.turn) * speed
+        }
+    }
+    if s.gone { w.spent(s) }
+    w.shots[i] = s
+}
+
+/// What a bolt does at its end.
+pub fn World.spent(mut w: World, s: Shot) {
+    if s.size < 0.0 {
+        w.lightning(s.by, s.x, s.y, 16.0, s.harm, s.proc, s.gen)
+    } else if s.form is .Stake && w.heroes[s.by].build.has(.Stake) == MAX_LEVEL {
+        let r = 30.0 * w.heroes[s.by].traits.blast_size
+        w.tell(.Blast, s.x, s.y, r, 4.0)
+        w.around(s.by, .Stake, s.x, s.y, r, s.harm * 0.7, 0.3, 1, 150.0)
+    }
+}
+
+pub fn World.lob(mut w: World, i: u64) {
+    w.shots[i].x += w.shots[i].vx * STEP
+    w.shots[i].y += w.shots[i].vy * STEP
+    if w.shots[i].age < w.shots[i].life { return }
+    let s = w.shots[i]
+    w.shots[i].gone = true
+    let spec = w.heroes[s.by].arms[Weapon.Pyre.tag()].spec
+    let life = spec.life * w.heroes[s.by].traits.lasting
+    w.tell(.Blast, s.x, s.y, s.size, 0.0)
+    w.around(s.by, .Pyre, s.x, s.y, s.size, s.harm * 1.5, 0.4, 0, 40.0)
+    w.pool(s.by, .Fire, .Pyre, s.x, s.y, s.size, s.harm, life, 0)
+}
+/// Burning ground or a cloud of poison.
+pub fn World.pool(mut w: World, by: u64, form: Form, k: Weapon, x: f64, y: f64, size: f64, harm: f64, life: f64, gen: u8) {
+    w.shoot(Shot { id: 0, form, by, weapon: k, x, y, size, harm, proc: 0.15, gen, life, tick: w.dice.next() * 0.3 })
+}
+
+pub fn World.linger(mut w: World, i: u64) {
+    w.shots[i].tick -= STEP
+    let s = w.shots[i]
+    if s.age >= s.life { w.shots[i].gone = true }
+    if s.tick > 0.0 { return }
+    w.shots[i].tick += 0.35
+    w.around(s.by, s.weapon, s.x, s.y, s.size, s.harm, s.proc, s.gen, 0.0)
+    // Awakened fire throws embers.
+    if s.form is .Fire && s.gen == 0 && w.heroes[s.by].build.has(.Pyre) == MAX_LEVEL && w.dice.chance(0.45) {
+        let a = w.dice.next() * std.f64.TAU
+        let d = w.dice.between(20.0, 46.0)
+        let life = d / 90.0
+        w.shoot(Shot { id: 0, form: .Shard, by: s.by, weapon: .Pyre, x: s.x, y: s.y, vx: std.f64.cos(a) * 90.0, vy: std.f64.sin(a) * 90.0, turn: a, size: 4.0, harm: s.harm * 2.0, proc: 0.4, gen: 1, life })
+    }
+}
+
+pub fn World.circle(mut w: World, i: u64) {
+    let s = w.shots[i]
+    let h = s.by
+    let t = w.heroes[h].traits
+    let spec = w.heroes[h].arms[Weapon.Skulls.tag()].spec
+    let last = w.heroes[h].build.has(.Skulls) == MAX_LEVEL
+    let all = spec.count + t.more
+    let outer = last && s.seat >= all
+    let seat = if outer { s.seat - all } else { s.seat }
+    let way = if outer { -0.8 } else { 1.0 }
+    let r = spec.reach * (1.0 + (t.size - 1.0) * 0.7) * if outer { 1.55 } else { 1.0 }
+    // All skulls of a ring share one clock, so they stay evenly spread when one more joins.
+    let a = way * w.clock * spec.speed * (1.0 + (t.speed - 1.0) * 0.5) + std.f64.TAU * seat.to_f64() / all.to_f64()
+    s.x = w.heroes[h].x + std.f64.cos(a) * r
+    s.y = w.heroes[h].y + std.f64.sin(a) * r
+    s.turn = a
+    s.size = spec.size * (1.0 + (t.size - 1.0) * 0.6)
+    s.tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
+    if s.tick <= 0.0 && w.heroes[h].standing() {
+        w.grid.near(w.foes, s.x, s.y, s.size, mut w.found)
+        let hit = w.found.len() > 0
+        s.tick = if hit { spec.rest } else { 0.0 }
+        for k in 0..w.found.len() {
+            let f = w.found[k].to_u64()
+            let harm = w.power(h, .Skulls)
+            let id = w.foes[f].id
+            w.strike(Blow { foe: f, id, by: h, weapon: .Skulls, harm, proc: spec.proc, x: w.heroes[h].x, y: w.heroes[h].y, push: 60.0 })
+        }
+        if hit && w.heroes[h].bound(.Pinball) {
+            let b = w.dice.next() * std.f64.TAU
+            let harm = w.power(h, .Skulls) * 0.8
+            w.shoot(Shot { id: 0, form: .Bone, by: h, weapon: .Skulls, x: s.x, y: s.y, vx: std.f64.cos(b) * 170.0, vy: std.f64.sin(b) * 170.0, turn: b, size: 4.0, harm, proc: 0.4, gen: 1, life: 0.9, bounce: 2 + t.bounce })
+        }
+    }
+    w.shots[i] = s
+}
+
+/// So many ravens must strike for one fall of the hammer: nine, as the worlds and the nights on the tree.
+priv const HAMMER: i64 = 9
+
+/// Called ravens fly so much faster, strike so many times more foes, and leave the hero so far behind: as far as any stake flies.
+/// They do not strike harder: against a lone boss ravens are the best there is already, and with it no boss lasted ten seconds.
+priv const DIVE: f64 = 2.0
+priv const FRENZY: i64 = 2
+priv const EARSHOT: f64 = 420.0
+
+/// How many foes a raven strikes in one hunt.
+priv fn World.strikes(w: World, h: u64) -> i64 {
+    let t = w.heroes[h].traits
+    (1 + w.heroes[h].arms[Weapon.Ravens.tag()].spec.pierce + (t.pierce + t.bounce) / 2) * if w.heroes[h].build.has(.Ravens) == MAX_LEVEL { 2 } else { 1 }
+}
+
+/// Wild Hunt: all ravens leave what they are doing, also their rest, and dive on the staked. A stake goes through many and more follow,
+/// so until such a hunt is over only someone stronger can call them away; else they would turn for ever and hardly strike.
+pub fn World.call_ravens(mut w: World, h: u64, f: u64) {
+    let (id, life) = (w.foes[f].id, w.foes[f].life)
+    let strikes = w.strikes(h) * FRENZY
+    let called = false
+    for i in 0..w.shots.len() {
+        if w.shots[i].by != h || !(w.shots[i].form is .Raven) || w.shots[i].called >= life { continue }
+        if w.shots[i].called == 0.0 { called = true }
+        w.shots[i].called = life
+        w.shots[i].target = id
+        w.shots[i].met = NOBODY
+        w.shots[i].pierce = strikes
+        w.shots[i].tick = 0.0
+    }
+    // Their cry.
+    if called { w.tell(.Fire, w.heroes[h].x, w.heroes[h].y, Weapon.Ravens.tag().to_f64(), h.to_f64()) }
+}
+
+/// `pierce` counts the strikes left of this hunt.
+pub fn World.hunt(mut w: World, i: u64) {
+    let s = w.shots[i]
+    let h = s.by
+    let t = w.heroes[h].traits
+    let spec = w.heroes[h].arms[Weapon.Ravens.tag()].spec
+    let speed = spec.speed * t.speed * if s.dives() { DIVE } else { 1.0 }
+    s.size = spec.size
+    let (hx, hy) = (w.heroes[h].x, w.heroes[h].y)
+    let prey: Option<u64> = .None
+    if s.target != 0 {
+        if s.met[0] == 0 {
+            // Until its first strike it keeps to the one it has chosen.
+            w.grid.near(w.foes, hx, hy, if s.called > 0.0 { EARSHOT } else { far(spec, t) + 40.0 }, mut w.found)
+            for f in w.found { if w.foes[f.to_u64()].id == s.target { prey = .Some(f.to_u64()) } }
+            // The stake itself has slain them.
+            if prey is .None { s.called = 0.0 }
+        }
+        if prey is .None { prey = w.grid.nearest(w.foes, s.x, s.y, 70.0, s.met) }
+        if prey is .None {
+            s.target = 0
+            s.called = 0.0
+            // It has struck and finds nobody else: home, to rest.
+            if s.met[0] != 0 { s.tick = spec.rest }
+        }
+    }
+    if prey is .None && w.heroes[h].standing() {
+        s.tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
+        if s.tick <= 0.0 {
+            w.grid.near(w.foes, hx, hy, far(spec, t), mut w.found)
+            if w.found.len() > 0 {
+                let f = w.found[w.dice.below(w.found.len())].to_u64()
+                prey = .Some(f)
+                s.target = w.foes[f].id
+                s.called = 0.0
+                s.met = NOBODY
+                s.pierce = w.strikes(h)
+            }
+        }
+    }
+    // Without prey they circle above the hero's head.
+    let a = w.clock * 1.7 + s.seat.to_f64() * 2.4
+    let (tx, ty) = if prey is .Some(f) { (w.foes[f].x, w.foes[f].y) } else { (hx + std.f64.cos(a) * 26.0, hy - 16.0 + std.f64.sin(a) * 11.0) }
+    let dx = tx - s.x
+    let dy = ty - s.y
+    let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+    let by = std.f64.min(speed * STEP, d)
+    // Turned a little by where it was going, so that they fly in curves.
+    s.vx = s.vx * 0.72 + dx / d * by * 0.28 / STEP
+    s.vy = s.vy * 0.72 + dy / d * by * 0.28 / STEP
+    s.x += s.vx * STEP + dx / d * by * 0.45
+    s.y += s.vy * STEP + dy / d * by * 0.45
+    s.turn = std.f64.atan2(dy, dx)
+    if prey is .Some(f) {
+        if d < s.size + w.foes[f].size + 3.0 {
+            let id = w.foes[f].id
+            let harm = w.power(h, .Ravens)
+            let first = s.met[0] == 0
+            w.strike(Blow { foe: f, id, by: h, weapon: .Ravens, harm, proc: spec.proc, x: hx, y: hy, push: 40.0 })
+            s.met = [id, s.met[0], s.met[1], s.met[2], s.met[3], s.met[4]]
+            s.pierce -= 1
+            if s.pierce <= 0 {
+                s.target = 0
+                s.called = 0.0
+                s.tick = spec.rest
+            }
+            let (fx, fy) = (w.foes[f].x, w.foes[f].y)
+            if w.heroes[h].bound(.Phoenix) {
+                let fire = w.power(h, .Pyre) * 0.5
+                w.pool(h, .Fire, .Pyre, fx, fy, 13.0 * t.size, fire, 1.4 * t.lasting, 1)
+            }
+            if w.heroes[h].bound(.Thunderbirds) { w.thunder(h, fx, fy, first) }
+            if w.heroes[h].bound(.Carrion) { w.explode(h, .Ravens, fx, fy, 20.0 * t.blast_size, harm * 0.6, 0) }
+        }
+    }
+    w.shots[i] = s
+}
+
+/// Old Norse God: every strike of a raven calls down lightning, and every ninth raven that finds its prey brings the hammer.
+/// It counts hunts, not strikes, or it would fall without a pause once each raven strikes many.
+pub fn World.thunder(mut w: World, h: u64, x: f64, y: f64, first: bool) {
+    let t = w.heroes[h].traits
+    let bolt = w.power(h, .Storm)
+    w.lightning(h, x, y, 14.0 * t.size, bolt * 0.45, 0.4, 1)
+    if !first { return }
+    let a = Weapon.Ravens.tag()
+    w.heroes[h].arms[a].fired += 1
+    if w.heroes[h].arms[a].fired % HAMMER != 0 { return }
+    let r = 46.0 * t.size
+    w.tell(.Bolt, x, y, r, 1.0)
+    w.around(h, .Storm, x, y, r, bolt * 2.5, 0.8, 1, 180.0)
+}
+
+pub fn World.shine(mut w: World, i: u64) {
+    let s = w.shots[i]
+    let h = s.by
+    if s.age >= s.life || !w.heroes[h].standing() { s.gone = true }
+    if s.gen == 0 {
+        s.x = w.heroes[h].x
+        s.y = w.heroes[h].y
+    }
+    // It follows the nearest foe slowly, sharper with the hunter's eye.
+    if w.grid.nearest(w.foes, s.x, s.y, s.reach, NOBODY) is .Some(f) {
+        let off = std.f64.rem_euclid(std.f64.atan2(w.foes[f].y - s.y, w.foes[f].x - s.x) - s.turn + std.f64.PI, std.f64.TAU) - std.f64.PI
+        let most = (0.7 + w.heroes[h].traits.homing * 0.35) * STEP
+        if std.f64.abs(off) < 0.8 { s.turn += std.f64.clamp(off, -most, most) }
+    }
+    s.tick -= STEP * w.heroes[h].traits.haste
+    if s.tick <= 0.0 {
+        s.tick += 0.1
+        let (first, last) = w.along(s, s.x, s.y, s.turn, s.reach, 1.0)
+        if s.gen == 0 { w.bend(s, first, last) }
+    }
+    w.shots[i] = s
+}
+
+/// Hits everything on a line, and says which foes were the first and the last on it.
+pub fn World.along(mut w: World, s: Shot, x: f64, y: f64, turn: f64, length: f64, part: f64) -> (Option<u64>, Option<u64>) {
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let closest = std.f64.MAX
+    let furthest: f64 = 0.0
+    let (ux, uy) = (std.f64.cos(turn), std.f64.sin(turn))
+    w.grid.near(w.foes, x + ux * length / 2.0, y + uy * length / 2.0, length / 2.0, mut w.found)
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        let dx = w.foes[f].x - x
+        let dy = w.foes[f].y - y
+        let on = dx * ux + dy * uy
+        if on < 0.0 || std.f64.abs(dx * uy - dy * ux) > s.size + w.foes[f].size { continue }
+        if on > furthest {
+            furthest = on
+            last = .Some(f)
+        }
+        if on < closest {
+            closest = on
+            first = .Some(f)
+        }
+        let id = w.foes[f].id
+        w.strike(Blow { foe: f, id, by: s.by, weapon: .Ray, harm: s.harm * part, proc: s.proc * part, gen: s.gen, x, y, push: 14.0 })
+    }
+    (first, last)
+}
+
+/// Prism: at the first foe the ray splits. Serpent: from the last foe it goes on to others.
+pub fn World.bend(mut w: World, s: Shot, first: Option<u64>, last: Option<u64>) {
+    let h = s.by
+    let t = w.heroes[h].traits
+    if w.heroes[h].bound(.Prism) {
+        if first is .Some(f) {
+            let (x, y) = (w.foes[f].x, w.foes[f].y)
+            for j in 0..std.num.min(1 + t.split, 5) {
+                let side = if j % 2 == 0 { 1.0 } else { -1.0 }
+                let turn = s.turn + side * (0.45 + 0.3 * (j / 2).to_f64())
+                let length = s.reach * 0.6
+                w.tell(.Beam, x, y, x + std.f64.cos(turn) * length, y + std.f64.sin(turn) * length)
+                let _ = w.along(s, x, y, turn, length, 0.45)
+            }
+        }
+    }
+    if !w.heroes[h].bound(.Serpent) { return }
+    if last is .Some(from) {
+        let (x, y) = (w.foes[from].x, w.foes[from].y)
+        let seen: [u32; 6] = [w.foes[from].id, 0, 0, 0, 0, 0]
+        for _ in 0..4 {
+            let .Some(f) = w.grid.nearest(w.foes, x, y, 70.0, seen) else { break }
+            let id = w.foes[f].id
+            seen = [id, seen[0], seen[1], seen[2], seen[3], seen[4]]
+            w.tell(.Beam, x, y, w.foes[f].x, w.foes[f].y)
+            w.strike(Blow { foe: f, id, by: h, weapon: .Ray, harm: s.harm, proc: s.proc, x, y })
+            x = w.foes[f].x
+            y = w.foes[f].y
+        }
+    }
+}
+
+pub fn World.spread(mut w: World, i: u64) {
+    let s = w.shots[i]
+    if s.age < 0.0 { return }
+    if s.age == STEP || s.size == 0.0 { w.tell(.Toll, s.x, s.y, s.by.to_f64(), s.reach) }
+    let before = s.size
+    // `seat` 1 is the awakened bell's ring on its way back.
+    s.size = if s.seat == 1 { s.reach - s.vx * s.age } else { s.vx * s.age }
+    if s.size <= 0.0 { s.size = 0.01 }
+    let lo = std.f64.min(before, s.size)
+    let hi = std.f64.max(before, s.size)
+    w.grid.near(w.foes, s.x, s.y, hi, mut w.found)
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        let d = std.f64.hypot(w.foes[f].x - s.x, w.foes[f].y - s.y)
+        if d < lo || d >= hi { continue }
+        let id = w.foes[f].id
+        w.strike(Blow { foe: f, id, by: s.by, weapon: s.weapon, harm: s.harm, proc: s.proc, gen: s.gen, x: s.x, y: s.y, push: if s.seat == 1 { -60.0 } else { 105.0 } })
+        if s.gen == 0 && w.heroes[s.by].bound(.WinterToll) { w.foes[f].chill += if w.foes[f].boss { 0.07 } else { 1.0 } }
+    }
+    if s.age >= s.life {
+        if s.seat == 0 && s.gen == 0 && w.heroes[s.by].build.has(.Bell) == MAX_LEVEL {
+            s.seat = 1
+            s.age = 0.0
+        } else { s.gone = true }
+    }
+    w.shots[i] = s
+}
+
+pub fn World.reek(mut w: World, i: u64) {
+    let h = w.shots[i].by
+    let t = w.heroes[h].traits
+    let spec = w.heroes[h].arms[Weapon.Miasma.tag()].spec
+    let (x, y) = (w.heroes[h].x, w.heroes[h].y)
+    let r = spec.reach * t.size
+    w.shots[i].x = x
+    w.shots[i].y = y
+    w.shots[i].size = r
+    if !w.heroes[h].standing() { return }
+    w.shots[i].tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
+    if w.shots[i].tick > 0.0 { return }
+    w.shots[i].tick += spec.rest
+    let harm = w.power(h, .Miasma) * (1.0 + 0.15 * t.more.to_f64())
+    w.around(h, .Miasma, x, y, r, harm, spec.proc, 0, 0.0)
+    if !w.heroes[h].bound(.Hellfume) { return }
+    // What burns in the fumes goes off.
+    let lit: Vec<(f64, f64)> = []
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        if w.foes[f].burn_for > 0.0 && w.foes[f].settled <= 0.0 && lit.len() < 4 {
+            w.foes[f].settled = 1.2
+            lit.push((w.foes[f].x, w.foes[f].y))
+        }
+    }
+    for (fx, fy) in lit { w.explode(h, .Miasma, fx, fy, 22.0 * t.blast_size, harm * 3.0, 0) }
+}
+
+pub fn World.wait(mut w: World, i: u64) {
+    let s = w.shots[i]
+    if s.age < 0.4 { return }
+    if s.age >= s.life {
+        w.shots[i].gone = true
+        return
+    }
+    let h = s.by
+    if w.heroes[h].bound(.Undertow) {
+        w.grid.near(w.foes, s.x, s.y, 52.0, mut w.found)
+        for k in 0..w.found.len() {
+            let f = w.found[k].to_u64()
+            if w.foes[f].boss { continue }
+            let dx = s.x - w.foes[f].x
+            let dy = s.y - w.foes[f].y
+            let d = std.f64.max(std.f64.hypot(dx, dy), 4.0)
+            w.foes[f].vx += dx / d * 9.0
+            w.foes[f].vy += dy / d * 9.0
+        }
+        // It waits a moment longer, until more have come.
+        if s.age < 1.1 { return }
+    }
+    w.grid.near(w.foes, s.x, s.y, 9.0, mut w.found)
+    if w.found.len() == 0 { return }
+    let t = w.heroes[h].traits
+    w.tell(.Blast, s.x, s.y, s.size, if w.heroes[h].bound(.FrostGraves) { 3.0 } else { 4.0 })
+    w.around(h, .Graves, s.x, s.y, s.size, s.harm, s.proc, 0, 170.0)
+    if w.heroes[h].bound(.FrostGraves) {
+        for k in 0..w.found.len() {
+            let f = w.found[k].to_u64()
+            w.foes[f].chill += if w.foes[f].boss { 0.08 } else { 0.7 }
+        }
+        for j in 0..7 {
+            let harm = w.power(h, .Rime) * 0.7
+            w.bolt(h, .Ice, .Rime, s.x, s.y, std.f64.TAU * j.to_f64() / 7.0, harm)
+        }
+    }
+    if w.heroes[h].bound(.Gravemist) {
+        let harm = w.power(h, .Miasma)
+        w.pool(h, .Cloud, .Miasma, s.x, s.y, s.size * 0.9, harm, 2.6 * t.lasting, 1)
+    }
+    if s.seat > 0 {
+        w.shots[i].seat -= 1
+        w.shots[i].age = 0.0
+    } else { w.shots[i].gone = true }
+}
+
+/// What the dead throw at heroes.
+pub fn World.rain(mut w: World, i: u64) {
+    w.shots[i].x += w.shots[i].vx * STEP
+    w.shots[i].y += w.shots[i].vy * STEP
+    let s = w.shots[i]
+    if s.age >= s.life { w.shots[i].gone = true }
+    for h in 0..w.heroes.len() {
+        if !w.heroes[h].standing() { continue }
+        let dx = w.heroes[h].x - s.x
+        let dy = w.heroes[h].y - s.y
+        let least = s.size + HERO_SIZE - 1.0
+        if dx * dx + dy * dy >= least * least { continue }
+        w.hurt(h, s.harm)
+        w.shots[i].gone = true
+        return
+    }
+}

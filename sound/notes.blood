@@ -1,0 +1,144 @@
+/// Writing music down: tunes as `A4:2 D5:4 | E5 -:8 ..` (pitch and length in sixteenths, one if none is
+/// given, `-` rests, a bar line checks that the bar is full), harmonies as `Dm Bb C A7 F/A E0,A7` (a comma halves the
+/// bar), rhythms as strings with one letter to a sixteenth.
+namespace bloodshot.survivor
+
+@derive(Copy)
+pub struct Note {
+    pub at: u64
+    pub len: u64
+    pub midi: f32
+}
+
+priv fn letter(c: u8) -> i32 {
+    match c {
+        'C' => 0
+        'D' => 2
+        'E' => 4
+        'F' => 5
+        'G' => 7
+        'A' => 9
+        _ => 11
+    }
+}
+
+/// Pitch class at the start of `s` and how many letters it took.
+priv fn pitch_class(s: str) -> (i32, u64) {
+    let pc = letter(s.byte(0))
+    if s.len() > 1 && s.byte(1) == '#' { return (pc + 1, 2) }
+    if s.len() > 1 && s.byte(1) == 'b' { return (pc - 1, 2) }
+    (pc, 1)
+}
+
+/// Reads a tune whose bars are `bar` sixteenths long.
+pub fn tune(text: str, bar: u64) -> Vec<Note> {
+    let notes: Vec<Note> = []
+    let at: u64 = 0
+    for word in text.split(" ") {
+        if word.len() == 0 { continue }
+        if word == "|" {
+            assert at % bar == 0
+            continue
+        }
+        let len: u64 = 0
+        let i: u64 = 0
+        while i < word.len() && word.byte(i) != ':' { i += 1 }
+        for k in (i + 1)..word.len() { len = len * 10 + (word.byte(k) - '0').to_u64() }
+        if len == 0 { len = 1 }
+        if word.byte(0) != '-' {
+            let (pc, used) = pitch_class(word)
+            let octave = (word.byte(used) - '0').to_i32()
+            notes.push(Note { at, len, midi: ((octave + 1) * 12 + pc).to_f32() })
+        }
+        at += len
+    }
+    assert at % bar == 0
+    notes
+}
+
+/// A chord: its bass, its tones as pitch classes from the root up.
+pub struct Harmony {
+    pub bass: i32
+    pub tones: Vec<i32>
+}
+
+pub fn harmony(name: str) -> Harmony {
+    let (root, used) = pitch_class(name)
+    let cut = used
+    while cut < name.len() && name.byte(cut) != '/' { cut += 1 }
+    let kind: str = name[used..cut].clone()
+    let steps: Vec<i32> = if kind == "m" {
+        [0, 3, 7]
+    } else if kind == "7" {
+        [0, 4, 7, 10]
+    } else if kind == "m7" {
+        [0, 3, 7, 10]
+    } else if kind == "M7" {
+        [0, 4, 7, 11]
+    } else if kind == "0" {
+        [0, 3, 6, 10]
+    } else if kind == "o" {
+        [0, 3, 6, 9]
+    } else if kind == "+" {
+        [0, 4, 8]
+    } else if kind == "s4" {
+        [0, 5, 7]
+    } else {
+        [0, 4, 7]
+    }
+    let bass = root
+    if cut < name.len() {
+        let slash: str = name[(cut + 1)..name.len()].clone()
+        let (b, _) = pitch_class(slash)
+        bass = b
+    }
+    let tones: Vec<i32> = []
+    for s in steps { tones.push((root + s + 12) % 12) }
+    Harmony { bass: (bass + 12) % 12, tones }
+}
+
+/// Harmonies in half bars: a word without a comma fills both halves.
+pub fn changes(text: str) -> Vec<Harmony> {
+    let out: Vec<Harmony> = []
+    for word in text.split(" ") {
+        if word.len() == 0 || word == "|" { continue }
+        let halves = word.split(",")
+        out.push(harmony(halves[0]))
+        out.push(harmony(halves[halves.len() - 1]))
+    }
+    out
+}
+
+/// The chord in close position from `low` upwards: with a fixed `low` neighbours lie close together.
+pub fn Harmony.voicing(h: Harmony, low: i32) -> Vec<i32> {
+    let v: Vec<i32> = []
+    for t in h.tones { v.push(low + ((t - low) % 12 + 12) % 12) }
+    v.sort()
+    v
+}
+
+/// Step `k` of the ladder that the chord makes from `low` upwards.
+pub fn Harmony.step(h: Harmony, low: i32, k: u64) -> f32 {
+    let v = h.voicing(low)
+    let n = v.len()
+    (v[k % n] + 12 * (k / n).to_i32()).to_f32()
+}
+
+/// The bass note of the chord from `low` upwards.
+pub fn Harmony.ground(h: Harmony, low: i32) -> f32 { (low + ((h.bass - low) % 12 + 12) % 12).to_f32() }
+
+/// Loudness of a letter in a rhythm: `X` loud, `x` normal, `o` soft, digits in ninths, else silent.
+pub fn accent(c: u8) -> f32 {
+    if c == 'X' { return 1.0 }
+    if c == 'x' { return 0.78 }
+    if c == 'o' { return 0.45 }
+    if c >= '1' && c <= '9' { return (c - '0').to_f32() / 9.0 }
+    0.0
+}
+
+/// Lifts long and strong notes a little above short and weak ones.
+pub fn Note.weight(n: Note, bar: u64) -> f32 {
+    let strong: f32 = if n.at % bar == 0 { 0.10 } else if n.at % 4 == 0 { 0.04 } else { 0.0 }
+    let long: f32 = if n.len >= 4 { 0.06 } else { 0.0 }
+    0.84 + strong + long
+}

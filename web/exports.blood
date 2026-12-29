@@ -1,0 +1,60 @@
+/// What host/ calls: docs/SEAMS.md. The game lives in a box between the calls; the handle says which.
+namespace web
+
+priv fn with_app(h: u64, f: (mut App) -> ()) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    f(mut a)
+    std.hot.box_put<App>(h, move a)
+}
+
+@export("g_start")
+pub fn g_start(name: [u8], best: [u8], feats: [u8], quiet: [u8], token: u32, midnight: f64) -> u64 needs { Page } {
+    let a = App.new(std.bytes.to_str(name) ?? "", read_best(std.bytes.to_str(best) ?? ""), game.Record.read(std.bytes.to_str(feats) ?? ""), quiet.len() > 0, token, midnight)
+    Page.atlas(a.brush.book.pixels, art.PAGE.to_u32())
+    a.brush.book.pixels.clear()
+    std.hot.box_new<App>(move a)
+}
+
+@export("g_frame")
+pub fn g_frame(h: u64, now: f64, w: u32, height: u32) needs { Page } { with_app(h) { mut a => a.frame(now, w, height) } }
+
+@export("g_steer")
+pub fn g_steer(h: u64, x: f32, y: f32) needs { Page } {
+    with_app(h) { mut a =>
+        a.steer_x = x.to_f64()
+        a.steer_y = y.to_f64()
+    }
+}
+
+@export("g_do")
+pub fn g_do(h: u64, what: [u8]) needs { Page } { with_app(h) { mut a => a.act(std.bytes.to_str(what) ?? "") } }
+
+@export("g_name")
+pub fn g_name(h: u64, name: [u8]) needs { Page } {
+    with_app(h) { mut a =>
+        a.name = (std.bytes.to_str(name) ?? "").clone()
+        Page.save("name", a.name)
+    }
+}
+
+@export("g_link")
+pub fn g_link(h: u64, state: u32) needs { Page } { with_app(h) { mut a => a.linked(state) } }
+
+@export("g_receive")
+pub fn g_receive(h: u64, message: [u8], now: f64) needs { Page } { with_app(h) { mut a => a.receive(message, now) } }
+
+@export("g_shown")
+pub fn g_shown(h: u64, on: u32) needs { Page } {
+    with_app(h) { mut a =>
+        a.shown = on == 1
+        if !a.shown {
+            a.pause(true)
+            // Perhaps for good.
+            if a.playing { a.write_down() }
+        }
+        a.listen()
+    }
+}
+
+@export("g_kept")
+pub fn g_kept(h: u64, feats: [u8]) needs { Page } { with_app(h) { mut a => a.learn_from(std.bytes.to_str(feats) ?? "") } }

@@ -1,0 +1,191 @@
+/// The parts of the page that can be tried without a page.
+namespace web
+
+test "steps are counted beyond the last number" {
+    assert later(5, 4)
+    assert !later(4, 5)
+    assert !later(7, 7)
+    assert later(3, 65530)
+    assert !later(65530, 3)
+}
+
+test "names cannot bring markup along" {
+    assert escape("<b onclick='x'>\"&") == "&lt;b onclick=&#39;x&#39;&gt;&quot;&amp;"
+}
+
+test "the best night is read back, and nonsense is nothing" {
+    let b = read_best("12.5 31 2041 2")
+    assert b.minutes == 12.5
+    assert b.level == 31
+    assert b.slain == 2041
+    assert b.dawns == 2
+    assert read_best("").level == 0
+    assert read_best("a b c d").slain == 0
+}
+
+test "whoever played before there were achievements begins with what that was worth" {
+    let a = App.new("", read_best("15.4 62 12041 2"), game.Record.new(), true, 1, 0.0)
+    let got = a.got.count { g => g }
+    assert a.record.has("once-slain-10000") && a.record.has("once-time-840") && a.record.has("ever-dawns-1") && !a.record.has("ever-dawns-3")
+    // Fifteen minutes out there: they have met all three.
+    for k in [game.Kind.Digger, .Choir, .Countess] { assert a.record.met(k) }
+    // Nobody is told of these: it was not tonight.
+    assert got == a.record.won.len() && a.heralds.len() == 0 && a.tonight.len() == 0
+    // Nothing of it comes again.
+    let b = App.new("", read_best("15.4 62 12041 2"), game.Record.read(a.record.write()), true, 1, 0.0)
+    assert b.record.write() == a.record.write()
+    let c = App.new("", Best { minutes: -5.0, level: -1, slain: -7, dawns: -1 }, game.Record.new(), true, 1, 0.0)
+    assert c.record.won.len() == 0 && !c.record.met(.Digger)
+    c.learn_from(a.record.write())
+    assert (c.got.count { g => g }) == got && c.heralds.len() == 0
+}
+
+test "numbers and times read well" {
+    assert game.grouped(1234567) == "1 234 567"
+    assert game.grouped(999) == "999"
+    assert clock(605.0) == "10:05"
+}
+
+test "a picture is put down with its anchor on the place, mirrored or not" {
+    let b = Brush.new()
+    b.left = 100.0
+    b.top = 50.0
+    b.put(.Hero, 0, 200.0, 150.0, Look {})
+    b.put(.Hero, 0, 200.0, 150.0, Look { flip: true })
+    assert b.sprites.len() == 28
+    let f = b.book.frame(.Hero, 0)
+    // From its left edge the anchor is `ax` pixels in; mirrored it is that from the right.
+    assert b.sprites[0].to_f64() - f.w.to_f64() / 2.0 + f.ax.to_f64() == 100.0
+    assert b.sprites[14].to_f64() + f.w.to_f64() / 2.0 - f.ax.to_f64() == 100.0
+    assert b.sprites[16] == -b.sprites[2]
+    b.clear()
+    b.put(.Hero, 0, 5000.0, 150.0, Look {})
+    assert b.sprites.len() == 0
+}
+
+/// Shows a world for twenty seconds, sixty pictures a second. Every third second the network holds everything back for `stall` ms. The slowest and the fastest pace that was seen, 1 is right.
+priv fn paces(stall: f64) -> (f64, f64) {
+    let t = Tide {}
+    let slowest: f64 = 9.0
+    let fastest: f64 = 0.0
+    let beat: f64 = 2.0
+    let last: f64 = 0.0
+    let first = true
+    for i in 0..1200 {
+        let now = i.to_f64() * 1000.0 / 60.0
+        loop {
+            let made = beat * 1000.0 / 30.0
+            let into = std.f64.rem_euclid(made, 3000.0)
+            let comes = if into < stall { made - into + stall } else { made }
+            if comes + 20.0 > now { break }
+            let _ = t.hear(beat, comes + 20.0, first)
+            first = false
+            last = beat
+            beat += 2.0
+        }
+        if first { continue }
+        let was = t.at
+        t.flow(1.0 / 60.0, now, last)
+        // The first hiccup teaches it how late to be.
+        if now < 4000.0 { continue }
+        slowest = std.f64.min(slowest, (t.at - was) * 2.0)
+        fastest = std.f64.max(fastest, (t.at - was) * 2.0)
+    }
+    (slowest, fastest)
+}
+test "the world flows on evenly, however the pictures come" {
+    let (slow, fast) = paces(0.0)
+    assert slow > 0.98 && fast < 1.02
+    for stall in [60.0f64, 120.0, 200.0, 280.0] {
+        let (slowest, fastest) = paces(stall)
+        assert slowest > 0.6 && fastest < 1.5
+    }
+}
+test "after a long silence the world stands, and then catches up without going back" {
+    let t = Tide {}
+    let _ = t.hear(100.0, 0.0, true)
+    let now: f64 = 0.0
+    for _ in 0..120 {
+        now += 1000.0 / 60.0
+        t.flow(1.0 / 60.0, now, 100.0)
+    }
+    assert t.at == 100.0 + GUESS
+    assert !t.hear(160.0, now, false)
+    t.flow(1.0 / 60.0, now, 160.0)
+    assert t.at > 150.0 && t.at <= 160.0
+}
+
+priv fn seen(id: u16, x: f64) -> wire.SeenFoe { wire.SeenFoe { id, kind: .Shambler, x, y: 50.0, left: false, elite: false, boss: false, burning: false, envenomed: false, chilled: false, frozen: false, marked: false, struck: false, hasted: false, buried: false, life: 1.0 } }
+test "what is guessed goes on as it was going, and nothing happens in it" {
+    let a = wire.Picture.new()
+    a.beat = 10
+    a.foes = [seen(7, 100.0), seen(8, 300.0), seen(9, 0.0)]
+    let b = wire.Picture.new()
+    b.beat = 12
+    b.foes = [seen(8, 302.0), seen(5, 40.0), seen(9, 60.0)]
+    b.events.push(game.Event { what: .Boss, x: 0.0, y: 0.0, a: 0.0, b: 0.0 })
+    let g = guess(a, b, mut Vec.filled(65536, 0))
+    assert g.beat == 19 && g.events.len() == 0 && g.foes.len() == 3
+    // One goes on; one has just come and stays; one was struck and does not fly far; one is gone.
+    assert std.f64.abs(g.foes[0].x - 309.0) < 0.001
+    assert g.foes[1].x == 40.0
+    assert g.foes[2].x == 80.0
+}
+
+/// Which part of a low pixel the card puts it on, as in host/gl.js.
+priv fn cell(v: f64, fine: f64) -> f64 { std.f64.floor(v.to_f32().to_f64() * fine + 0.503) }
+test "the ground has no seams and the hunter does not tremble, wherever the view is" {
+    let dice = game.Dice { state: 5 }
+    for _ in 0..4000 {
+        for wide in [480.0f64, 361.0] {
+            let x = on_grid(dice.between(-9000.0, 9000.0))
+            let left = on_grid(x - wide / 2.0)
+            for fine in [1.0f64, 2.0, 3.0, 4.0] {
+                let tile = std.f64.floor(left / 16.0) * 16.0
+                assert cell(tile + 16.0 - left, fine) - cell(tile - left, fine) == 16.0 * fine
+                assert cell(tile + 480.0 - left, fine) - cell(tile - left, fine) == 480.0 * fine
+                assert cell(x - left, fine) == cell(wide / 2.0, fine)
+            }
+        }
+    }
+}
+
+test "a guess goes on dancing, unless the world stands still" {
+    for asleep in [false, true] {
+        let a = wire.Picture.new()
+        a.beat = 10
+        a.ball = .Some(wire.SeenBall { since: 200.0, number: 3, x: 0.0, y: 0.0, lead: 7, right: 0, row: 0, hit: 0 })
+        let b = a.clone()
+        b.beat = 12
+        b.asleep = asleep
+        let g = guess(a, b, mut Vec.filled(65536, 0))
+        let .Some(c) = g.ball else { assert false }
+        assert c.since == if asleep { 200.0 } else { 200.0 + GUESS }
+    }
+}
+
+test "all of the dead begin and end their steps together" {
+    let a = App.new("", Best {}, game.Record.new(), true, 1, 0.0)
+    let p = wire.Picture.new()
+    for i in 0..5u16 { p.foes.push(seen(i, 40.0 * i.to_f64())) }
+    p.ball = .Some(wire.SeenBall { since: 0.0, number: 2, x: 60.0, y: 50.0, lead: 3, right: 0, row: 0, hit: 0 })
+    a.shelf.push(move p)
+    // Is there anybody whose feet are off the ground when they should not be, or who dances alone when all should?
+    let wrong: u64 = 0
+    let alone: Vec<u64> = []
+    for t in 0..game.OVER {
+        a.shelf[0].ball = .Some(wire.SeenBall { since: t.to_f64(), number: 2, x: 60.0, y: 50.0, lead: 3, right: 0, row: 0, hit: 0 })
+        let hops: Vec<f64> = []
+        for i in 0..5 {
+            let f = a.shelf[0].foes[i]
+            let .Some(s) = a.pose(f, f.x, f.y) else { assert false }
+            hops.push(s.hop)
+        }
+        let up = hops.count { h => h > 0.0 }
+        if t < game.TAP && up > 0 || t >= game.DROP && (hops.any { h => h != hops[0] }) { wrong += 1 }
+        if up == 1 { alone.push(t) }
+    }
+    assert wrong == 0
+    // First there is only one.
+    assert alone.len() > 0 && alone[0] > game.TAP && alone[0] < game.TAP + game.BEAT
+}

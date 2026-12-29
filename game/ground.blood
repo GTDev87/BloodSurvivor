@@ -1,0 +1,79 @@
+/// The endless graveyard and the way through it. Every place is made from its own number, so server and page see the same without a word
+/// about it, and walk alike to the last bit.
+namespace game
+
+/// One step of the world. All speeds are in pixels a second.
+pub const STEP: f64 = 1.0 / 30.0
+pub const PACE: f64 = 78.0
+pub const PLOT: f64 = 72.0
+pub const HERO_SIZE: f64 = 5.0
+
+@derive(Copy)
+pub struct Prop {
+    kind: Stand
+    x: f64
+    y: f64
+    /// Radius that nobody can walk into; 0 lies flat.
+    size: f64
+    look: u8
+}
+
+/// What stands on this plot. It keeps 16 pixels from the plot's edge, so whoever is near it is on the same plot.
+pub fn plot(px: i64, py: i64) -> Option<Prop> {
+    if px >= -1 && px <= 0 && py >= -1 && py <= 0 { return .None }
+    // Larger regions have a face of their own: rows of graves, a wood, open ground.
+    let area = place_hash((px + 4000) / 6, (py + 4000) / 5, 11)
+    let what = place_hash(px, py, 1)
+    let share = if area < 0.42 { 0.62 } else if area < 0.7 { 0.45 } else { 0.24 }
+    if what > share { return .None }
+    let pick = what / share
+    let kind: Stand = if area < 0.42 {
+        if pick < 0.68 { .Grave } else if pick < 0.84 { .Cross } else if pick < 0.89 { .Angel } else if pick < 0.95 { .Candles } else { .Lamp }
+    } else if area < 0.7 {
+        if pick < 0.55 { .Tree } else if pick < 0.85 { .Bush } else if pick < 0.95 { .Bones } else { .Grave }
+    } else {
+        if pick < 0.3 { .Bones } else if pick < 0.55 { .Rubble } else if pick < 0.75 { .Bush } else if pick < 0.88 { .Lamp } else { .Tree }
+    }
+    // Graves stand in rows, the rest where it likes.
+    let loose = if kind is .Grave | .Cross { 6.0 } else { 40.0 }
+    .Some(Prop {
+        kind
+        x: px.to_f64() * PLOT + 36.0 + (place_hash(px, py, 2) - 0.5) * loose
+        y: py.to_f64() * PLOT + 36.0 + (place_hash(px, py, 3) - 0.5) * loose
+        size: match kind {
+            .Grave => 6.0
+            .Cross => 5.0
+            .Tree => 6.0
+            .Bush => 0.0
+            .Lamp => 3.0
+            .Angel => 8.0
+            .Bones => 0.0
+            .Candles => 0.0
+            .Rubble => 0.0
+        }
+        look: (place_hash(px, py, 4) * 256.0).to_u8()
+    })
+}
+
+pub fn plot_of(v: f64) -> i64 { std.f64.floor(v / PLOT).to_i64() }
+
+/// Out of whatever stands here.
+pub fn clear_of(x: f64, y: f64, size: f64) -> (f64, f64) {
+    let .Some(p) = plot(plot_of(x), plot_of(y)) else { return (x, y) }
+    let least = p.size + size
+    if p.size == 0.0 { return (x, y) }
+    let dx = x - p.x
+    let dy = y - p.y
+    let d2 = dx * dx + dy * dy
+    if d2 >= least * least { return (x, y) }
+    let d = std.f64.sqrt(d2)
+    if d < 0.001 { return (x, p.y + least) }
+    (p.x + dx / d * least, p.y + dy / d * least)
+}
+
+/// One step of a hunter. The page runs this as well.
+pub fn walk(x: f64, y: f64, dx: f64, dy: f64, stride: f64) -> (f64, f64) {
+    let far = std.f64.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
+    let by = PACE * stride * STEP / far
+    clear_of(x + dx * by, y + dy * by, HERO_SIZE)
+}

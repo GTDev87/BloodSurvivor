@@ -1,0 +1,169 @@
+/// The pool that everything owned pours into and every attack reads. This is where things compound: a weapon looks after its own numbers
+/// (weapons.blood) and teaches the others here.
+namespace game
+
+@derive(Copy)
+pub struct Traits {
+    might: f64 = 1.0
+    haste: f64 = 1.0
+    /// One more of whatever a weapon sends out.
+    more: i64 = 0
+    size: f64 = 1.0
+    lasting: f64 = 1.0
+    speed: f64 = 1.0
+    pierce: i64 = 0
+    bounce: i64 = 0
+    /// Splinters from a hit, and their share of its damage.
+    split: i64 = 0
+    split_power: f64 = 0.0
+    /// How sharply shots turn, in radians a second.
+    homing: f64 = 0.0
+    /// Leaps to a neighbour for every full hit.
+    chain: f64 = 0.0
+    /// The chance that an attack comes a second time.
+    echo: f64 = 0.0
+    burn: f64 = 0.0
+    chill: f64 = 0.0
+    venom: f64 = 0.0
+    bleed: f64 = 0.0
+    /// What a marked foe takes on top.
+    mark: f64 = 0.0
+    /// The chance that a slain foe explodes.
+    blast: f64 = 0.0
+    blast_size: f64 = 1.0
+    crit: f64 = 0.04
+    crit_power: f64 = 1.0
+    leech: f64 = 0.0
+    /// Strength of all marks and reactions.
+    marks: f64 = 1.0
+    life: f64 = 100.0
+    armour: f64 = 0.0
+    healing: f64 = 0.0
+    stride: f64 = 1.0
+    reach: f64 = 1.0
+    learning: f64 = 1.0
+}
+
+/// What a weapon of this level gives to all attacks.
+pub fn Weapon.teach(w: Weapon, level: i64, mut t: Traits) {
+    let n = level.to_f64()
+    match w {
+        .Fang => {
+            t.pierce += level / 3
+            t.speed += 0.02 * n
+        }
+        .Stake => t.mark += 0.05 * n
+        .Reaper => t.bleed += 0.09 * n
+        .Pyre => t.burn += 0.12 * n
+        .Rime => t.chill += 0.05 * n
+        .Storm => t.chain += 0.13 * n
+        .Skulls => {
+            t.size += 0.04 * n
+            t.lasting += 0.05 * n
+        }
+        .Ravens => t.homing += 0.45 * n
+        .Ray => {
+            t.crit += 0.025 * n
+            t.crit_power += 0.05 * n
+        }
+        .Bell => t.echo += 0.045 * n
+        .Miasma => t.venom += 0.12 * n
+        .Graves => {
+            t.blast += 0.03 * n
+            t.blast_size += 0.03 * n
+        }
+    }
+}
+
+pub fn Gift.teach(g: Gift, level: i64, mut t: Traits) {
+    let n = level.to_f64()
+    match g {
+        .Might => t.might += 0.10 * n
+        .Frenzy => t.haste += 0.07 * n
+        .Twins => {
+            t.more += 1 + (level - 1) / 3
+            t.might += 0.02 * (n - 1.0)
+        }
+        .Swell => {
+            t.size += 0.07 * n
+            t.lasting += 0.03 * n
+        }
+        .Splinter => {
+            t.split += 1 + (level - 1) / 2
+            // Between the levels that add a splinter all of them grow stronger.
+            t.split_power += 0.18 + 0.02 * n + 0.06 * (level / 2).to_f64()
+        }
+        .Ricochet => {
+            t.bounce += 1 + (level - 1) / 2
+            t.might += 0.06 * (level / 2).to_f64()
+            t.speed += 0.02 * n
+        }
+        .Volatile => {
+            t.blast += 0.06 + 0.034 * n
+            t.blast_size += 0.05 * n
+        }
+        .Thirst => {
+            t.leech += 0.004 * n
+            t.life += 4.0 * n
+        }
+        .Cruelty => {
+            t.crit += 0.04 * n
+            t.crit_power += 0.08 * n
+        }
+        .Eye => {
+            t.homing += 0.7 * n
+            t.speed += 0.05 * n
+        }
+        .Heart => {
+            t.life += 15.0 * n
+            t.armour += 0.6 * n
+            t.healing += 0.16 * n
+        }
+        .Stride => {
+            t.stride += 0.035 * n
+            t.haste += 0.015 * n
+        }
+        .Lodestone => {
+            t.reach += 0.25 * n
+            t.learning += 0.03 * n
+        }
+        .Catalyst => {
+            t.marks += 0.10 * n
+            t.burn += 0.03 * n
+        }
+    }
+}
+
+/// Levels of everything owned, by the numbers of the kinds; 0 is not owned.
+pub struct Build {
+    weapons: Vec<i64>
+    gifts: Vec<i64>
+    /// Endless rises beyond level ten, each a little might.
+    surges: i64 = 0
+}
+
+pub fn Build.new() -> Build { Build { weapons: Vec.filled(Weapon.count(), 0), gifts: Vec.filled(Gift.count(), 0) } }
+pub fn Build.has(b: Build, w: Weapon) -> i64 { b.weapons[w.tag()] }
+pub fn Build.level(b: Build, t: Thing) -> i64 {
+    match t {
+        .Weapon(w) => b.weapons[w.tag()]
+        .Gift(g) => b.gifts[g.tag()]
+    }
+}
+pub fn Build.raise(mut b: Build, t: Thing) {
+    match t {
+        .Weapon(w) => b.weapons[w.tag()] = std.num.min(b.weapons[w.tag()] + 1, MAX_LEVEL)
+        .Gift(g) => b.gifts[g.tag()] = std.num.min(b.gifts[g.tag()] + 1, MAX_LEVEL)
+    }
+}
+pub fn Build.bound(b: Build, x: Bond) -> bool {
+    let (one, other) = x.halves()
+    b.level(one) >= BOND_LEVEL && b.level(other) >= BOND_LEVEL
+}
+pub fn Build.traits(b: Build) -> Traits {
+    let t = Traits {}
+    for w in Weapon.values() { if b.weapons[w.tag()] > 0 { w.teach(b.weapons[w.tag()], mut t) } }
+    for g in Gift.values() { if b.gifts[g.tag()] > 0 { g.teach(b.gifts[g.tag()], mut t) } }
+    t.might += 0.03 * b.surges.to_f64()
+    t
+}

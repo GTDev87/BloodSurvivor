@@ -1,0 +1,488 @@
+/// The page's side of the game: which pictures of the world are here, where the own hunter is, what is open.
+namespace web
+
+pub struct App {
+    brush: Brush
+    dice: game.Dice
+    now: f64
+    link: u32
+    /// Known to nobody else: with it the server lets us go on after a broken line.
+    token: u32
+    name: str
+    best: Best
+    /// Pictures of the world, the oldest first: the world is drawn between the first two.
+    shelf: Vec<wire.Picture>
+    /// The last picture on the shelf is only guessed, because the real one has not come yet; `before` is the one that was put away last.
+    guessed: bool
+    before: Option<wire.Picture>
+    /// What happened in pictures that were dropped and must not go unseen.
+    missed: Vec<game.Event>
+    tide: Tide
+    /// By the last sixteen bits of an id: where that thing is in the second picture.
+    foe_at: Vec<u16>
+    shot_at: Vec<u16>
+    find_at: Vec<u16>
+    /// The newest that is known, for everything that must not be late.
+    heard: bool
+    own: wire.Own
+    playing: bool
+    asleep: bool
+    phase: game.Phase
+    over: bool
+    again: bool
+    next: Option<i64>
+    build: game.Build
+    offer: Vec<game.Thing>
+    offer_number: u8
+    names: Vec<wire.Name>
+    visitors: u64
+    present: u64
+    clock: f64
+    night: u64
+    deeds: Vec<f64>
+    bosses: u64
+    /// How long the own hunter was out there, once the night is over.
+    held: f64
+    // The own hunter, ahead of what the server has said.
+    steer_x: f64
+    steer_y: f64
+    x: f64
+    y: f64
+    was_x: f64
+    was_y: f64
+    /// What a correction would make jump is taken back slowly.
+    off_x: f64
+    off_y: f64
+    walked: f64
+    number: u16
+    paces: Vec<game.Pace>
+    left: bool
+    // What is only to be seen here.
+    shows: Vec<Show>
+    bits: Vec<Bit>
+    stains: Vec<Stain>
+    shake: f64
+    revels: Revel
+    hurt: f64
+    dim: f64
+    camera_x: f64
+    camera_y: f64
+    bosses_seen: Vec<(game.Kind, f64)>
+    heat: f64
+    /// About how much a hit does by now.
+    usual: f64
+    streak: f64
+    last_gem: f64
+    /// How bright the end of the night is by now, 0..1.
+    dawn: f64
+    // The page around the canvas.
+    painted: Vec<(str, str)>
+    pick: u64
+    paused: bool
+    shown: bool
+    quiet: bool
+    toasts: Vec<Note>
+    /// When each sound was last heard, so that a hundred at once are not a hundred times as loud.
+    sounded: Vec<f64>
+    since: f64
+    slain: u32
+    ended: bool
+    // The achievements (feats.blood).
+    feats: Vec<game.Feat>
+    record: game.Record
+    /// Which of `feats` are achieved.
+    got: Vec<bool>
+    /// Those that came with this hunter, and those still to be announced, by their places in `feats`; and how long the first of these is still shown.
+    tonight: Vec<u64>
+    heralds: Vec<u64>
+    herald: f64
+    /// Seconds until the sound for those that came where none is announced; below 0 there are none.
+    chime: f64
+    /// When the record was last written down.
+    written: f64
+    /// Is the book of them open, and at which chapter?
+    reading: bool
+    chapter: u64
+    /// Milliseconds from the last midnight, on the clock of whoever plays, to the moment from which `now` is counted.
+    midnight: f64
+}
+
+@derive(Copy)
+pub struct Best { minutes: f64 = 0.0, level: i64 = 0, slain: i64 = 0, dawns: i64 = 0 }
+
+pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, token: u32, midnight: f64) -> App {
+    let a = App {
+        brush: Brush.new()
+        dice: game.Dice { state: token }
+        now: 0.0
+        link: 0
+        token
+        name: name.clone()
+        best
+        shelf: []
+        guessed: false
+        before: .None
+        missed: []
+        tide: Tide {}
+        foe_at: Vec.filled(65536, 0)
+        shot_at: Vec.filled(65536, 0)
+        find_at: Vec.filled(65536, 0)
+        heard: false
+        own: wire.Own {}
+        playing: false
+        asleep: true
+        phase: .Night
+        over: false
+        again: false
+        next: .None
+        build: game.Build.new()
+        offer: []
+        offer_number: 0
+        names: []
+        visitors: 1
+        present: 0
+        clock: 0.0
+        night: 1
+        deeds: []
+        bosses: 0
+        held: 0.0
+        steer_x: 0.0
+        steer_y: 0.0
+        x: 0.0
+        y: 0.0
+        was_x: 0.0
+        was_y: 0.0
+        off_x: 0.0
+        off_y: 0.0
+        walked: 0.0
+        number: 0
+        paces: []
+        left: false
+        shows: []
+        bits: []
+        stains: []
+        shake: 0.0
+        revels: Revel {}
+        hurt: 0.0
+        dim: 0.0
+        camera_x: 0.0
+        camera_y: 0.0
+        bosses_seen: []
+        heat: 0.0
+        usual: 10.0
+        streak: 0.0
+        last_gem: 0.0
+        dawn: 0.0
+        painted: []
+        pick: 0
+        paused: false
+        shown: true
+        quiet
+        toasts: []
+        sounded: Vec.filled(40, -1000.0)
+        since: 0.0
+        slain: 0
+        ended: false
+        feats: game.feats()
+        record: move record
+        got: []
+        tonight: []
+        heralds: []
+        herald: 0.0
+        chime: -1.0
+        written: 0.0
+        reading: false
+        chapter: 0
+        midnight
+    }
+    a.remember()
+    a
+}
+
+pub fn App.say_hello(a: App) needs { Page } {
+    let m: Vec<u8> = [1, wire.VERSION]
+    m.push_u16_le(a.brush.wide.to_u16())
+    m.push_u16_le(a.brush.high.to_u16())
+    m.push_u16_le((a.token & 65535).to_u16())
+    m.push_u16_le((a.token >> 16).to_u16())
+    Page.send(m)
+}
+
+pub fn App.linked(mut a: App, state: u32) needs { Page } {
+    a.link = state
+    if state == 1 {
+        a.say_hello()
+        return
+    }
+    // Whatever was on its way belongs to a world we are no longer in.
+    a.shelf.clear()
+    a.guessed = false
+    a.before = .None
+    a.heard = false
+    a.playing = false
+    a.paces.clear()
+    a.offer.clear()
+    a.names.clear()
+    a.missed.clear()
+}
+
+/// A message from the server, that arrived at the moment `now`. The last frame may be long ago.
+pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
+    if message.len() < 24 || message[0] != 1 { return }
+    let p = wire.Picture.new()
+    wire.read(message, mut p)
+    if a.guessed {
+        // Now it is known.
+        let _ = try a.shelf.pop()
+        a.guessed = false
+    }
+    if a.tide.hear(p.beat.to_f64(), now, !a.heard) { a.skip(a.shelf.len()) }
+    let first = !a.heard
+    a.heard = true
+    let was_playing = a.playing
+    let was_night = a.night
+    a.playing = p.playing
+    a.asleep = p.asleep
+    a.over = p.over
+    a.again = p.again
+    a.next = p.next
+    a.visitors = p.visitors
+    a.present = p.present
+    a.clock = p.clock
+    a.night = p.night
+    a.phase = p.phase
+    if p.names.len() > 0 || p.present == 0 { a.names = p.names.clone() }
+    if p.over {
+        a.deeds = p.deeds.clone()
+        a.bosses = p.bosses
+        a.held = p.held
+    }
+    if p.playing {
+        let entered = !was_playing || was_night != p.night
+        if p.news {
+            a.learn(p, entered)
+            a.offer = p.offer.clone()
+            a.offer_number = p.offer_number
+            a.build = p.build.clone()
+            a.pick = std.num.min(a.pick, 2)
+        }
+        a.correct(p.own, entered)
+        if p.tally.len() > 0 { a.achieve(p.tally, now) }
+    }
+    if first && !p.playing {
+        a.camera_x = p.x
+        a.camera_y = p.y
+    }
+    // The first picture on the shelf is shown as it is; things happen from the second on.
+    if a.shelf.len() > 0 && a.missed.len() > 0 {
+        for e in a.missed { p.events.push(e) }
+        a.missed.clear()
+    }
+    // So whatever happened in a picture that comes first after a stall is told with the next one.
+    if a.shelf.len() == 0 && !first { a.save(p.events) }
+    a.shelf.push(move p)
+    // A tab that slept has a pile of old pictures: only the newest matter.
+    if a.shelf.len() > 12 { a.skip(a.shelf.len() - 4) }
+    if a.shelf.len() == 1 || a.shelf.len() == 2 { a.index() }
+}
+
+/// Keeps what happened to hunters, to be told with the next picture. Blood that is picked up is no news.
+priv fn App.save(mut a: App, events: [game.Event]) {
+    if !a.shown { return }
+    for e in events {
+        if a.missed.len() >= 60 { return }
+        if e.what is .Boss | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter || (e.what is .Pick && e.b >= 8.0) { a.missed.push(e) }
+    }
+}
+/// Puts the first `n` pictures away unseen, but not the news in them; the very first has already been shown. The one that
+/// lies in front afterwards is shown as it is, so its news is kept as well.
+priv fn App.skip(mut a: App, n: u64) {
+    if n == 0 { return }
+    if !a.shown { a.missed.clear() }
+    for i in 1..std.num.min(n + 1, a.shelf.len()) {
+        let events = a.shelf[i].events.clone()
+        a.save(events)
+    }
+    a.shelf.drop_front(n)
+    a.before = .None
+}
+
+/// The server has said where the hunter was; the steps it did not know yet are walked again from there.
+priv fn App.correct(mut a: App, own: wire.Own, entered: bool) {
+    a.own = own
+    let keep: Vec<game.Pace> = []
+    if own.fallen < 0.0 && !entered { for p in a.paces { if later(p.number, own.walked) { keep.push(p) } } }
+    a.paces = move keep
+    let x = own.x
+    let y = own.y
+    for p in a.paces {
+        let (nx, ny) = game.walk(x, y, p.x, p.y, own.stride)
+        x = nx
+        y = ny
+    }
+    let dx = a.x - x
+    let dy = a.y - y
+    if entered || dx * dx + dy * dy > 80.0 * 80.0 {
+        a.off_x = 0.0
+        a.off_y = 0.0
+        a.was_x = x
+        a.was_y = y
+    } else {
+        a.off_x += dx
+        a.off_y += dy
+        a.was_x -= dx
+        a.was_y -= dy
+    }
+    a.x = x
+    a.y = y
+}
+/// Is step `a` after step `b`? The numbers start again after 65535.
+@overflow(wrap)
+pub fn later(a: u16, b: u16) -> bool { (a - b).to_i16() > 0 }
+
+/// Walks the own hunter: thirty steps a second, each told to the server.
+priv fn App.walk(mut a: App, dt: f64) needs { Page } {
+    let can = a.playing && a.own.fallen < 0.0 && !a.asleep && !a.over && !a.paused
+    a.walked += dt
+    if a.walked > 0.2 { a.walked = 0.2 }
+    while a.walked >= game.STEP {
+        a.walked -= game.STEP
+        a.was_x = a.x
+        a.was_y = a.y
+        let x = std.f64.round(a.steer_x * 127.0).to_i8()
+        let y = std.f64.round(a.steer_y * 127.0).to_i8()
+        if !can || (x == 0 && y == 0) || a.paces.len() > 90 { continue }
+        a.number = if a.number == 65535 { 0 } else { a.number + 1 }
+        let p = game.Pace { number: a.number, x: x.to_f64() / 127.0, y: y.to_f64() / 127.0 }
+        a.paces.push(p)
+        let (nx, ny) = game.walk(a.x, a.y, p.x, p.y, a.own.stride)
+        a.x = nx
+        a.y = ny
+        if x != 0 { a.left = x < 0 }
+        Page.send([3, a.number.to_u8(), (a.number >> 8).to_u8(), x.to_u8(), y.to_u8()])
+    }
+    let fade = std.f64.exp(-dt * 9.0)
+    a.off_x *= fade
+    a.off_y *= fade
+}
+/// Where the own hunter is drawn.
+pub fn App.here(a: App) -> (f64, f64) {
+    let k = a.walked / game.STEP
+    (on_grid(a.was_x + (a.x - a.was_x) * k + a.off_x), on_grid(a.was_y + (a.y - a.was_y) * k + a.off_y))
+}
+pub fn App.moving(a: App) -> bool { a.playing && a.own.fallen < 0.0 && !a.asleep && !a.paused && (a.steer_x != 0.0 || a.steer_y != 0.0) }
+
+/// Goes on to the picture that belongs to this moment.
+priv fn App.turn_pages(mut a: App, dt: f64) needs { Page } {
+    if a.shelf.len() == 0 { return }
+    a.tide.flow(dt, a.now, a.shelf[a.shelf.len() - if a.guessed { 2 } else { 1 }].beat.to_f64())
+    let turned = false
+    while a.shelf.len() > (if a.guessed { 2u64 } else { 1 }) && a.shelf[1].beat.to_f64() <= a.tide.at {
+        a.before = (try a.shelf.remove(0)).ok()
+        turned = true
+        a.happen()
+    }
+    // The next one is late: until it comes, all goes on as it was going.
+    if a.shelf.len() == 1 && a.tide.at > a.shelf[0].beat.to_f64() {
+        if a.before is .Some(b) {
+            a.shelf.push(guess(b, a.shelf[0], mut a.foe_at))
+            a.guessed = true
+            turned = true
+        }
+    }
+    if turned { a.index() }
+}
+
+/// Notes where the things of the second picture are.
+priv fn App.index(mut a: App) {
+    let n: u64 = if a.shelf.len() > 1 { 1 } else { 0 }
+    for i in 0..a.shelf[n].foes.len() { a.foe_at[a.shelf[n].foes[i].id.to_u64()] = i.to_u16() }
+    for i in 0..a.shelf[n].shots.len() { a.shot_at[a.shelf[n].shots[i].id.to_u64()] = i.to_u16() }
+    for i in 0..a.shelf[n].finds.len() { a.find_at[a.shelf[n].finds[i].id.to_u64()] = i.to_u16() }
+}
+/// How far the moment is between the first two pictures.
+pub fn App.between(a: App) -> f64 {
+    if a.shelf.len() < 2 { return 0.0 }
+    let from = a.shelf[0].beat.to_f64()
+    std.f64.clamp((a.tide.at - from) / std.f64.max(a.shelf[1].beat.to_f64() - from, 1.0), 0.0, 1.0)
+}
+
+/// One picture of the page.
+pub fn App.frame(mut a: App, now: f64, wide: u32, high: u32) needs { Page } {
+    let dt = std.f64.clamp((now - a.now) / 1000.0, 0.0, 0.1)
+    a.now = now
+    a.since += dt
+    if a.brush.wide != wide.to_f64() || a.brush.high != high.to_f64() {
+        a.brush.wide = wide.to_f64()
+        a.brush.high = high.to_f64()
+        if a.link == 1 { a.say_hello() }
+    }
+    a.turn_pages(dt)
+    a.walk(dt)
+    a.age(dt)
+    a.revel(dt)
+    a.paint(dt)
+    a.front(dt)
+    a.listen()
+}
+
+/// A click on something with `data-do`, or a key.
+pub fn App.act(mut a: App, what: str) needs { Page } {
+    if what == "m" {
+        a.quiet = !a.quiet
+        Page.save("quiet", if a.quiet { "1" } else { "" })
+        return
+    }
+    if what == "help" { return }
+    if a.reading { return a.leaf(what) }
+    if what == "feats" {
+        a.reading = a.may_read()
+        // Some are only there for those who read.
+        a.award()
+        a.say("click", 1.0, 0.0, 1.0)
+        return
+    }
+    let title = !a.playing || (a.over && !a.again)
+    if title {
+        if what is "enter" | "join" { a.walk_in() }
+        return
+    }
+    if a.offer.len() > 0 && a.own.fallen < 0.0 && !a.over {
+        if what == "left" { a.pick = (a.pick + a.offer.len() - 1) % a.offer.len() }
+        if what == "right" { a.pick = (a.pick + 1) % a.offer.len() }
+        if what == "1" { a.choose(0) }
+        if what == "2" { a.choose(1) }
+        if what == "3" { a.choose(2) }
+        if what == "enter" { a.choose(a.pick) }
+        if what == "fate" {
+            a.say("choose", 1.0, 0.0, 1.0)
+            a.offer.clear()
+            Page.send([5])
+        }
+        return
+    }
+    if what is "escape" | "pause" || (a.paused && what is "enter") { a.pause(!a.paused) }
+}
+
+pub fn App.pause(mut a: App, on: bool) needs { Page } {
+    let now = on && a.playing && !a.over
+    if now == a.paused { return }
+    a.paused = now
+    Page.send([6, if now { 1 } else { 0 }])
+    a.say("click", 1.0, 0.0, 1.0)
+}
+priv fn App.choose(mut a: App, card: u64) needs { Page } {
+    if card >= a.offer.len() { return }
+    Page.send([4, a.offer_number, card.to_u8()])
+    // Gone at once; the server answers with the next cards, if there are any.
+    a.offer.clear()
+    a.say("choose", 1.0, 0.0, 1.0)
+}
+priv fn App.walk_in(mut a: App) needs { Page } {
+    if a.link != 1 || a.again { return }
+    let m: Vec<u8> = [2]
+    m.push_str(a.name)
+    Page.send(m)
+    a.paused = false
+    a.say("click", 1.0, 0.0, 1.0)
+}

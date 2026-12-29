@@ -1,0 +1,53 @@
+/// One visitor's side of the talk: puts messages together out of what arrives.
+namespace server
+
+pub struct Ear {
+    /// The parts of a message that comes in several envelopes.
+    parts: std.bytes.Bytes = std.bytes.Bytes.new()
+    open: bool = false
+    paid: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Heard {
+    /// Nothing whole is left.
+    Silence
+    /// Nothing to act on: a part, an answer to a ping.
+    Murmur
+    Message
+    Ping
+    /// They say goodbye.
+    Bye
+    Wrong { code: u16 }
+}
+
+/// Reads the next envelope of `rx` and moves `at` behind it. The content of a message or a ping is then in `into`.
+pub fn Ear.next(mut e: Ear, rx: [u8], mut at: u64, now: u64, mut into: std.bytes.Bytes) -> Heard {
+    let (op, last, from, end) = match envelope(rx, at) {
+        .More => return .Silence
+        .Wrong(code) => return .Wrong(code)
+        .Whole { op, last, from, end } => (op, last, from, end)
+    }
+    at = end
+    if !may_speak(mut e.paid, now) { return .Wrong(REFUSED) }
+    if op == CLOSE { return .Bye }
+    if op == PONG { return .Murmur }
+    if op == TEXT { return .Wrong(NO_TEXT) }
+    into.clear()
+    if op == PING {
+        unmask(rx, from, end, mut into)
+        return .Ping
+    }
+    if (op == PART) != e.open { return .Wrong(BROKEN) }
+    if last && !e.open {
+        unmask(rx, from, end, mut into)
+        return .Message
+    }
+    if e.parts.len() + end - from > LONGEST { return .Wrong(TOO_BIG) }
+    unmask(rx, from, end, mut e.parts)
+    e.open = !last
+    if !last { return .Murmur }
+    into.push_bytes(e.parts)
+    e.parts = std.bytes.Bytes.new()
+    .Message
+}

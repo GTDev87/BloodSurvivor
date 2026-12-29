@@ -1,0 +1,126 @@
+/// The finished page: all its files in memory, and the answers made of them.
+namespace server
+
+pub struct Leaf {
+    path: str
+    kind: str
+    bytes: Vec<u8>
+    /// The same, packed by the build; empty if there is none.
+    gz: Vec<u8>
+    mark: str
+}
+
+pub struct Shelf { leaves: Vec<Leaf> = [] }
+
+/// What follows a head: a piece of a leaf that is still to be sent.
+@derive(Copy, Eq, Show)
+pub struct Body { leaf: u64 = 0, gz: bool = false, from: u64 = 0, end: u64 = 0 }
+
+pub fn Shelf.load(dir: str) -> Shelf needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Shelf {}
+    s.gather(dir, "")?
+    s
+}
+
+priv fn Shelf.gather(mut s: Shelf, dir: str, under: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        let file = "$dir/${e.name}"
+        let path = "$under/${e.name}"
+        if e.name.starts_with(".") || e.name.ends_with(".gz") { continue }
+        if e.kind is .Dir {
+            s.gather(file, path)?
+        } else if e.kind is .File {
+            let gz: Vec<u8> = if std.sys.Fs.exists("$file.gz")? { std.sys.Fs.read("$file.gz")? } else { [] }
+            s.put(path, std.sys.Fs.read(file)?, move gz)
+        }
+    }
+}
+
+pub fn Shelf.put(mut s: Shelf, path: str, move bytes: Vec<u8>, move gz: Vec<u8>) {
+    let mark = std.text.show(std.hash.xxh64(bytes, 0))
+    s.leaves.push(Leaf { path: path.clone(), kind: kind_of(path), bytes, gz, mark })
+}
+
+/// The bytes that `b` means.
+pub fn Shelf.piece(s: Shelf, b: Body) -> [u8] {
+    if b.from >= b.end { return [] }
+    let leaf: view Leaf = s.leaves[b.leaf]
+    if b.gz { leaf.gz.view_of()[b.from..b.end] } else { leaf.bytes.view_of()[b.from..b.end] }
+}
+
+priv fn kind_of(path: str) -> str {
+    let bits = path.split(".")
+    match bits[bits.len() - 1] {
+        "html" => "text/html; charset=utf-8"
+        "js" => "text/javascript; charset=utf-8"
+        "css" => "text/css; charset=utf-8"
+        "json" => "application/json"
+        "webmanifest" => "application/manifest+json"
+        "txt" => "text/plain; charset=utf-8"
+        "svg" => "image/svg+xml"
+        "png" => "image/png"
+        "ico" => "image/x-icon"
+        "m4a" => "audio/mp4"
+        "woff2" => "font/woff2"
+        "wasm" => "application/wasm"
+        _ => "application/octet-stream"
+    }
+}
+
+/// The page may use what it brings itself, and nothing from elsewhere. Scripts within it and data in place of files are allowed, so that it can also be one single file.
+priv const HTML_RULES: str = "Content-Security-Policy: default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ws: wss:; object-src 'none'; base-uri 'none'\r\nReferrer-Policy: no-referrer\r\n"
+
+/// Writes the head of the answer, or the whole answer if it is a short one, and says what of the shelf comes after it.
+/// Only what lies on the shelf can be had, by its very name: there is no way out of the folder.
+pub fn Shelf.answer(s: Shelf, ask: Ask, mut out: std.bytes.Bytes) -> Body {
+    if ask.method is .Other {
+        brief(mut out, ask, "405 Method Not Allowed", "Allow: GET, HEAD\r\n")
+        return Body {}
+    }
+    if ask.path == "/healthz" {
+        brief(mut out, ask, "200 OK", "")
+        return Body {}
+    }
+    let path = if ask.path == "/" { "/index.html" } else { ask.path.clone() }
+    let at = s.leaves.find_index({ l => l.path == path }) ?? {
+        brief(mut out, ask, "404 Not Found", "")
+        return Body {}
+    }
+    let leaf: view Leaf = s.leaves[at]
+    let size = leaf.bytes.len()
+    let wanted = if ask.method is .Get && (ask.if_range.is_empty() || ask.if_range == "\"${leaf.mark}\"") { span(ask.range, size) } else { Span.All }
+    let gz = wanted is .All && ask.gzip && !leaf.gz.is_empty()
+    let about = "ETag: \"${leaf.mark}${if gz { "-gz" } else { "" }}\"\r\nCache-Control: ${if path.starts_with("/web.") { "public, max-age=31536000, immutable" } else if path.starts_with("/assets/") { "public, max-age=86400" } else { "no-cache" }}\r\n${if leaf.gz.is_empty() { "" } else { "Vary: Accept-Encoding\r\n" }}"
+    if ask.has.contains(leaf.mark) {
+        head(mut out, ask, "304 Not Modified", about)
+        return Body {}
+    }
+    about.push("Content-Type: ${leaf.kind}\r\nAccept-Ranges: bytes\r\n")
+    if gz { about.push("Content-Encoding: gzip\r\n") }
+    if leaf.kind.starts_with("text/html") { about.push(HTML_RULES) }
+    let (from, end) = match wanted {
+        .All => (0u64, if gz { leaf.gz.len() } else { size })
+        .Part { from, end } => {
+            about.push("Content-Range: bytes $from-${end - 1}/$size\r\n")
+            (from, end)
+        }
+        .Beyond => {
+            brief(mut out, ask, "416 Range Not Satisfiable", "Content-Range: bytes */$size\r\n")
+            return Body {}
+        }
+    }
+    about.push("Content-Length: ${end - from}\r\n")
+    head(mut out, ask, if wanted is .Part { .. } { "206 Partial Content" } else { "200 OK" }, about)
+    if ask.method is .Head { Body {} } else { Body { leaf: at, gz, from, end } }
+}
+
+priv fn head(mut out: std.bytes.Bytes, ask: Ask, status: str, about: str) {
+    out.push_str("HTTP/1.1 $status\r\n${about}X-Content-Type-Options: nosniff\r\n${if ask.stays { "" } else { "Connection: close\r\n" }}\r\n")
+}
+
+/// An answer that needs nothing from the shelf; its words are those of the status.
+priv fn brief(mut out: std.bytes.Bytes, ask: Ask, status: str, about: str) {
+    let words = status[4..status.len()]
+    head(mut out, ask, status, "${about}Content-Type: text/plain\r\nCache-Control: no-store\r\nContent-Length: ${words.len()}\r\n")
+    if !(ask.method is .Head) { out.push_str(words) }
+}

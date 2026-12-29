@@ -1,0 +1,98 @@
+namespace pairs
+
+/// Damage a second against a crowd that never ends.
+priv fn dps(owned: Vec<(game.Thing, i64)>, life: f64) -> f64 {
+    let sum: f64 = 0.0
+    for seed in 0..2 {
+        let w = game.World.new((seed * 31 + 5).to_u32())
+        let _ = w.join("x")
+        w.heroes[0].owed = 0
+        w.heroes[0].offer.clear()
+        for (t, level) in owned { for _ in 0..level { w.learn(0, t) } }
+        for s in 0..450 {
+            w.heroes[0].traits.life = 1000000.0
+            w.heroes[0].life = 1000000.0
+            w.heroes[0].blood = 0.0
+            w.finds.clear()
+            w.clock = std.f64.min(w.clock, 30.0)
+            while w.foes.len() < 60 {
+                let a = w.dice.next() * std.f64.TAU
+                let d = w.dice.between(60.0, 130.0)
+                w.spawn(.Shambler, w.heroes[0].x + std.f64.cos(a) * d, w.heroes[0].y + std.f64.sin(a) * d, false)
+                let k = w.foes.len() - 1
+                w.foes[k].life = life
+                w.foes[k].most = life
+            }
+            w.pace(0, 0, std.f64.cos(s.to_f64() * 0.02) * 0.25, std.f64.sin(s.to_f64() * 0.02) * 0.25)
+            w.step()
+            w.events.clear()
+        }
+        for d in w.heroes[0].dealt { sum += d }
+    }
+    sum / 30.0
+}
+priv fn pad(s: str) -> str {
+    let out = s.clone()
+    while out.len() < 8 { out.push(" ") }
+    out
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let level = if args.len() > 0 { (std.num.parse_i64(args[0]) ?? 5) } else { 5 }
+        let life = 30.0 * level.to_f64() * level.to_f64()
+        let alone: Vec<f64> = []
+        let out = "level $level, foes with ${life.to_i64()} life. Alone, damage a second:\n"
+        for k in game.Weapon.values() {
+            alone.push(dps([(.Weapon(k), level)], life))
+            out.push("  ${pad(k.name())}${alone[k.tag()].to_i64()}\n")
+        }
+        out.push("Pairs, percent of the sum of both:\n        ")
+        for k in game.Weapon.values() { out.push(pad(k.name())) }
+        out.push("\n")
+        for a in game.Weapon.values() {
+            out.push(pad(a.name()))
+            for b in game.Weapon.values() {
+                if b.tag() <= a.tag() {
+                    out.push("        ")
+                    continue
+                }
+                let both = dps([(.Weapon(a), level), (.Weapon(b), level)], life)
+                out.push(pad("${(both * 100.0 / (alone[a.tag()] + alone[b.tag()])).to_i64()}"))
+            }
+            out.push("\n")
+        }
+        out.push("Gifts, percent of the weapon alone:\n        ")
+        for k in game.Weapon.values() { out.push(pad(k.name())) }
+        out.push("\n")
+        for g in game.Gift.values() {
+            out.push(pad(g.name()))
+            for k in game.Weapon.values() { out.push(pad("${(dps([(.Weapon(k), level), (.Gift(g), level)], life) * 100.0 / alone[k.tag()]).to_i64()}")) }
+            out.push("\n")
+        }
+        out.push("Whole builds, percent of the sum of the weapons alone:\n")
+        let dice = game.Dice { state: 5 }
+        for _ in 0..8 {
+            let owned: Vec<(game.Thing, i64)> = []
+            let sum: f64 = 0.0
+            let names = ""
+            while owned.len() < 6 {
+                let k = game.Weapon.values()[dice.below(12)]
+                if (owned.any { x => x.0 == .Weapon(k) }) { continue }
+                owned.push((.Weapon(k), level))
+                sum += alone[k.tag()]
+                names.push(" ${k.name()}")
+            }
+            let bare = dps(owned, life)
+            while owned.len() < 12 {
+                let g = game.Gift.values()[dice.below(14)]
+                if (owned.any { x => x.0 == .Gift(g) }) { continue }
+                owned.push((.Gift(g), level))
+                names.push(" ${g.name()}")
+            }
+            out.push("  ${(bare * 100.0 / sum).to_i64()}, with gifts ${(dps(owned, life) * 100.0 / sum).to_i64()}:$names\n")
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

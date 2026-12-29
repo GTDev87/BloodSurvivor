@@ -1,0 +1,136 @@
+/// What a hunter has done in one night, as a row of numbers: first how many of each kind they slew, then the deeds. The page adds the nights up and
+/// makes achievements of them (feats.blood).
+namespace game
+
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Deed {
+    Slain
+    Elites
+    /// Seconds out there, from the first weapon on.
+    Time
+    /// The longest time without a wound, in seconds.
+    Unhurt
+    /// Levels risen by oneself, without those a latecomer is given.
+    Levels
+    Damage
+    /// The hardest single blow.
+    Blow
+    Falls
+    /// Friends helped up.
+    Raised
+    Coffins
+    Hearts
+    Magnets
+    Moonstones
+    /// Burn met chill, burn met venom, ice broke.
+    Steam
+    Bursts
+    Shatters
+    Dawns
+    /// How much of a boss's life was gone while one was there, in hundredths; 1 from the moment it comes, 100 when it falls.
+    FacedDigger
+    FacedChoir
+    FacedCountess
+    /// The longest time without a step, in seconds, and the furthest from where one began, in plots.
+    Still
+    Far
+    /// Slain by somebody who had fallen already.
+    Late
+    /// Hearts drunk with next to no life left.
+    Brink
+    /// The most drops of blood that one magnet called.
+    Haul
+    /// Bosses that fell soon after they came; without having wounded one; while one lay on the ground.
+    Swift
+    Clean
+    Prone
+    /// Balls danced well (ball.blood).
+    Danced
+}
+
+/// Nobody earns a dawn by coming shortly before it, nor a boss.
+pub const DAWN_EARNED: f64 = 300.0
+priv const BOSS_EARNED: f64 = 60.0
+/// So soon after it came a boss must fall to have been quick, and with so little life left a heart is the last drop.
+pub const SOON: f64 = 10.0
+priv const BRINK: f64 = 0.15
+
+/// How many numbers a tally has.
+pub fn tallied() -> u64 { Kind.count() + Deed.count() }
+/// Where a number stands in it.
+pub fn Kind.place(k: Kind) -> u64 { k.tag() }
+pub fn Deed.place(d: Deed) -> u64 { Kind.count() + d.tag() }
+
+pub fn World.count(mut w: World, i: u64, d: Deed) { w.heroes[i].tally[d.place()] += 1 }
+pub fn World.count_most(mut w: World, i: u64, d: Deed, n: u64) { w.heroes[i].tally[d.place()] = std.num.max(w.heroes[i].tally[d.place()], n) }
+
+/// Another moment out there. Whoever has no weapon yet only looks on, and that is no deed.
+pub fn World.count_time(mut w: World, i: u64) {
+    if !w.heroes[i].armed() { return }
+    w.heroes[i].out += STEP
+    w.heroes[i].unhurt += STEP
+    w.heroes[i].unhurt_most = std.f64.max(w.heroes[i].unhurt_most, w.heroes[i].unhurt)
+    // Whoever is left alone, or not there at all, does not hold still.
+    if w.heroes[i].walking { w.heroes[i].still = 0.0 } else if !w.heroes[i].paused && !w.heroes[i].sheltered() { w.heroes[i].still += STEP }
+    w.count_most(i, .Still, w.heroes[i].still.to_u64())
+    w.count_most(i, .Far, (std.f64.hypot(w.heroes[i].x - w.heroes[i].from_x, w.heroes[i].y - w.heroes[i].from_y) / PLOT).to_u64())
+}
+
+/// How far each boss that is about has been brought.
+pub fn World.count_faced(mut w: World) {
+    for k in 0..w.foes.len() {
+        if !w.foes[k].boss { continue }
+        let f = w.foes[k]
+        w.face(f.kind, std.num.clamp(((1.0 - f.life / f.most) * 100.0).to_i64(), 1, 99).to_u64())
+    }
+}
+priv fn World.face(mut w: World, k: Kind, part: u64) {
+    let .Some(d) = k.faced() else { return }
+    for h in 0..w.heroes.len() { if w.heroes[h].here && w.heroes[h].out >= BOSS_EARNED { w.count_most(h, d, part) } }
+}
+pub fn Kind.faced(k: Kind) -> Option<Deed> {
+    match k {
+        .Digger => .Some(.FacedDigger)
+        .Choir => .Some(.FacedChoir)
+        .Countess => .Some(.FacedCountess)
+        _ => .None
+    }
+}
+
+/// A foe fell to this hunter. A boss falls to all who have been there for a while.
+pub fn World.count_slain(mut w: World, by: u64, f: Foe) {
+    if f.elite { w.count(by, .Elites) }
+    if w.heroes[by].here && !w.heroes[by].standing() { w.count(by, .Late) }
+    if !f.boss {
+        w.heroes[by].tally[f.kind.place()] += 1
+        return
+    }
+    w.face(f.kind, 100)
+    let age = w.clock - f.kind.hour()
+    for h in 0..w.heroes.len() {
+        if !w.heroes[h].here { continue }
+        if w.heroes[h].out >= BOSS_EARNED {
+            w.heroes[h].tally[f.kind.place()] += 1
+            if age <= SOON { w.count(h, .Swift) }
+            if !w.heroes[h].standing() { w.count(h, .Prone) } else if w.heroes[h].unhurt >= age { w.count(h, .Clean) }
+        }
+        if f.kind is .Countess && w.heroes[h].out >= DAWN_EARNED { w.count(h, .Dawns) }
+    }
+}
+
+/// A heart is drunk, before it does any good.
+pub fn World.count_heart(mut w: World, h: u64) {
+    w.count(h, .Hearts)
+    if w.heroes[h].life < w.heroes[h].traits.life * BRINK { w.count(h, .Brink) }
+}
+
+/// Everything so far this night. No number in it ever gets smaller before the next night.
+pub fn Hero.account(h: Hero) -> Vec<u64> {
+    let all = h.tally.clone()
+    all[Deed.Slain.place()] = h.slain
+    all[Deed.Time.place()] = h.out.to_u64()
+    all[Deed.Unhurt.place()] = h.unhurt_most.to_u64()
+    all[Deed.Damage.place()] = h.dealt.fold(0.0f64, { sum, d => sum + d }).to_u64()
+    all[Deed.Blow.place()] = h.blow.to_u64()
+    all
+}

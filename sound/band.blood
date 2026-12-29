@@ -1,0 +1,205 @@
+/// What the three pieces have in common: playing tunes, chords, bass lines and rhythms on a grid
+/// of sixteenths.
+namespace bloodshot.survivor
+
+/// The clock of a piece: frames to a sixteenth, sixteenths to a bar.
+@derive(Copy)
+pub struct Grid {
+    pub step: u64
+    pub bar: u64
+}
+
+/// Frame of sixteenth `s` in bar `b`, both from zero.
+pub fn Grid.at(g: Grid, b: u64, s: u64) -> u64 { (b * g.bar + s) * g.step }
+
+/// A run of bars, from the first to before the last, counted from zero.
+@derive(Copy)
+pub struct Bars {
+    pub from: u64
+    pub to: u64
+}
+
+pub fn bars(from: u64, to: u64) -> Bars { Bars { from, to } }
+
+pub fn Desk.play(mut d: Desk, g: Grid, from: u64, notes: [Note], shift: f32, vel: f32, legato: f32, v: Reed) {
+    for n in notes {
+        let held = ((n.len * g.step).to_f32() * legato).to_u64()
+        d.reed(g.at(from, n.at), held, n.midi + shift, n.weight(g.bar) * vel, v)
+    }
+}
+
+pub fn Desk.play_quill(mut d: Desk, g: Grid, from: u64, notes: [Note], shift: f32, vel: f32, place: Place) {
+    for n in notes {
+        d.quill(g.at(from, n.at), n.len * g.step, n.midi + shift, n.weight(g.bar) * vel, place)
+    }
+}
+
+/// The harmony that sounds at sixteenth `s` of bar `b`.
+priv fn chord_at(h: [Harmony], g: Grid, b: u64, s: u64) -> u64 {
+    let split = if g.bar == 16 { 8u64 } else { g.bar * 2 / 3 }
+    let k = b * 2 + (if s >= split { 1u64 } else { 0u64 })
+    if k < h.len() { k } else { 0 }
+}
+
+/// `r` root, `f` fifth, `t` third, `o` octave, `~` holds on.
+pub fn Desk.bass_line(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, steps: str, vel: f32) {
+    for b in over.from..over.to {
+        for s in 0..g.bar {
+            let k = (b - over.from) * g.bar + s
+            let c = steps.byte(k % steps.len())
+            if c != '.' && c != '~' {
+                let hold: u64 = 1
+                while s + hold < g.bar && steps.byte((k + hold) % steps.len()) == '~' { hold += 1 }
+                let i = chord_at(h, g, b, s)
+                let root = h[i].ground(low)
+                let tones = h[i].tones.len()
+                let up: f32 = if c == 'o' {
+                    12.0
+                } else if c == 'f' && tones > 2 {
+                    (((h[i].tones[2] - root.to_i32()) % 12 + 12) % 12).to_f32()
+                } else if c == 't' && tones > 1 {
+                    (((h[i].tones[1] - root.to_i32()) % 12 + 12) % 12).to_f32()
+                } else {
+                    0.0
+                }
+                let len = (hold * g.step) * 88 / 100
+                let loud: f32 = if s == 0 { 1.0 } else if s % 4 == 0 { 0.92 } else { 0.82 }
+                d.bass(g.at(b, s), len, root + up, loud * vel)
+            }
+        }
+    }
+}
+
+/// Broken chords: digits climb the ladder of the chord, one digit to a sixteenth.
+pub fn Desk.arpeggio(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, steps: str, accents: str, vel: f32, v: Reed) {
+    for b in over.from..over.to {
+        for s in 0..g.bar {
+            let k = (b - over.from) * g.bar + s
+            let c = steps.byte(k % steps.len())
+            if c >= '0' && c <= '9' {
+                let i = chord_at(h, g, b, s)
+                let loud = accent(accents.byte(k % accents.len()))
+                let side: f32 = if (k & 1) == 0 { -0.35 } else { 0.35 }
+                let there = Reed { place: Place { pan: side, ..v.place }, ..v }
+                d.reed(g.at(b, s), g.step * 7 / 10, h[i].step(low, (c - '0').to_u64()), loud * vel, there)
+            }
+        }
+    }
+}
+
+/// The same on the harpsichord; a note rings until the next digit.
+pub fn Desk.broken(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, steps: str, vel: f32, place: Place) {
+    for b in over.from..over.to {
+        for s in 0..g.bar {
+            let k = (b - over.from) * g.bar + s
+            let c = steps.byte(k % steps.len())
+            if c >= '0' && c <= '9' {
+                let hold: u64 = 1
+                while s + hold < g.bar && steps.byte((k + hold) % steps.len()) == '.' { hold += 1 }
+                let i = chord_at(h, g, b, s)
+                let loud: f32 = if s == 0 { 1.0 } else if s % 4 == 0 { 0.88 } else { 0.74 }
+                d.quill(g.at(b, s), hold * g.step, h[i].step(low, (c - '0').to_u64()), loud * vel, place)
+            }
+        }
+    }
+}
+
+/// Organ chords in a rhythm; `~` holds a chord on.
+pub fn Desk.chords(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, steps: str, vel: f32, v: Organ) {
+    for b in over.from..over.to {
+        for s in 0..g.bar {
+            let k = (b - over.from) * g.bar + s
+            let loud = accent(steps.byte(k % steps.len()))
+            if loud > 0.0 {
+                let hold: u64 = 1
+                while s + hold < g.bar && steps.byte((k + hold) % steps.len()) == '~' { hold += 1 }
+                let notes = h[chord_at(h, g, b, s)].voicing(low)
+                for n in 0..notes.len() {
+                    let pan = -0.35 + 0.7 * n.to_f32() / (notes.len() - 1).to_f32()
+                    let there = Organ { place: Place { pan, ..v.place }, ..v }
+                    d.organ(g.at(b, s), hold * g.step * 9 / 10, notes[n].to_f32(), loud * vel, there)
+                }
+            }
+        }
+    }
+}
+
+/// The choir holds each half bar's chord, and holds on where the harmony stays.
+pub fn Desk.choir(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, vel: f32, c: Choir) {
+    let split = if g.bar == 16 { 8u64 } else { g.bar * 2 / 3 }
+    for b in over.from..over.to {
+        let same = h[b * 2].bass == h[b * 2 + 1].bass && h[b * 2].tones.len() == h[b * 2 + 1].tones.len()
+        for half in 0..(if same { 1u64 } else { 2u64 }) {
+            let len = if same { g.bar } else if half == 0 { split } else { g.bar - split }
+            let notes = h[b * 2 + half].voicing(low)
+            for n in 0..notes.len() {
+                let pan = -0.4 + 0.8 * n.to_f32() / (notes.len() - 1).to_f32()
+                d.sing(g.at(b, half * split), len * g.step, notes[n].to_f32(), vel, pan, c)
+            }
+        }
+    }
+}
+
+/// Long string chords, one to a bar.
+pub fn Desk.pad(mut d: Desk, g: Grid, over: Bars, h: [Harmony], low: i32, vel: f32, v: Strings) {
+    for b in over.from..over.to {
+        let notes = h[b * 2].voicing(low)
+        for n in 0..notes.len() {
+            let pan = -0.5 + 1.0 * n.to_f32() / (notes.len() - 1).to_f32()
+            let there = Strings { place: Place { pan, ..v.place }, ..v }
+            d.strings(g.at(b, 0), g.bar * g.step, notes[n].to_f32(), vel, there)
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Drum {
+    Kick
+    Snare
+    Hat
+    Open
+    Crash
+    Anvil
+}
+
+pub fn Desk.beat(mut d: Desk, g: Grid, over: Bars, drum: Drum, steps: str, vel: f32) {
+    for b in over.from..over.to {
+        for s in 0..g.bar {
+            let k = (b - over.from) * g.bar + s
+            let loud = accent(steps.byte(k % steps.len())) * vel
+            if loud > 0.0 {
+                let at = g.at(b, s)
+                match drum {
+                    .Kick => d.kick(at, loud)
+                    .Snare => d.snare(at, loud)
+                    .Hat => d.hat(at, loud, false)
+                    .Open => d.hat(at, loud, true)
+                    .Crash => d.crash(at, loud)
+                    .Anvil => d.anvil(at, loud)
+                }
+            }
+        }
+    }
+}
+
+/// A run over the toms: `h` high, `m` middle, `l` low, `f` floor.
+pub fn Desk.fill(mut d: Desk, g: Grid, b: u64, steps: str, vel: f32) {
+    for s in 0..g.bar {
+        let at = g.at(b, s)
+        let loud = vel * (0.72 + 0.28 * s.to_f32() / g.bar.to_f32())
+        match steps.byte(s % steps.len()) {
+            'h' => d.tom(at, 196.0, loud, 0.35)
+            'm' => d.tom(at, 147.0, loud, 0.1)
+            'l' => d.tom(at, 110.0, loud, -0.15)
+            'f' => d.tom(at, 82.0, loud, -0.35)
+            's' => d.snare(at, loud)
+            _ => ()
+        }
+    }
+}
+
+/// The loudness of a finished piece is moved by `trim` dB; only peaks above the ceiling are caught.
+pub fn seal(b: audio.Buffer, trim: f32, ceiling: f32) -> audio.Buffer {
+    let now = audio.measure_lufs(b.samples.view_of(), audio.SR).integrated_lufs
+    audio.master_loop(b, now + trim, ceiling, 500.0)
+}

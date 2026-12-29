@@ -1,0 +1,99 @@
+/// What there is to own, to meet and to find. The order of weapons, gifts and bonds is that of their icons (art/icons.blood).
+namespace game
+
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Weapon { Fang, Stake, Reaper, Pyre, Rime, Storm, Skulls, Ravens, Ray, Bell, Miasma, Graves }
+
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Gift { Might, Frenzy, Twins, Swell, Splinter, Ricochet, Volatile, Thirst, Cruelty, Eye, Heart, Stride, Lodestone, Catalyst }
+
+@derive(Copy, Eq)
+pub enum Thing { Weapon(Weapon), Gift(Gift) }
+
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Bond {
+    // Thunderbirds is called "Old Norse God" on the page. The achievement is kept under the name here, so it stays.
+    TeslaCrown, BoneHalo, Gaze, Phoenix, Thunderbirds, WinterToll, Hellfume, ThousandCuts, DoomKnell, LightningRod, FrostGraves, Gravemist, WildHunt
+    Prism, Serpent, KnifeStorm, CrimsonHarvest, Corpsefire, Carrion, Executioner, Plague, Pinball, Quickening, Wildfire, Undertow
+}
+
+pub const MAX_LEVEL: i64 = 10
+/// Both halves of a bond must have reached this.
+pub const BOND_LEVEL: i64 = 3
+pub const SLOTS: u64 = 6
+
+pub fn Bond.halves(b: Bond) -> (Thing, Thing) {
+    match b {
+        .TeslaCrown => (.Weapon(.Storm), .Weapon(.Skulls))
+        .BoneHalo => (.Weapon(.Fang), .Weapon(.Skulls))
+        .Gaze => (.Weapon(.Ray), .Weapon(.Skulls))
+        .Phoenix => (.Weapon(.Ravens), .Weapon(.Pyre))
+        .Thunderbirds => (.Weapon(.Ravens), .Weapon(.Storm))
+        .WinterToll => (.Weapon(.Bell), .Weapon(.Rime))
+        .Hellfume => (.Weapon(.Miasma), .Weapon(.Pyre))
+        .ThousandCuts => (.Weapon(.Reaper), .Weapon(.Fang))
+        .DoomKnell => (.Weapon(.Reaper), .Weapon(.Bell))
+        .LightningRod => (.Weapon(.Stake), .Weapon(.Storm))
+        .FrostGraves => (.Weapon(.Graves), .Weapon(.Rime))
+        .Gravemist => (.Weapon(.Graves), .Weapon(.Miasma))
+        .WildHunt => (.Weapon(.Ravens), .Weapon(.Stake))
+        .Prism => (.Weapon(.Ray), .Gift(.Splinter))
+        .Serpent => (.Weapon(.Ray), .Gift(.Eye))
+        .KnifeStorm => (.Weapon(.Fang), .Gift(.Twins))
+        .CrimsonHarvest => (.Weapon(.Reaper), .Gift(.Thirst))
+        .Corpsefire => (.Weapon(.Pyre), .Gift(.Volatile))
+        .Carrion => (.Weapon(.Ravens), .Gift(.Volatile))
+        .Executioner => (.Weapon(.Stake), .Gift(.Cruelty))
+        .Plague => (.Weapon(.Miasma), .Gift(.Volatile))
+        .Pinball => (.Weapon(.Skulls), .Gift(.Ricochet))
+        .Quickening => (.Weapon(.Bell), .Gift(.Frenzy))
+        .Wildfire => (.Weapon(.Pyre), .Gift(.Catalyst))
+        .Undertow => (.Weapon(.Graves), .Gift(.Lodestone))
+    }
+}
+
+/// Those who come.
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Kind { Shambler, Bride, Runner, Crawler, Spitter, Bloater, Knight, Wraith, Howler, Brute, Digger, Choir, Countess }
+
+/// What a kind is made of. Speeds in pixels a second.
+@derive(Copy)
+pub struct Breed {
+    life: f64
+    speed: f64
+    harm: f64
+    /// Radius of the body.
+    size: f64
+    blood: i64
+    /// Taken off every blow.
+    armour: f64 = 0.0
+    /// 1 is thrown back in full, 0 not at all.
+    light: f64 = 1.0
+    boss: bool = false
+}
+
+pub fn Kind.breed(k: Kind) -> Breed {
+    match k {
+        .Shambler => Breed { life: 10.0, speed: 26.0, harm: 7.0, size: 6.0, blood: 1 }
+        .Bride => Breed { life: 15.0, speed: 31.0, harm: 8.0, size: 6.0, blood: 1 }
+        .Runner => Breed { life: 12.0, speed: 54.0, harm: 6.0, size: 5.0, blood: 2 }
+        .Crawler => Breed { life: 26.0, speed: 20.0, harm: 9.0, size: 7.0, blood: 2 }
+        .Spitter => Breed { life: 22.0, speed: 28.0, harm: 6.0, size: 6.0, blood: 3 }
+        .Bloater => Breed { life: 58.0, speed: 18.0, harm: 11.0, size: 9.0, blood: 4, light: 0.5 }
+        .Knight => Breed { life: 62.0, speed: 23.0, harm: 13.0, size: 8.0, blood: 5, armour: 4.0, light: 0.25 }
+        .Wraith => Breed { life: 32.0, speed: 43.0, harm: 9.0, size: 6.0, blood: 4 }
+        .Howler => Breed { life: 46.0, speed: 24.0, harm: 8.0, size: 6.0, blood: 6 }
+        .Brute => Breed { life: 150.0, speed: 22.0, harm: 18.0, size: 12.0, blood: 9, armour: 1.0, light: 0.2 }
+        .Digger => Breed { life: 2400.0, speed: 32.0, harm: 22.0, size: 17.0, blood: 120, armour: 2.0, light: 0.0, boss: true }
+        .Choir => Breed { life: 14000.0, speed: 18.0, harm: 24.0, size: 23.0, blood: 250, armour: 3.0, light: 0.0, boss: true }
+        .Countess => Breed { life: 60000.0, speed: 38.0, harm: 26.0, size: 13.0, blood: 600, armour: 4.0, light: 0.0, boss: true }
+    }
+}
+
+/// What lies on the ground to be picked up.
+@derive(Copy, Eq, std.EnumTag)
+pub enum Loot { Gem, Heart, Magnet, Moonstone, Chest }
+
+/// What stands around.
+@derive(Copy, Eq, std.EnumTag)
+pub enum Stand { Grave, Cross, Tree, Bush, Lamp, Angel, Bones, Candles, Rubble }

@@ -1,0 +1,519 @@
+/// The achievements: what they are called, what they ask for, and how far somebody is. What they say is worked out from what they ask for.
+namespace game
+
+/// The leaves of the book they stand in.
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Chapter { Night, Dead, Bosses, Weapons, Gifts, Bonds, Finds, Together, Secrets }
+
+@derive(Copy, Eq)
+pub enum Goal {
+    /// So much in all nights together.
+    Ever(Deed, u64)
+    /// So much in a single night.
+    Once(Deed, u64)
+    /// So many of a kind, in all nights together.
+    Slay(Kind, u64)
+    /// This at its last level.
+    Full(Thing)
+    /// This bond awake.
+    Bound(Bond)
+    /// So many weapons at their last level, or bonds awake, in the same night.
+    Awake(u64)
+    Bonds(u64)
+    /// Every place for weapons and gifts taken.
+    Laden
+    /// Ten minutes with so few weapons.
+    Few(u64)
+    /// The sun rises, and one never fell.
+    Spotless
+    /// So many others in the night.
+    Company(u64)
+    /// So many of the three bosses slain in the same night.
+    Thrones(u64)
+    /// Fallen before the first minute was over.
+    Hasty
+    /// What only the page can know: out there in the first hour after midnight, under a name the dead know, and with the book open while a boss is about.
+    Midnight
+    Named
+    Reading
+    /// All that a chapter has of one sort: weapons and gifts at their last level, bonds.
+    AllWeapons
+    AllGifts
+    AllBonds
+}
+
+/// `key` is its name where it is kept: whoever changes what is asked for makes another achievement of it.
+pub struct Feat { chapter: Chapter, goal: Goal, title: str, key: str }
+
+priv const FEW_FOR: u64 = 600
+
+/// What counts beside the tally and the build. `others`: hunters in the night beside oneself; `hour`: on the clock of whoever plays.
+pub struct Around { others: u64 = 0, hour: u64 = 12, name: str = "", reading: bool = false }
+/// Those who were known to the dead before them.
+priv const KNOWN: [str; 14] = ["dracula", "count dracula", "alucard", "nosferatu", "orlok", "count orlok", "carmilla", "lilith", "ruthven", "varney", "van helsing", "helsing", "countess", "the countess"]
+
+pub fn Chapter.title(c: Chapter) -> str {
+    match c {
+        .Night => "The Night"
+        .Dead => "The Dead"
+        .Bosses => "Bosses"
+        .Weapons => "Weapons"
+        .Gifts => "Abilities"
+        .Bonds => "Bonds"
+        .Finds => "Finds"
+        .Together => "Together"
+        .Secrets => "Secrets"
+    }
+}
+
+/// How many nights with bots have been counted for these numbers: a won night has about 12 000 slain, 60 levels, 3 bonds, 14 coffins.
+priv fn Chapter.list(c: Chapter) -> Vec<(Goal, str)> {
+    match c {
+        .Night => [
+            (.Once(.Time, 60), "A Minute's Silence"), (.Once(.Time, 300), "Past Your Bedtime"), (.Once(.Time, 600), "The Witching Hour"), (.Once(.Time, 840), "Almost Morning")
+            (.Ever(.Dawns, 1), "The Sun Also Rises"), (.Ever(.Dawns, 3), "Early Riser"), (.Ever(.Dawns, 10), "Morning Person"), (.Ever(.Dawns, 25), "Bringer of Dawn")
+            (.Spotless, "On Your Own Two Feet")
+            (.Once(.Unhurt, 60), "Light Feet"), (.Once(.Unhurt, 180), "Not a Scratch"), (.Once(.Unhurt, 300), "Untouchable"), (.Once(.Unhurt, 420), "More Ghost Than They")
+            (.Once(.Levels, 10), "Quick Study"), (.Once(.Levels, 25), "Well Read"), (.Once(.Levels, 50), "Master of the Dark Arts"), (.Once(.Levels, 70), "Nothing Left to Learn")
+            (.Ever(.Time, 3600), "Regular Visitor"), (.Ever(.Time, 18000), "Night Shift"), (.Ever(.Time, 86400), "A Whole Day of Nights")
+            (.Ever(.Falls, 1), "Mind the Step"), (.Ever(.Falls, 25), "First-Name Terms With the Worms")
+        ]
+        .Dead => [
+            (.Ever(.Slain, 1), "Rest in Peace"), (.Ever(.Slain, 10000), "Gravedigger's Friend"), (.Ever(.Slain, 100000), "Overtime at the Morgue"), (.Ever(.Slain, 1000000), "The Last One Out")
+            (.Once(.Slain, 1000), "A Thousand Goodnights"), (.Once(.Slain, 5000), "Reaper's Apprentice"), (.Once(.Slain, 10000), "Reaper's Rival"), (.Once(.Slain, 20000), "The Quiet After")
+            (.Slay(.Shambler, 2500), "Slow and Steady"), (.Slay(.Bride, 2000), "Till Death Did Not Part"), (.Slay(.Runner, 2000), "Out of Breath"), (.Slay(.Crawler, 2000), "Watch Your Ankles")
+            (.Slay(.Spitter, 1000), "Mind Your Manners"), (.Slay(.Bloater, 1000), "Hold Your Nose"), (.Slay(.Howler, 500), "Peace and Quiet"), (.Slay(.Wraith, 1500), "Ghost Story")
+            (.Slay(.Knight, 1000), "Can Opener"), (.Slay(.Brute, 500), "The Bigger They Are")
+            (.Ever(.Elites, 1), "Glowing Reputation"), (.Ever(.Elites, 50), "Head Hunter"), (.Ever(.Elites, 250), "No Rank in Death")
+        ]
+        .Bosses => [
+            (.Once(.FacedDigger, 1), "Who Digs at This Hour?"), (.Once(.FacedDigger, 50), "Dirt Under the Nails"), (.Slay(.Digger, 1), "He Dug It Himself"), (.Slay(.Digger, 10), "Six Feet Under")
+            (.Once(.FacedChoir, 1), "Do You Hear Singing?"), (.Once(.FacedChoir, 50), "Off Key"), (.Slay(.Choir, 1), "The Final Verse"), (.Slay(.Choir, 10), "Tough Crowd")
+            (.Once(.FacedCountess, 1), "She Is Waiting"), (.Once(.FacedCountess, 25), "A Scratch on the Moon"), (.Once(.FacedCountess, 50), "Half Moon"), (.Once(.FacedCountess, 75), "The Thinnest Crescent")
+            (.Slay(.Countess, 1), "Moonset"), (.Slay(.Countess, 10), "End of the Line")
+            (.Thrones(2), "Two Empty Thrones"), (.Thrones(3), "Nobody Owns the Night")
+        ]
+        .Weapons => {
+            let all: Vec<(Goal, str)> = []
+            for w in Weapon.values() { all.push((.Full(.Weapon(w)), w.mastery())) }
+            more(mut all, [(Goal.AllWeapons, "The Whole Armoury"), (.Awake(3), "Three of a Kind"), (.Awake(5), "Nothing Sleeps Tonight"), (.Few(3), "Less Is More")])
+            more(mut all, [(Goal.Once(.Blow, 100), "That Left a Mark"), (.Once(.Blow, 1000), "Bone Breaker"), (.Once(.Blow, 10000), "Earth Shaker"), (.Once(.Blow, 100000), "Hand of the Moon")])
+            more(mut all, [(Goal.Once(.Damage, 1000000), "A Million Cuts"), (.Once(.Damage, 10000000), "Force of Nature"), (.Once(.Damage, 50000000), "Worse Than the Plague")])
+            all
+        }
+        .Gifts => {
+            let all: Vec<(Goal, str)> = []
+            for g in Gift.values() { all.push((.Full(.Gift(g)), g.mastery())) }
+            more(mut all, [(Goal.AllGifts, "Truly Gifted"), (.Laden, "Hands Full")])
+            all
+        }
+        .Bonds => {
+            let all: Vec<(Goal, str)> = []
+            for b in Bond.values() { all.push((.Bound(b), b.title())) }
+            more(mut all, [(Goal.Bonds(3), "Better Together"), (.Bonds(5), "Tangled Web"), (.Bonds(8), "Everything Is Connected"), (.AllBonds, "Matchmaker")])
+            all
+        }
+        .Finds => [
+            (.Ever(.Coffins, 1), "It Was Open Anyway"), (.Once(.Coffins, 10), "Grave Robber"), (.Ever(.Coffins, 100), "Coffin Collector")
+            (.Ever(.Hearts, 10), "Bottled Up"), (.Ever(.Hearts, 500), "Heart to Heart")
+            (.Ever(.Magnets, 1), "Attractive Personality"), (.Ever(.Magnets, 100), "Iron in the Blood")
+            (.Ever(.Moonstones, 1), "Clean Slate"), (.Ever(.Moonstones, 50), "Moonstruck")
+            (.Ever(.Steam, 100), "Hot and Cold"), (.Ever(.Steam, 10000), "Steam Engine")
+            (.Ever(.Bursts, 100), "Do Not Inhale"), (.Ever(.Bursts, 10000), "Chain Smoker")
+            (.Ever(.Shatters, 100), "Ice Breaker"), (.Ever(.Shatters, 10000), "Seven Years' Bad Luck")
+        ]
+        .Together => [
+            (.Company(1), "Not Alone"), (.Company(4), "Safety in Numbers"), (.Company(9), "A Lively Graveyard")
+            (.Ever(.Raised, 1), "A Helping Hand"), (.Ever(.Raised, 10), "Good Neighbour"), (.Ever(.Raised, 50), "Nobody Stays Down")
+        ]
+        // What they ask for stands nowhere until it is done: `riddle` has something to guess at instead.
+        .Secrets => [
+            (.Once(.Still, 60), "Carved in Stone"), (.Once(.Far, 200), "Is There a Fence?"), (.Ever(.Late, 1), "The Last Word"), (.Ever(.Brink, 1), "The Last Drop"), (.Once(.Haul, 400), "Spring Tide")
+            (.Hasty, "Dead on Arrival"), (.Once(.Falls, 7), "Two Lives Left"), (.Ever(.Clean, 1), "No Measurements Taken"), (.Ever(.Swift, 1), "Cut Short"), (.Ever(.Prone, 1), "Lying Down on the Job")
+            (.Midnight, "The Stroke of Twelve"), (.Named, "An Old Acquaintance"), (.Reading, "Light Reading"), (.Ever(.Danced, 1), "Danse Macabre")
+        ]
+    }
+}
+priv fn more(mut all: Vec<(Goal, str)>, move list: Vec<(Goal, str)>) { for x in move list { all.push(move x) } }
+priv fn Weapon.mastery(w: Weapon) -> str {
+    match w {
+        .Fang => "Long in the Tooth"
+        .Stake => "Straight to the Heart"
+        .Reaper => "Harvest Festival"
+        .Pyre => "Keeper of the Flame"
+        .Rime => "Cold Hands"
+        .Storm => "Lightning Strikes Twice"
+        .Skulls => "Heads Will Roll"
+        .Ravens => "Nevermore"
+        .Ray => "Seeing Red"
+        .Bell => "For Whom It Tolls"
+        .Miasma => "Something in the Air"
+        .Graves => "Ground Floor, Going Down"
+    }
+}
+priv fn Gift.mastery(g: Gift) -> str {
+    match g {
+        .Might => "Blacker Than Black"
+        .Frenzy => "No Time to Lose"
+        .Twins => "Seeing Double"
+        .Swell => "Full Moon"
+        .Splinter => "Bone Appetit"
+        .Ricochet => "Round the Corner"
+        .Volatile => "Short Fuse"
+        .Thirst => "One for the Road"
+        .Cruelty => "Nothing Personal"
+        .Eye => "Eagle Eyed"
+        .Heart => "Heart of Iron"
+        .Stride => "These Boots Were Made"
+        .Lodestone => "Magnetic North"
+        .Catalyst => "Chemistry Teacher"
+    }
+}
+
+/// All of them, chapter after chapter.
+pub fn feats() -> Vec<Feat> {
+    let all: Vec<Feat> = []
+    for chapter in Chapter.values() { for (goal, title) in move chapter.list() { all.push(Feat { chapter, goal, title: move title, key: goal.key() }) } }
+    all
+}
+
+priv fn Goal.key(g: Goal) -> str {
+    match g {
+        .Ever(d, n) => "ever-${d.name()}-$n"
+        .Once(d, n) => "once-${d.name()}-$n"
+        .Slay(k, n) => "slay-${k.name()}-$n"
+        .Full(.Weapon(w)) => "arm-${w.name()}"
+        .Full(.Gift(x)) => "gift-${x.name()}"
+        .Bound(b) => "bond-${b.name()}"
+        .Awake(n) => "awake-$n"
+        .Bonds(n) => "bonds-$n"
+        .Laden => "laden"
+        .Few(n) => "few-$n"
+        .Spotless => "spotless"
+        .Company(n) => "company-$n"
+        .Thrones(n) => "thrones-$n"
+        .Hasty => "hasty"
+        .Midnight => "midnight"
+        .Named => "named"
+        .Reading => "reading"
+        .AllWeapons => "all-weapons"
+        .AllGifts => "all-gifts"
+        .AllBonds => "all-bonds"
+    }
+}
+
+/// 1234567 as 1 234 567.
+pub fn grouped(n: i64) -> str {
+    let text = "$n"
+    let out = ""
+    for i in 0..text.len() {
+        if i > 0 && (text.len() - i) % 3 == 0 { out.push(" ") }
+        out.push(text[i..i + 1])
+    }
+    out
+}
+priv fn some(n: u64, one: str, more: str) -> str { if n == 1 { one.clone() } else { "${grouped(n.to_i64())} $more" } }
+priv fn span(seconds: u64) -> str { if seconds >= 3600 { some(seconds / 3600, "one hour", "hours") } else { some(seconds / 60, "one minute", "minutes") } }
+
+/// What there is to do.
+pub fn Goal.does(g: Goal) -> str {
+    match g {
+        .Ever(d, n) => d.asks(n)
+        .Once(d, n) => match d {
+            .FacedDigger => Kind.Digger.faces(n)
+            .FacedChoir => Kind.Choir.faces(n)
+            .FacedCountess => Kind.Countess.faces(n)
+            .Still | .Far | .Haul => d.asks(n)
+            .Time => "Hold out for ${span(n)}."
+            .Unhurt => "Go ${span(n)} without a wound."
+            .Blow => "Deal ${grouped(n.to_i64())} damage with a single blow."
+            _ => d.asks(n).replace(".", " in one night.")
+        }
+        .Slay(k, n) => if k.breed().boss { if n == 1 { "Be there when ${k.called()} falls." } else { "Be there ${grouped(n.to_i64())} times when ${k.called()} falls." } } else { "Slay ${grouped(n.to_i64())} ${k.called()}." }
+        .Full(t) => match t {
+            .Weapon(w) => "Awaken ${w.title()} at level $MAX_LEVEL."
+            .Gift(x) => "Take ${x.title()} to level $MAX_LEVEL."
+        }
+        .Bound(b) => {
+            let (one, other) = b.halves()
+            "${one.title()} and ${other.title()}, both at level $BOND_LEVEL."
+        }
+        .Awake(n) => "Awaken $n weapons in one night."
+        .Bonds(n) => "Have $n bonds awake in one night."
+        .Laden => "Carry $SLOTS weapons and $SLOTS abilities."
+        .Few(n) => "Hold out for ${span(FEW_FOR)} with no more than $n weapons."
+        .Spotless => "See the sun rise without having fallen."
+        .Company(n) => "Be out there with ${some(n, "one other hunter", "other hunters")}."
+        .Thrones(n) => "Be there when ${if n == 2 { "two" } else { "all three" }} bosses fall in one night."
+        .Hasty => "Fall before your first minute is over."
+        .Midnight => "Be out there in the first hour after midnight, by your own clock."
+        .Named => "Hunt under a name that the dead have long known."
+        .Reading => "Open this book while a boss is out there looking for you."
+        .AllWeapons => "Awaken every weapon at least once."
+        .AllGifts => "Take every ability to level $MAX_LEVEL at least once."
+        .AllBonds => "Awaken every bond at least once."
+    }
+}
+priv fn Deed.asks(d: Deed, n: u64) -> str {
+    match d {
+        .Slain => "Slay ${some(n, "one of the dead", "of the dead")}."
+        .Elites => "Slay ${some(n, "one of the glowing dead", "of the glowing dead")}."
+        .Time => "Spend ${span(n)} in the graveyard."
+        .Unhurt => "Go ${span(n)} without a wound."
+        .Levels => "Rise ${some(n, "one level", "levels")}."
+        .Damage => "Deal ${grouped(n.to_i64())} damage."
+        .Blow => "Deal ${grouped(n.to_i64())} damage with a single blow."
+        .Falls => "Fall ${some(n, "for the first time", "times")}."
+        .Raised => "Help ${some(n, "a fallen friend", "fallen friends")} up."
+        .Coffins => "Open ${some(n, "a coffin", "coffins")}."
+        .Hearts => "Drink ${some(n, "a bottled heart", "bottled hearts")}."
+        .Magnets => "Pick up ${some(n, "a magnet", "magnets")}."
+        .Moonstones => "Pick up ${some(n, "a moonstone", "moonstones")}."
+        .Steam => "Make fire and frost meet ${some(n, "once", "times")}."
+        .Bursts => "Make fire and venom meet ${some(n, "once", "times")}."
+        .Shatters => "Shatter ${some(n, "one of the frozen", "of the frozen")}."
+        .Dawns => "See the sun rise ${some(n, "after at least five minutes out there", "times")}."
+        .FacedDigger => Kind.Digger.faces(n)
+        .FacedChoir => Kind.Choir.faces(n)
+        .FacedCountess => Kind.Countess.faces(n)
+        .Still => "Stand still for ${span(n)} while the night goes on."
+        .Far => "Get ${grouped(n.to_i64())} graves away from where you began."
+        .Late => "Slay ${some(n, "one of the dead", "of the dead")} when you have already fallen."
+        .Brink => "Drink ${some(n, "a bottled heart", "bottled hearts")} with next to no life left."
+        .Haul => "Call ${grouped(n.to_i64())} drops of blood with a single magnet."
+        .Swift => "Bring ${some(n, "a boss", "bosses")} down within ${SOON.to_u64()} seconds of its coming."
+        .Clean => "Bring ${some(n, "a boss", "bosses")} down without a wound since it came."
+        .Prone => "Be there when ${some(n, "a boss falls", "bosses fall")}, lying on the ground yourself."
+        .Danced => "Dance at least $ADMIRED of the $FIGURES figures with the dead."
+    }
+}
+priv fn Kind.faces(k: Kind, part: u64) -> str { if part <= 1 { "Be there when ${k.called()} comes." } else { "Bring ${k.called()} down to ${100 - part}% life." } }
+/// Many of them, or the one there is.
+priv fn Kind.called(k: Kind) -> str {
+    match k {
+        .Digger => "the Grave Digger"
+        .Choir => "the Choir"
+        .Countess => "the Countess"
+        .Shambler | .Bride | .Runner | .Crawler | .Spitter | .Bloater | .Knight | .Wraith | .Howler | .Brute => "${k.title()}s"
+    }
+}
+
+// ---- what is not told ----
+
+/// Which boss it is about, if it is about one.
+pub fn Goal.boss(g: Goal) -> Option<Kind> {
+    match g {
+        .Slay(k, _) => if k.breed().boss { .Some(k) } else { .None }
+        .Once(d, _) => match d {
+            .FacedDigger => .Some(.Digger)
+            .FacedChoir => .Some(.Choir)
+            .FacedCountess => .Some(.Countess)
+            _ => .None
+        }
+        _ => .None
+    }
+}
+/// Has this one been there when that boss came? Until then the book only hints at it.
+pub fn Record.met(r: Record, k: Kind) -> bool {
+    let .Some(d) = k.faced() else { return true }
+    r.most[d.place()] > 0 || r.total[k.place()] > 0
+}
+/// Is it about a boss that this one has not seen yet?
+pub fn Feat.dark(f: Feat, r: Record) -> bool {
+    let .Some(k) = f.goal.boss() else { return false }
+    !r.has(f.key) && !r.met(k)
+}
+/// Is it a secret that has not been found?
+pub fn Feat.hidden(f: Feat, r: Record) -> bool { f.chapter is .Secrets && !r.has(f.key) }
+
+/// What the book says below the title: what is asked for, a riddle, or a hint at who waits further into the night.
+pub fn Feat.says(f: Feat, r: Record) -> str { if f.hidden(r) { f.goal.riddle() } else if f.dark(r) { f.goal.omen() } else { f.goal.does() } }
+
+priv fn Goal.omen(g: Goal) -> str {
+    match g {
+        .Once(d, 1) => match d {
+            .FacedDigger => "Five minutes into the night somebody puts a spade to the ground. The hole is about your size."
+            .FacedChoir => "Ten minutes in, the ground begins to sing. Hold out and hear it."
+            .FacedCountess => "Fifteen minutes in, the moon turns red and she comes down from it. Behind her lies the morning."
+            _ => g.does()
+        }
+        .Slay(k, 1) => match k {
+            .Digger => "Whoever digs there must have a grave of his own."
+            .Choir => "Every song ends. This one needs help."
+            .Countess => "Slay her, and the sun will rise."
+            _ => g.does()
+        }
+        _ => match g.boss() ?? .Digger {
+            .Digger => "First find out who digs."
+            .Choir => "First find out who sings."
+            .Countess => "First find out who waits."
+            _ => g.does()
+        }
+    }
+}
+/// Something to guess at. It gives away as much as one needs to look in the right place, and not a word more.
+pub fn Goal.riddle(g: Goal) -> str {
+    match g {
+        .Once(d, _) => match d {
+            .Still => "The angels never move. Try it their way."
+            .Far => "Nobody has ever found the end of this graveyard."
+            .Haul => "Let it lie. Let all of it lie. Then call."
+            .Falls => "Ask a cat how many it has used up."
+            _ => ""
+        }
+        .Ever(d, _) => match d {
+            .Late => "Going down is no excuse to stop."
+            .Brink => "It tastes best when there is nothing left to lose."
+            .Clean => "The tailor of shrouds went home without your size."
+            .Swift => "They love a long entrance. Do not let them have it."
+            .Prone => "Some victories are best enjoyed from below."
+            .Danced => "Once in a while they want something else from you than your blood."
+            _ => ""
+        }
+        .Hasty => "Some are in more of a hurry than the dead."
+        .Midnight => "It is dark in here. It should be dark out there, too."
+        .Named => "Who are you, really? The dead have a guess or two."
+        .Reading => "There is a time to read, and a time when nobody would."
+        _ => ""
+    }
+}
+
+// ---- how far somebody is ----
+
+/// What one browser remembers of its hunter. Each list has a place for every number of a tally.
+pub struct Record {
+    /// All nights together.
+    total: Vec<u64>
+    /// The most in any one night.
+    most: Vec<u64>
+    /// What this night's hunter had when last heard of: already in `total`.
+    seen: Vec<u64>
+    /// The keys of what is achieved.
+    won: Vec<str>
+}
+pub fn Record.new() -> Record { Record { total: Vec.filled(tallied(), 0), most: Vec.filled(tallied(), 0), seen: Vec.filled(tallied(), 0), won: [] } }
+
+/// Takes in a new tally. True: this is another hunter than last time. A tally only grows, and the first of every hunter is all zeros, so
+/// a smaller number says so; after a reload the same one goes on, and nothing counts twice.
+pub fn Record.hear(mut r: Record, tally: [u64]) -> bool {
+    if tally.len() != r.total.len() { return false }
+    let other = false
+    for i in 0..tally.len() { if tally[i] < r.seen[i] { other = true } }
+    for i in 0..tally.len() {
+        r.total[i] += tally[i] - if other { 0 } else { r.seen[i] }
+        r.most[i] = std.num.max(r.most[i], tally[i])
+        r.seen[i] = tally[i]
+    }
+    other
+}
+
+/// Another page of the same browser has written this meanwhile.
+pub fn Record.join(mut r: Record, o: Record) {
+    for i in 0..r.total.len() {
+        r.total[i] = std.num.max(r.total[i], o.total[i])
+        r.most[i] = std.num.max(r.most[i], o.most[i])
+    }
+    for key in o.won { if !r.has(key) { r.won.push(key.clone()) } }
+}
+
+pub fn Record.has(r: Record, key: str) -> bool { r.won.any { k => k == key } }
+
+/// How much there is and how much it takes.
+pub fn Goal.way(g: Goal, r: Record, b: Build, at: Around) -> (u64, u64) {
+    let full = b.weapons.count { n => n >= MAX_LEVEL }
+    match g {
+        .Ever(d, n) => (r.total[d.place()], n)
+        .Once(d, n) => (r.most[d.place()], n)
+        .Slay(k, n) => (r.total[k.place()], n)
+        .Full(t) => (if b.level(t) >= MAX_LEVEL { 1 } else { 0 }, 1)
+        .Bound(x) => (if b.bound(x) { 1 } else { 0 }, 1)
+        .Awake(n) => (full, n)
+        .Bonds(n) => (Bond.values().count { x => b.bound(x) }, n)
+        .Laden => (b.weapons.count { n => n > 0 } + b.gifts.count { n => n > 0 }, SLOTS * 2)
+        .Few(n) => {
+            let owned = b.weapons.count { x => x > 0 }
+            (if owned > 0 && owned <= n { r.seen[Deed.Time.place()] } else { 0 }, FEW_FOR)
+        }
+        .Spotless => (if r.seen[Deed.Dawns.place()] > 0 && r.seen[Deed.Falls.place()] == 0 { 1 } else { 0 }, 1)
+        .Company(n) => (at.others, n)
+        .Thrones(n) => (Kind.values().count { k => k.breed().boss && r.seen[k.place()] > 0 }, n)
+        .Hasty => (if r.seen[Deed.Falls.place()] > 0 && r.seen[Deed.Time.place()] < 60 { 1 } else { 0 }, 1)
+        // A minute out there, so that it is a night and not a glance at the clock.
+        .Midnight => (if at.hour == 0 && r.seen[Deed.Time.place()] >= 60 { 1 } else { 0 }, 1)
+        .Named => (if r.seen[Deed.Time.place()] > 0 && (KNOWN.any { n => n == at.name.trim().lower() }) { 1 } else { 0 }, 1)
+        .Reading => (if at.reading { 1 } else { 0 }, 1)
+        .AllWeapons => (r.won.count { k => k.starts_with("arm-") }, Weapon.count())
+        .AllGifts => (r.won.count { k => k.starts_with("gift-") }, Gift.count())
+        .AllBonds => (r.won.count { k => k.starts_with("bond-") }, Bond.count())
+    }
+}
+/// How far one is, as it is written.
+pub fn Goal.measure(g: Goal, have: u64, need: u64) -> str {
+    match g {
+        .Once(.FacedDigger, _) | .Once(.FacedChoir, _) | .Once(.FacedCountess, _) => "$have/$need%"
+        .Ever(.Time, _) | .Once(.Time, _) | .Once(.Unhurt, _) => if need >= 3600 { "${have / 3600} h ${have / 60 % 60} min / ${need / 3600} h" } else { "${have / 60}/${need / 60} min" }
+        _ => "${grouped(have.to_i64())}/${grouped(need.to_i64())}"
+    }
+}
+/// Is it something that adds up from night to night, so that it is worth showing how far one is?
+pub fn Goal.grows(g: Goal) -> bool {
+    match g {
+        .Ever(_, n) | .Once(_, n) | .Slay(_, n) => n > 1
+        .AllWeapons | .AllGifts | .AllBonds => true
+        _ => false
+    }
+}
+
+/// The way to a boss that one has not seen yet is the time one has held out so far, and the time at which it comes.
+pub fn Feat.road(f: Feat, r: Record) -> Option<(u64, u64)> {
+    if !f.dark(r) || !(f.goal is .Once(_, 1)) { return .None }
+    let hour = (f.goal.boss() ?? .Digger).hour().to_u64()
+    .Some((std.num.min(r.most[Deed.Time.place()], hour), hour))
+}
+
+/// Looks through all of them and gives the places of those that have just been achieved.
+pub fn Record.weigh(mut r: Record, all: [Feat], b: Build, at: Around) -> Vec<u64> {
+    let fresh: Vec<u64> = []
+    // Some ask for others of them, and those may stand further down: twice is enough.
+    for _ in 0..2 {
+        for i in 0..all.len() {
+            if r.has(all[i].key) { continue }
+            let (have, need) = all[i].goal.way(r, b, at)
+            if have < need { continue }
+            r.won.push(all[i].key.clone())
+            fresh.push(i)
+        }
+    }
+    fresh
+}
+
+/// As one line of text: `slain=total/most/seen` for every number, then the keys.
+pub fn Record.write(r: Record) -> str {
+    let out = ""
+    for i in 0..r.total.len() {
+        if r.total[i] == 0 && r.most[i] == 0 && r.seen[i] == 0 { continue }
+        let name = if i < Kind.count() { Kind.values()[i].name() } else { Deed.values()[i - Kind.count()].name() }
+        out.push("$name=${r.total[i]}/${r.most[i]}/${r.seen[i]} ")
+    }
+    for k in r.won { out.push("$k ") }
+    out
+}
+/// Reads it back. What it does not know it leaves out.
+pub fn Record.read(text: str) -> Record {
+    let r = Record.new()
+    for word in std.text.split(text, " ") {
+        let sides = std.text.split(word, "=")
+        if sides.len() == 1 && word.len() > 0 && !r.has(word) { r.won.push(word.clone()) }
+        if sides.len() != 2 { continue }
+        let place: Option<u64> = .None
+        for k in Kind.values() { if k.name() == sides[0] { place = .Some(k.place()) } }
+        for d in Deed.values() { if d.name() == sides[0] { place = .Some(d.place()) } }
+        let .Some(i) = place else { continue }
+        let numbers = std.text.split(sides[1], "/")
+        if numbers.len() != 3 { continue }
+        r.total[i] = std.num.parse_u64(numbers[0]) ?? 0
+        r.most[i] = std.num.parse_u64(numbers[1]) ?? 0
+        r.seen[i] = std.num.parse_u64(numbers[2]) ?? 0
+    }
+    r
+}

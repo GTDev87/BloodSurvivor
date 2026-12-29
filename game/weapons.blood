@@ -1,0 +1,84 @@
+/// What every weapon does by itself, and what each level adds: damage, distance, number, haste. The traits come on top (traits.blood).
+namespace game
+
+@derive(Copy)
+pub struct Spec {
+    /// Of one hit; of one tick for what goes on burning.
+    damage: f64
+    /// How far it strikes, in pixels: the flight of a dagger, the sweep of the scythe, the ring of the bell, the hunt of the ravens.
+    reach: f64
+    /// Seconds between two attacks.
+    rest: f64
+    count: i64
+    /// Radius of the thing itself: a dagger, a pool of fire, a burst.
+    size: f64
+    speed: f64 = 0.0
+    /// Seconds it stays.
+    life: f64 = 0.0
+    /// How many more it goes through after the first; for the ravens, how many more they strike in one hunt.
+    pierce: i64 = 0
+    /// How much a hit passes on: marks, leaps, splinters. 1 is a full hit.
+    proc: f64
+}
+
+/// What one level adds. `faster` is a share of the first rest.
+@derive(Copy)
+pub struct Gain { damage: f64 = 0.0, reach: f64 = 0.0, count: i64 = 0, faster: f64 = 0.0, size: f64 = 0.0, life: f64 = 0.0, pierce: i64 = 0 }
+
+priv fn Weapon.first(w: Weapon) -> Spec {
+    match w {
+        .Fang => Spec { damage: 10.0, reach: 170.0, rest: 0.95, count: 1, size: 4.0, speed: 230.0, proc: 0.8 }
+        .Stake => Spec { damage: 30.0, reach: 230.0, rest: 1.6, count: 1, size: 6.0, speed: 310.0, pierce: 2, proc: 1.0 }
+        .Reaper => Spec { damage: 22.0, reach: 52.0, rest: 1.25, count: 1, size: 0.0, life: 0.22, proc: 0.5 }
+        .Pyre => Spec { damage: 4.4, reach: 95.0, rest: 2.9, count: 1, size: 20.0, speed: 130.0, life: 3.0, proc: 0.15 }
+        .Rime => Spec { damage: 10.0, reach: 84.0, rest: 2.1, count: 6, size: 4.0, speed: 190.0, pierce: 1, proc: 0.5 }
+        .Storm => Spec { damage: 20.0, reach: 130.0, rest: 1.5, count: 1, size: 14.0, proc: 0.8 }
+        .Skulls => Spec { damage: 15.0, reach: 46.0, rest: 0.2, count: 2, size: 7.0, speed: 2.9, proc: 0.35 }
+        .Ravens => Spec { damage: 21.0, reach: 140.0, rest: 0.55, count: 1, size: 7.0, speed: 200.0, pierce: 1, proc: 1.0 }
+        .Ray => Spec { damage: 6.5, reach: 140.0, rest: 2.6, count: 1, size: 5.0, life: 0.5, proc: 0.15 }
+        .Bell => Spec { damage: 13.0, reach: 72.0, rest: 2.8, count: 1, size: 0.0, speed: 180.0, proc: 0.35 }
+        .Miasma => Spec { damage: 4.4, reach: 42.0, rest: 0.4, count: 1, size: 0.0, proc: 0.12 }
+        .Graves => Spec { damage: 25.0, reach: 70.0, rest: 1.8, count: 1, size: 27.0, life: 14.0, proc: 0.5 }
+    }
+}
+
+/// Level 2, 3, 4 ... 10.
+priv fn Weapon.gains(w: Weapon) -> [Gain; 9] {
+    match w {
+        .Fang => [Gain { count: 1 }, Gain { damage: 6.0, reach: 20.0 }, Gain { faster: 0.15 }, Gain { count: 1 }, Gain { damage: 6.0, pierce: 1 }, Gain { reach: 60.0, damage: 4.0 }, Gain { count: 1, faster: 0.1 }, Gain { damage: 7.0 }, Gain { count: 2, faster: 0.1 }]
+        .Stake => [Gain { damage: 12.0 }, Gain { reach: 70.0, pierce: 1 }, Gain { faster: 0.15 }, Gain { count: 1 }, Gain { damage: 18.0 }, Gain { reach: 60.0, pierce: 2 }, Gain { faster: 0.12, damage: 8.0 }, Gain { count: 1 }, Gain { damage: 26.0, pierce: 3 }]
+        .Reaper => [Gain { damage: 8.0 }, Gain { reach: 8.0 }, Gain { count: 1 }, Gain { damage: 11.0 }, Gain { faster: 0.15 }, Gain { reach: 10.0, damage: 5.0 }, Gain { count: 1 }, Gain { damage: 12.0, faster: 0.1 }, Gain { reach: 14.0, damage: 10.0 }]
+        .Pyre => [Gain { damage: 1.7 }, Gain { count: 1 }, Gain { reach: 25.0, size: 4.0 }, Gain { damage: 2.2, life: 0.7 }, Gain { count: 1 }, Gain { size: 5.0, faster: 0.15 }, Gain { damage: 2.6, reach: 25.0 }, Gain { count: 1 }, Gain { damage: 2.8, size: 4.0, life: 0.8 }]
+        .Rime => [Gain { count: 2 }, Gain { damage: 5.0 }, Gain { reach: 22.0 }, Gain { count: 2, faster: 0.1 }, Gain { damage: 5.5 }, Gain { count: 3, pierce: 1 }, Gain { reach: 28.0, faster: 0.1 }, Gain { damage: 8.0 }, Gain { count: 4, faster: 0.12 }]
+        .Storm => [Gain { count: 1 }, Gain { damage: 9.0 }, Gain { reach: 40.0, size: 3.0 }, Gain { count: 1 }, Gain { faster: 0.15 }, Gain { damage: 13.0 }, Gain { count: 1, reach: 40.0 }, Gain { faster: 0.12, size: 4.0 }, Gain { count: 1, damage: 16.0 }]
+        .Skulls => [Gain { damage: 5.5 }, Gain { count: 1 }, Gain { reach: 6.0 }, Gain { damage: 6.5 }, Gain { count: 1 }, Gain { damage: 5.5, reach: 5.0 }, Gain { count: 1 }, Gain { damage: 7.0, size: 1.5 }, Gain { count: 1, reach: 5.0 }]
+        .Ravens => [Gain { damage: 8.0 }, Gain { count: 1 }, Gain { reach: 40.0, pierce: 1 }, Gain { faster: 0.2, pierce: 1 }, Gain { count: 1 }, Gain { damage: 13.0, pierce: 1 }, Gain { reach: 50.0, faster: 0.15, pierce: 2 }, Gain { count: 1 }, Gain { damage: 17.0, count: 1 }]
+        .Ray => [Gain { damage: 2.5 }, Gain { reach: 40.0 }, Gain { faster: 0.12, life: 0.1 }, Gain { damage: 3.0, size: 1.5 }, Gain { reach: 50.0 }, Gain { life: 0.2, faster: 0.1 }, Gain { damage: 4.0 }, Gain { size: 2.0, reach: 40.0 }, Gain { damage: 5.0, faster: 0.12 }]
+        .Bell => [Gain { damage: 6.0 }, Gain { reach: 14.0 }, Gain { faster: 0.12 }, Gain { damage: 7.0 }, Gain { reach: 16.0 }, Gain { faster: 0.12 }, Gain { damage: 9.0 }, Gain { reach: 18.0 }, Gain { damage: 9.0, faster: 0.12 }]
+        .Miasma => [Gain { damage: 1.2 }, Gain { reach: 6.0 }, Gain { damage: 1.4 }, Gain { faster: 0.12 }, Gain { reach: 8.0 }, Gain { damage: 2.0 }, Gain { faster: 0.12 }, Gain { reach: 9.0 }, Gain { damage: 3.4 }]
+        .Graves => [Gain { damage: 9.0 }, Gain { size: 5.0 }, Gain { count: 1 }, Gain { damage: 13.0 }, Gain { reach: 30.0, faster: 0.12 }, Gain { count: 1 }, Gain { size: 6.0, damage: 12.0 }, Gain { faster: 0.15 }, Gain { count: 1, damage: 21.0 }]
+    }
+}
+
+/// What the step to this level adds, 2 to 10.
+pub fn Weapon.gain(w: Weapon, level: i64) -> Gain { w.gains()[(std.num.clamp(level, 2, MAX_LEVEL) - 2).to_u64()] }
+
+pub fn Weapon.spec(w: Weapon, level: i64) -> Spec {
+    let s = w.first()
+    let first_rest = s.rest
+    let gains = w.gains()
+    for i in 0..(std.num.clamp(level, 1, MAX_LEVEL) - 1).to_u64() {
+        let g = gains[i]
+        s.damage += g.damage
+        s.reach += g.reach
+        s.count += g.count
+        s.rest -= first_rest * g.faster
+        s.size += g.size
+        s.life += g.life
+        s.pierce += g.pierce
+    }
+    s
+}
+
+/// Flies and can go through or bounce. The others turn these gifts into plain strength.
+pub fn Weapon.flies(w: Weapon) -> bool { w is .Fang | .Stake | .Rime }

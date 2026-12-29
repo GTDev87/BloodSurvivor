@@ -1,0 +1,122 @@
+/// What the dead leave behind.
+namespace game
+
+/// Blood, and now and then something better.
+pub fn World.spill(mut w: World, f: Foe) {
+    let worth = f.kind.breed().blood.to_f64() * if f.elite { 6.0 } else { 1.0 }
+    if f.boss {
+        w.put(.Chest, f.x, f.y, 0.0)
+        for j in 0..12 {
+            let a = std.f64.TAU * j.to_f64() / 12.0
+            w.put(.Gem, f.x + std.f64.cos(a) * 26.0, f.y + std.f64.sin(a) * 20.0, worth / 12.0)
+        }
+        return
+    }
+    w.put(.Gem, f.x, f.y, worth)
+    if f.elite { w.put(.Chest, f.x + 8.0, f.y, 0.0) }
+    let luck = w.dice.next()
+    if luck < 0.0065 { w.put(.Heart, f.x - 6.0, f.y, 0.0) } else if luck < 0.0080 { w.put(.Magnet, f.x - 6.0, f.y, 0.0) } else if luck < 0.0086 { w.put(.Moonstone, f.x - 6.0, f.y, 0.0) }
+}
+
+pub fn World.put(mut w: World, kind: Loot, x: f64, y: f64, worth: f64) {
+    let many = w.finds.len()
+    let (px, py) = clear_of(x, y, 4.0)
+    if kind is .Gem && many > 220 * std.num.max(w.present(), 1) {
+        // Too much blood on the ground: some that has long been left behind dries up there and is found again here.
+        for _ in 0..8 {
+            let k = w.dice.below(many)
+            if !(w.finds[k].kind is .Gem) || w.finds[k].gone || w.finds[k].to != 0 { continue }
+            // Nobody may see it vanish, unless there is far too much of it.
+            if (w.finds[k].age < 20.0 || w.seen(w.finds[k].x, w.finds[k].y)) && many < 500 * std.num.max(w.present(), 1) { continue }
+            // A new number, so that no page sees it fly across the ground.
+            w.finds[k].id = w.id()
+            w.finds[k].worth += worth
+            w.finds[k].x = px
+            w.finds[k].y = py
+            w.finds[k].age = 0.0
+            return
+        }
+    }
+    w.finds.push(Find { id: w.id(), kind, x: px, y: py, worth })
+}
+
+pub fn World.move_finds(mut w: World) {
+    for i in 0..w.finds.len() {
+        if w.finds[i].gone { continue }
+        w.finds[i].age += STEP
+        if w.finds[i].to == 0 {
+            if (i + w.ticks) % 3 != 0 { continue }
+            for h in 0..w.heroes.len() {
+                if !w.heroes[h].standing() { continue }
+                let dx = w.heroes[h].x - w.finds[i].x
+                let dy = w.heroes[h].y - w.finds[i].y
+                let r = 30.0 * w.heroes[h].traits.reach
+                if dx * dx + dy * dy < r * r {
+                    w.finds[i].to = h + 1
+                    w.finds[i].pull = -60.0
+                    break
+                }
+            }
+            continue
+        }
+        let h = w.finds[i].to - 1
+        if !w.heroes[h].standing() {
+            w.finds[i].to = 0
+            continue
+        }
+        // It shies back first, then comes faster and faster.
+        w.finds[i].pull += 16.0
+        let dx = w.heroes[h].x - w.finds[i].x
+        let dy = w.heroes[h].y - w.finds[i].y
+        let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+        let by = w.finds[i].pull * STEP
+        if d < 7.0 + std.f64.max(by, 0.0) {
+            w.finds[i].gone = true
+            let f = w.finds[i]
+            w.take(h, f)
+            continue
+        }
+        w.finds[i].x += dx / d * by
+        w.finds[i].y += dy / d * by
+    }
+}
+
+pub fn World.take(mut w: World, h: u64, f: Find) {
+    let (x, y) = (w.heroes[h].x, w.heroes[h].y)
+    match f.kind {
+        .Gem => ()
+        .Heart => w.count_heart(h)
+        .Magnet => w.count(h, .Magnets)
+        .Moonstone => w.count(h, .Moonstones)
+        .Chest => w.count(h, .Coffins)
+    }
+    match f.kind {
+        .Gem => w.feed(h, f.worth)
+        .Heart => for k in 0..w.heroes.len() {
+            if w.heroes[k].standing() && std.f64.hypot(w.heroes[k].x - x, w.heroes[k].y - y) < 200.0 { w.heal(k, 30.0) }
+        }
+        .Magnet => {
+            let called: u64 = 0
+            for k in 0..w.finds.len() {
+                if w.finds[k].kind is .Gem && w.finds[k].to == 0 && std.f64.hypot(w.finds[k].x - x, w.finds[k].y - y) < 900.0 {
+                    w.finds[k].to = h + 1
+                    w.finds[k].pull = 60.0
+                    called += 1
+                }
+            }
+            w.count_most(h, .Haul, called)
+        }
+        .Moonstone => {
+            w.tell(.Blast, x, y, 360.0, 3.0)
+            for k in 0..w.foes.len() {
+                if w.foes[k].gone || std.f64.hypot(w.foes[k].x - x, w.foes[k].y - y) > 360.0 { continue }
+                if w.foes[k].boss {
+                    w.foes[k].life -= w.foes[k].most * 0.05
+                    if w.foes[k].life <= 0.0 { w.die(k, h, .Bell, 9) }
+                } else { w.die(k, h, .Bell, 9) }
+            }
+        }
+        .Chest => w.open_chest(h)
+    }
+    if !(f.kind is .Chest) { w.tell(.Pick, x, y, h.to_f64(), f.kind.tag().to_f64()) }
+}

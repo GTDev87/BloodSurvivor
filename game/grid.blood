@@ -1,0 +1,115 @@
+/// Finds the foes near a place without looking at all of them. Filled once a step, after all have moved.
+namespace game
+
+priv const CELL: f64 = 32.0
+priv const BUCKETS: u64 = 4096
+
+pub struct Grid {
+    /// Where the foes of a bucket begin in `items`; the next bucket's beginning is their end.
+    start: Vec<u32>
+    items: Vec<u32>
+    bucket: Vec<u32>
+    /// The cell a foe is in: several cells share a bucket.
+    cx: Vec<i32>
+    cy: Vec<i32>
+    widest: f64
+}
+
+pub fn Grid.new() -> Grid { Grid { start: Vec.filled(BUCKETS + 1, 0), items: [], bucket: [], cx: [], cy: [], widest: 0.0 } }
+
+pub fn cell_of(v: f64) -> i32 { std.f64.floor(v / CELL).to_i32() }
+@overflow(wrap)
+pub fn bucket_of(cx: i32, cy: i32) -> u32 { (cx.to_u32() * 0x9e3779b1 ^ cy.to_u32() * 0x85ebca77) >> 20 }
+
+pub fn Grid.fill(mut g: Grid, foes: Vec<Foe>) {
+    for b in 0..=BUCKETS { g.start[b] = 0 }
+    g.bucket.clear()
+    g.cx.clear()
+    g.cy.clear()
+    g.items.clear()
+    g.widest = 0.0
+    for i in 0..foes.len() {
+        let cx = cell_of(foes[i].x)
+        let cy = cell_of(foes[i].y)
+        let b = bucket_of(cx, cy)
+        g.cx.push(cx)
+        g.cy.push(cy)
+        g.bucket.push(b)
+        g.items.push(0)
+        g.start[b.to_u64()] += 1
+        if foes[i].size > g.widest { g.widest = foes[i].size }
+    }
+    let sum: u32 = 0
+    for b in 0..=BUCKETS {
+        sum += g.start[b]
+        g.start[b] = sum
+    }
+    for i in 0..foes.len() {
+        let b = g.bucket[i].to_u64()
+        g.start[b] -= 1
+        g.items[g.start[b].to_u64()] = i.to_u32()
+    }
+}
+
+/// All living foes whose bodies touch this circle.
+pub fn Grid.near(g: Grid, foes: Vec<Foe>, x: f64, y: f64, r: f64, mut out: Vec<u32>) {
+    out.clear()
+    let pad = r + g.widest
+    let x1 = cell_of(x + pad)
+    let y1 = cell_of(y + pad)
+    let cy = cell_of(y - pad)
+    while cy <= y1 {
+        let cx = cell_of(x - pad)
+        while cx <= x1 {
+            let b = bucket_of(cx, cy).to_u64()
+            let end = g.start[b + 1].to_u64()
+            let k = g.start[b].to_u64()
+            while k < end {
+                let i = g.items[k].to_u64()
+                k += 1
+                if i >= g.cx.len() || g.cx[i] != cx || g.cy[i] != cy || foes[i].gone { continue }
+                let dx = foes[i].x - x
+                let dy = foes[i].y - y
+                let least = r + foes[i].size
+                if dx * dx + dy * dy < least * least { out.push(i.to_u32()) }
+            }
+            cx += 1
+        }
+        cy += 1
+    }
+}
+
+/// The nearest living foe within `r` that is not one of `not`, as its place in the list.
+pub fn Grid.nearest(g: Grid, foes: Vec<Foe>, x: f64, y: f64, r: f64, not: [u32; 6]) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_d = r * r
+    let y1 = cell_of(y + r)
+    let x1 = cell_of(x + r)
+    let cy = cell_of(y - r)
+    while cy <= y1 {
+        let cx = cell_of(x - r)
+        while cx <= x1 {
+            let b = bucket_of(cx, cy).to_u64()
+            let end = g.start[b + 1].to_u64()
+            let k = g.start[b].to_u64()
+            while k < end {
+                let i = g.items[k].to_u64()
+                k += 1
+                if i >= g.cx.len() || g.cx[i] != cx || g.cy[i] != cy || foes[i].gone { continue }
+                let dx = foes[i].x - x
+                let dy = foes[i].y - y
+                let d = dx * dx + dy * dy
+                if d < best_d && !met(not, foes[i].id) {
+                    best = .Some(i)
+                    best_d = d
+                }
+            }
+            cx += 1
+        }
+        cy += 1
+    }
+    best
+}
+
+pub fn met(list: [u32; 6], id: u32) -> bool { list[0] == id || list[1] == id || list[2] == id || list[3] == id || list[4] == id || list[5] == id }
+pub const NOBODY: [u32; 6] = [0, 0, 0, 0, 0, 0]

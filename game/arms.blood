@@ -1,0 +1,291 @@
+/// The attacks. Each weapon reads the whole pool of traits in its own way: one more soul is a dagger here, a ray there, a raven elsewhere.
+namespace game
+
+priv const HALF: f64 = std.f64.HALF_PI
+
+/// Damage of one hit. What cannot fly through, bounce or turn gets strength for it instead.
+pub fn World.power(mut w: World, i: u64, k: Weapon) -> f64 {
+    let t = w.heroes[i].traits
+    let harm = w.heroes[i].arms[k.tag()].spec.damage * t.might * w.dice.between(0.92, 1.08)
+    if k.flies() { harm } else { harm * (1.0 + 0.08 * t.pierce.to_f64() + 0.06 * t.bounce.to_f64() + 0.05 * t.homing) }
+}
+/// Size works on all distances a little, on rings and clouds in full (there it is multiplied by itself).
+pub fn far(spec: Spec, t: Traits) -> f64 { spec.reach * (1.0 + (t.size - 1.0) * 0.4) }
+
+pub fn World.attack(mut w: World, i: u64) {
+    let hurry = w.heroes[i].traits.haste * if w.heroes[i].quick > 0.0 { 1.5 } else { 1.0 }
+    for k in Weapon.values() {
+        let a = k.tag()
+        if w.heroes[i].build.weapons[a] == 0 || k is .Skulls | .Ravens | .Miasma { continue }
+        if w.heroes[i].arms[a].again > 0.0 {
+            w.heroes[i].arms[a].again -= STEP
+            if w.heroes[i].arms[a].again <= 0.0 { let _ = w.fire(i, k) }
+        }
+        w.heroes[i].arms[a].wait -= STEP * hurry
+        if w.heroes[i].arms[a].wait > 0.0 { continue }
+        if !w.fire(i, k) {
+            w.heroes[i].arms[a].wait = 0.1
+            continue
+        }
+        w.heroes[i].arms[a].wait += w.heroes[i].arms[a].spec.rest
+        w.heroes[i].arms[a].fired += 1
+        w.tell(.Fire, w.heroes[i].x, w.heroes[i].y, a.to_f64(), i.to_f64())
+        let twice = k is .Storm && w.heroes[i].build.weapons[a] == MAX_LEVEL
+        if twice || w.dice.chance(w.heroes[i].traits.echo) { w.heroes[i].arms[a].again = 0.2 }
+    }
+}
+
+/// One dagger, stake or splinter of ice.
+pub fn World.bolt(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, turn: f64, harm: f64) {
+    let spec = w.heroes[i].arms[k.tag()].spec
+    let t = w.heroes[i].traits
+    let speed = spec.speed * t.speed
+    w.shoot(Shot {
+        id: 0
+        form
+        by: i
+        weapon: k
+        x
+        y
+        vx: std.f64.cos(turn) * speed
+        vy: std.f64.sin(turn) * speed
+        turn
+        size: spec.size * (1.0 + (t.size - 1.0) * 0.6)
+        harm
+        proc: spec.proc
+        life: spec.reach / spec.speed * (1.0 + (t.lasting - 1.0) * 0.3)
+        pierce: spec.pierce + t.pierce
+        bounce: t.bounce
+    })
+}
+
+/// Where this hero's skulls are now.
+pub fn World.skulls(w: World, i: u64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for s in w.shots { if s.by == i && s.form is .Skull { out.push((s.x, s.y)) } }
+    out
+}
+/// `n` places of foes near the hero, chance decides which; none if nobody is there.
+pub fn World.victims(mut w: World, x: f64, y: f64, r: f64, n: i64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    w.grid.near(w.foes, x, y, r, mut w.found)
+    if w.found.len() == 0 { return out }
+    for _ in 0..n {
+        let f = w.found[w.dice.below(w.found.len())].to_u64()
+        out.push((w.foes[f].x, w.foes[f].y))
+    }
+    out
+}
+
+/// The way to the foe with the most life left, or `look` if there is none.
+pub fn World.strongest(mut w: World, x: f64, y: f64, r: f64, look: f64) -> f64 {
+    let most: f64 = 0.0
+    let aim = look
+    w.grid.near(w.foes, x, y, r, mut w.found)
+    for k in 0..w.found.len() {
+        let f = w.found[k].to_u64()
+        if w.foes[f].life > most {
+            most = w.foes[f].life
+            aim = std.f64.atan2(w.foes[f].y - y, w.foes[f].x - x)
+        }
+    }
+    aim
+}
+
+/// Attacks once. False: there is nothing to attack.
+pub fn World.fire(mut w: World, i: u64, k: Weapon) -> bool {
+    let spec = w.heroes[i].arms[k.tag()].spec
+    let t = w.heroes[i].traits
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    let last = w.heroes[i].build.weapons[k.tag()] == MAX_LEVEL
+    let look = std.f64.atan2(w.heroes[i].dy, w.heroes[i].dx)
+    let n = spec.count + t.more
+    let range = far(spec, t)
+    match k {
+        .Fang => {
+            let .Some(f) = w.grid.nearest(w.foes, x, y, spec.reach * t.speed, NOBODY) else { return false }
+            let aim = std.f64.atan2(w.foes[f].y - y, w.foes[f].x - x)
+            let storm = w.heroes[i].bound(.KnifeStorm) && w.heroes[i].arms[k.tag()].fired % 5 == 4
+            let all = if storm { 8 + n * 2 } else { n }
+            for j in 0..all {
+                let turn = if storm { aim + std.f64.TAU * j.to_f64() / all.to_f64() } else { aim + (j.to_f64() - (all - 1).to_f64() / 2.0) * 0.14 }
+                let harm = w.power(i, k)
+                w.bolt(i, .Fang, k, x, y, turn, harm)
+            }
+            if w.heroes[i].bound(.BoneHalo) {
+                for (sx, sy) in w.skulls(i) {
+                    let .Some(g) = w.grid.nearest(w.foes, sx, sy, spec.reach, NOBODY) else { continue }
+                    let turn = std.f64.atan2(w.foes[g].y - sy, w.foes[g].x - sx)
+                    let harm = w.power(i, k) * 0.7
+                    w.bolt(i, .Fang, k, sx, sy, turn, harm)
+                }
+            }
+        }
+        .Stake => for j in 0..n {
+            let harm = w.power(i, k)
+            w.bolt(i, .Stake, k, x, y, w.strongest(x, y, range, look) + (j.to_f64() - (n - 1).to_f64() / 2.0) * 0.2, harm)
+        }
+        .Reaper => return w.sweep(i, spec, t, look, n, last)
+        .Pyre => {
+            let places = w.victims(x, y, range, n)
+            if places.len() == 0 { return false }
+            for (tx, ty) in places {
+                let dx = tx + w.dice.between(-9.0, 9.0) - x
+                let dy = ty + w.dice.between(-9.0, 9.0) - y
+                let d = std.f64.max(std.f64.hypot(dx, dy), 1.0)
+                let speed = spec.speed * t.speed
+                let harm = w.power(i, k)
+                w.shoot(Shot { id: 0, form: .Flask, by: i, weapon: k, x, y, vx: dx / d * speed, vy: dy / d * speed, size: spec.size * t.size, reach: d, harm, proc: spec.proc, life: d / speed })
+            }
+        }
+        .Rime => {
+            let all = spec.count + t.more * 2
+            let from = w.dice.next() * std.f64.TAU
+            for j in 0..all {
+                let harm = w.power(i, k)
+                w.bolt(i, .Ice, k, x, y, from + std.f64.TAU * j.to_f64() / all.to_f64(), harm)
+            }
+        }
+        .Storm => {
+            let places = w.victims(x, y, range, n)
+            if places.len() == 0 { return false }
+            for (tx, ty) in places {
+                let harm = w.power(i, k)
+                w.lightning(i, tx, ty, spec.size * t.size, harm, spec.proc, 0)
+            }
+            if w.heroes[i].bound(.TeslaCrown) {
+                for (sx, sy) in w.skulls(i) {
+                    let .Some(f) = w.grid.nearest(w.foes, sx, sy, 80.0, NOBODY) else { continue }
+                    let harm = w.power(i, k) * 0.55
+                    w.tell(.Arc, sx, sy, w.foes[f].x, w.foes[f].y)
+                    let id = w.foes[f].id
+                    w.strike(Blow { foe: f, id, by: i, weapon: k, harm, proc: spec.proc * 0.6, x: sx, y: sy })
+                }
+            }
+        }
+        .Ray => {
+            let .Some(f) = w.grid.nearest(w.foes, x, y, range, NOBODY) else { return false }
+            let aim = std.f64.atan2(w.foes[f].y - y, w.foes[f].x - x)
+            // Awakened it is a cross.
+            let arms: i64 = if last { 4 } else { 1 }
+            for j in 0..n { for c in 0..arms {
+                let harm = w.power(i, k) * if c > 0 { 0.6 } else { 1.0 }
+                w.ray(i, x, y, aim + (j.to_f64() - (n - 1).to_f64() / 2.0) * 0.32 + c.to_f64() * HALF, range, spec.size * t.size, harm, spec.life * t.lasting, 0)
+            } }
+            if w.heroes[i].bound(.Gaze) {
+                for (sx, sy) in w.skulls(i) {
+                    let harm = w.power(i, k) * 0.5
+                    w.ray(i, sx, sy, std.f64.atan2(sy - y, sx - x), range * 0.7, spec.size * 0.6, harm, 0.3, 1)
+                }
+            }
+        }
+        .Bell => {
+            for j in 0..(1 + t.more) {
+                let harm = w.power(i, k) * if j > 0 { 0.6 } else { 1.0 }
+                w.ring(i, k, x, y, spec.reach * t.size, spec.speed, harm, spec.proc, -0.28 * j.to_f64(), 0)
+            }
+            if w.heroes[i].bound(.Quickening) { w.heroes[i].quick = 1.4 }
+            if w.heroes[i].bound(.WinterToll) {
+                for j in 0..8 {
+                    let harm = w.power(i, .Rime) * 0.7
+                    w.bolt(i, .Ice, .Rime, x, y, std.f64.TAU * j.to_f64() / 8.0, harm)
+                }
+            }
+        }
+        .Graves => {
+            let places = w.victims(x, y, range, n)
+            for j in 0..n.to_u64() {
+                let a = w.dice.next() * std.f64.TAU
+                let d = w.dice.between(18.0, range)
+                let (gx, gy) = if j < places.len() { places[j] } else { (x + std.f64.cos(a) * d, y + std.f64.sin(a) * d) }
+                let harm = w.power(i, k)
+                w.shoot(Shot { id: 0, form: .Grave, by: i, weapon: k, x: gx + w.dice.between(-6.0, 6.0), y: gy + w.dice.between(-6.0, 6.0), size: spec.size * t.size, harm, proc: spec.proc, life: spec.life * t.lasting, seat: if last { 2 } else { 0 } })
+            }
+        }
+        .Skulls | .Ravens | .Miasma => return false
+    }
+    true
+}
+
+/// The scythe: in front, then behind, then to the sides. Awakened it goes all around.
+pub fn World.sweep(mut w: World, i: u64, spec: Spec, t: Traits, facing: f64, n: i64, last: bool) -> bool {
+    let look = facing
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    let r = spec.reach * t.size * (1.0 + w.heroes[i].harvest)
+    w.grid.near(w.foes, x, y, r, mut w.found)
+    if w.found.len() == 0 { return false }
+    // The first sweep goes where the nearest foe stands.
+    if w.grid.nearest(w.foes, x, y, r + 12.0, NOBODY) is .Some(f) { look = std.f64.atan2(w.foes[f].y - y, w.foes[f].x - x) }
+    let sides: [f64; 4] = [0.0, std.f64.PI, HALF, -HALF]
+    let sweeps: i64 = if last { 1 } else { std.num.min(n, 4) }
+    let half = if last { std.f64.PI } else { 1.15 }
+    // More sweeps than there are sides make each one stronger.
+    let more = 1.0 + 0.35 * (n - sweeps).to_f64()
+    let reaped: i64 = 0
+    for s in 0..sweeps {
+        let a = look + sides[s.to_u64()]
+        w.tell(.Sweep, x, y, a, if last { -r } else { r })
+        for k in 0..w.found.len() {
+            let f = w.found[k].to_u64()
+            let off = std.f64.rem_euclid(std.f64.atan2(w.foes[f].y - y, w.foes[f].x - x) - a + std.f64.PI, std.f64.TAU) - std.f64.PI
+            if std.f64.abs(off) > half { continue }
+            reaped += 1
+            let harm = w.power(i, .Reaper) * more
+            let id = w.foes[f].id
+            w.strike(Blow { foe: f, id, by: i, weapon: .Reaper, harm, proc: spec.proc, x, y, push: 90.0 })
+        }
+        if w.heroes[i].bound(.ThousandCuts) {
+            for j in 0..3 {
+                let harm = w.power(i, .Fang) * 0.8
+                w.bolt(i, .Fang, .Fang, x, y, a + (j.to_f64() - 1.0) * 0.5, harm)
+            }
+        }
+    }
+    if w.heroes[i].bound(.CrimsonHarvest) {
+        w.heroes[i].harvest = std.f64.min(reaped.to_f64() * 0.03, 0.6)
+        w.heal(i, std.f64.min(reaped.to_f64() * 0.25, 4.0))
+    }
+    true
+}
+
+pub fn World.lightning(mut w: World, i: u64, x: f64, y: f64, r: f64, harm: f64, proc: f64, gen: u8) {
+    w.tell(.Bolt, x, y, r, 0.0)
+    w.around(i, .Storm, x, y, r, harm, proc, gen, 30.0)
+}
+/// The same blow to everything in a circle.
+pub fn World.around(mut w: World, i: u64, k: Weapon, x: f64, y: f64, r: f64, harm: f64, proc: f64, gen: u8, push: f64) {
+    w.grid.near(w.foes, x, y, r, mut w.found)
+    for n in 0..w.found.len() {
+        let f = w.found[n].to_u64()
+        let id = w.foes[f].id
+        w.strike(Blow { foe: f, id, by: i, weapon: k, harm, proc, gen, x, y, push })
+    }
+}
+pub fn World.ray(mut w: World, i: u64, x: f64, y: f64, turn: f64, length: f64, wide: f64, harm: f64, life: f64, gen: u8) {
+    w.shoot(Shot { id: 0, form: .Ray, by: i, weapon: .Ray, x, y, turn, size: wide, reach: length, harm, proc: w.heroes[i].arms[Weapon.Ray.tag()].spec.proc, life, gen })
+}
+pub fn World.ring(mut w: World, i: u64, k: Weapon, x: f64, y: f64, r: f64, speed: f64, harm: f64, proc: f64, age: f64, gen: u8) {
+    w.shoot(Shot { id: 0, form: .Ring, by: i, weapon: k, x, y, vx: speed, size: 0.0, reach: r, harm, proc, age, life: r / speed, gen })
+}
+
+/// Skulls, ravens and mist are always there: brings their number and strength in line with what the hero has learnt.
+pub fn World.gather(mut w: World, i: u64) {
+    let t = w.heroes[i].traits
+    for (k, form) in [(Weapon.Skulls, Form.Skull), (.Ravens, .Raven), (.Miasma, .Mist)] {
+        let level = w.heroes[i].build.weapons[k.tag()]
+        let spec = w.heroes[i].arms[k.tag()].spec
+        let want: i64 = if level == 0 { 0 } else if form is .Mist { 1 } else { spec.count + t.more }
+        // Awakened, a second ring of skulls turns against the first.
+        if form is .Skull && level == MAX_LEVEL { want *= 2 }
+        let have: i64 = 0
+        for s in 0..w.shots.len() {
+            if w.shots[s].by != i || w.shots[s].form != form || w.shots[s].gone { continue }
+            if have >= want { w.shots[s].gone = true }
+            have += 1
+        }
+        while have < want {
+            w.shoot(Shot { id: 0, form, by: i, weapon: k, x: w.heroes[i].x, y: w.heroes[i].y - 10.0, size: spec.size, harm: 0.0, proc: spec.proc, life: 1000000.0, seat: have, tick: 0.1 * have.to_f64() })
+            have += 1
+        }
+    }
+}

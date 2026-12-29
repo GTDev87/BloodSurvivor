@@ -1,0 +1,180 @@
+/// Who comes when. Each hero draws a crowd of their own, so more hunters means more dead, and nobody is left without.
+namespace game
+
+/// The strength of the dead at this minute. After the eighth it grows faster still, because by then a good build compounds.
+priv fn hard(m: f64) -> f64 {
+    let late = std.f64.max(m - 8.0, 0.0)
+    1.0 + 0.22 * m + 0.035 * m * m + 0.011 * m * m * m + 1.2 * late * late
+}
+/// The first minutes spare those who stand together, when nobody has a build to share yet: 1 at first, 0 from minute 6.5.
+priv fn tender(m: f64) -> f64 { 1.0 - std.f64.clamp((m - 1.5) / 5.0, 0.0, 1.0) }
+/// How many other hunters stand around here, as far as it counts.
+priv fn World.mates(w: World, x: f64, y: f64) -> f64 {
+    let together = w.heroes.count { h => h.standing() && h.armed() && std.f64.hypot(h.x - x, h.y - y) < 480.0 }
+    std.f64.min(std.num.max(together, 1).to_f64() - 1.0, 12.0)
+}
+/// How many want to be around each hero.
+priv fn crowd(m: f64) -> f64 { std.f64.min(14.0 + 13.0 * m + 0.35 * m * m, 280.0) }
+
+/// From this minute, with this weight.
+pub fn Kind.comes(k: Kind) -> (f64, f64) {
+    match k {
+        .Shambler => (0.0, 10.0)
+        .Bride => (0.8, 6.0)
+        .Runner => (1.8, 3.5)
+        .Crawler => (2.8, 3.5)
+        .Spitter => (3.8, 1.6)
+        .Bloater => (4.8, 2.4)
+        .Howler => (6.0, 0.7)
+        .Wraith => (6.8, 3.2)
+        .Knight => (8.0, 3.2)
+        .Brute => (9.2, 1.8)
+        .Digger | .Choir | .Countess => (0.0, 0.0)
+    }
+}
+
+pub fn World.pick_kind(mut w: World) -> Kind {
+    let m = w.clock / 60.0
+    let weights: Vec<f64> = []
+    for k in Kind.values() {
+        let (from, weight) = k.comes()
+        if weight == 0.0 { break }
+        // Every minute one kind is in fashion; the first ones slowly get fewer.
+        let fashion = (std.f64.floor(m).to_u64() * 3 + 1) % 10 == k.tag()
+        let old = if k is .Shambler | .Bride { 1.0 / (1.0 + m * 0.16) } else { 1.0 }
+        weights.push(if m < from { 0.0 } else { weight * old * if fashion { 3.5 } else { 1.0 } })
+    }
+    Kind.values()[w.dice.weighted(weights)]
+}
+
+pub fn World.spawn(mut w: World, kind: Kind, x: f64, y: f64, elite: bool) {
+    if w.foes.len() >= CROWD && !kind.breed().boss { return }
+    let b = kind.breed()
+    let m = w.clock / 60.0
+    // Where hunters stand together, they meet stronger dead.
+    let mates = w.mates(x, y) * (1.0 - tender(m))
+    let life = if b.boss {
+        // Alone a fight of a minute; every further hunter makes it longer.
+        b.life * std.f64.pow(std.num.max(w.standing(), 1).to_f64(), 0.85) * (1.0 + std.f64.max(m - 15.0, 0.0) * 0.1)
+    } else { b.life * hard(m) * (1.0 + 0.6 * std.f64.pow(mates, 0.7)) * if elite { 7.0 } else { 1.0 } * w.dice.between(0.85, 1.15) }
+    // Whoever is alone in the night has nobody to lift them up, and is spared a little. For those who are
+    // together the night does not wait while they read their cards, so the first minutes hit them less hard.
+    let mild = if w.standing() < 2 && w.present() < 2 { 0.85 } else { 1.0 - 0.4 * tender(m) }
+    let id = w.id()
+    w.foes.push(Foe {
+        id
+        kind
+        x
+        y
+        size: b.size * if elite { 1.4 } else { 1.0 }
+        life
+        most: life
+        speed: b.speed * w.dice.between(0.88, 1.12) * (1.0 + 0.012 * std.f64.min(m, 20.0))
+        harm: b.harm * (1.0 + 0.11 * m) * (1.0 + 0.07 * std.f64.min(mates, 5.0)) * if elite { 1.4 } else { 1.0 } * mild
+        armour: b.armour * (1.0 + 0.1 * m)
+        light: b.light * if elite { 0.3 } else { 1.0 }
+        elite
+        boss: b.boss
+        after: 0
+        act: w.dice.between(0.5, 2.5)
+    })
+}
+
+/// A place just outside this hero's view.
+pub fn World.edge(mut w: World, h: u64) -> (f64, f64) {
+    let a = w.dice.next() * std.f64.TAU
+    let far = w.dice.between(1.0, 1.14)
+    (w.heroes[h].x + std.f64.cos(a) * 345.0 * far, w.heroes[h].y + std.f64.sin(a) * 222.0 * far)
+}
+/// Would someone see it appear there?
+pub fn World.seen(w: World, x: f64, y: f64) -> bool {
+    for h in w.heroes {
+        if !h.standing() { continue }
+        let dx = (x - h.x) / 330.0
+        let dy = (y - h.y) / 210.0
+        if dx * dx + dy * dy < 1.0 { return true }
+    }
+    false
+}
+
+/// When a boss comes, in seconds of the night.
+pub fn Kind.hour(k: Kind) -> f64 {
+    match k {
+        .Digger => 300.0
+        .Choir => 600.0
+        .Countess => 900.0
+        _ => 0.0
+    }
+}
+
+/// Which of the three who own the night comes next.
+pub fn World.next_boss(w: World) -> Kind {
+    match w.bosses {
+        0 => .Digger
+        1 => .Choir
+        _ => .Countess
+    }
+}
+
+pub fn World.send_waves(mut w: World) {
+    let m = w.clock / 60.0
+    let standing = w.standing()
+    if standing == 0 { return }
+    if w.ticks % 15 == 0 {
+        for h in 0..w.heroes.len() { w.heroes[h].near = 0 }
+        for f in w.foes { w.heroes[f.after].near += 1 }
+    }
+    let armed = std.num.max(w.heroes.count { h => h.standing() && h.armed() }, 1)
+    let want = std.f64.min(crowd(m), CROWD.to_f64() / armed.to_f64())
+    for h in 0..w.heroes.len() {
+        if !w.heroes[h].standing() || w.invited(h) { continue }
+        // Twice a second, not for all heroes in the same step.
+        let turn = w.ticks + h * 4
+        if turn % 15 != 0 { continue }
+        // Until the first card is taken the dead keep away.
+        if !w.heroes[h].armed() { continue }
+        // And there they share one crowd for a while, instead of each drawing a whole one.
+        let part = std.f64.pow(1.0 + w.mates(w.heroes[h].x, w.heroes[h].y), -0.7 * tender(m))
+        let missing = want * part - w.heroes[h].near.to_f64()
+        let n = if w.heroes[h].sheltered() { 0.0 } else { std.f64.clamp(missing / 4.0, 0.0, 10.0 + m) }
+        for _ in 0..w.dice.about(n) {
+            let (x, y) = w.edge(h)
+            if w.seen(x, y) { continue }
+            let kind = w.pick_kind()
+            w.heroes[h].near += 1
+            w.spawn(kind, x, y, false)
+        }
+        // Twice a minute a ring closes in, and every so often one comes that is worth more.
+        let beat = turn / 15
+        if m > 1.0 && beat % 60 == 50 {
+            let kind = w.pick_kind()
+            let all = std.num.max((std.f64.min(12.0 + m * 2.0, 34.0) * part).to_i64(), 5)
+            for j in 0..all {
+                let a = std.f64.TAU * j.to_f64() / all.to_f64()
+                let (x, y) = (w.heroes[h].x + std.f64.cos(a) * 345.0, w.heroes[h].y + std.f64.sin(a) * 222.0)
+                if !w.seen(x, y) { w.spawn(kind, x, y, false) }
+            }
+        }
+        if m > 1.2 && beat % 130 == 20 {
+            let (x, y) = w.edge(h)
+            let kind = w.pick_kind()
+            w.spawn(kind, x, y, true)
+        }
+    }
+    // The three who own the night. They do not come while there is dancing.
+    let kind = w.next_boss()
+    if w.bosses < 3 && w.clock >= kind.hour() && w.ball.since == 0 {
+        w.bosses += 1
+        let pick = w.dice.below(standing)
+        for h in 0..w.heroes.len() {
+            if !w.heroes[h].standing() { continue }
+            if pick == 0 {
+                let (x, y) = w.edge(h)
+                w.spawn(kind, x, y, false)
+                w.tell(.Boss, x, y, kind.tag().to_f64(), 0.0)
+                break
+            }
+            pick -= 1
+        }
+    }
+}

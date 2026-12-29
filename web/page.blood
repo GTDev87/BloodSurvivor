@@ -1,0 +1,15 @@
+namespace web
+
+/// What host/host.js offers. `id` names an element, empty means the root.
+pub extern service Page {
+    fn atlas(pixels: [u8], side: u32) = "js_atlas";
+    fn draw(sprites: [f32], lights: [f32], frame: [f32]) = "js_draw";
+    fn html(id: [u8], markup: [u8]) = "js_html";
+    fn text(id: [u8], text: [u8]) = "js_text";
+    fn class(id: [u8], name: [u8], on: u32) = "js_class";
+    fn set(id: [u8], name: [u8], value: f32) = "js_var";
+    fn sound(name: [u8], volume: f32, pan: f32, pitch: f32) = "js_sound";
+    fn music(track: [u8], level: f32) = "js_music";
+    fn send(message: [u8]) = "js_send";
+    fn save(key: [u8], value: [u8]) = "js_save";
+}

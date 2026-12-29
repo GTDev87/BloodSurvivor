@@ -1,0 +1,8 @@
+// The program behind the page: it serves the files and runs the one world. One thread, one poll loop.
+Package {
+    name: "server"
+    entry: "server.main"
+    caps: [.Net, .Clock, .Fs, .Env, .Stdio, .Random, .Process]
+    deps: [Dep { name: "wire", caps: [] }]
+    ffi: Ffi { symbols: ["getrlimit", "setrlimit"] }
+}

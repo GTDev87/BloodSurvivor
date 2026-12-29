@@ -1,0 +1,62 @@
+/// What is heard, and how loud.
+namespace web
+
+priv const SOUNDS: [str; 32] = ["fang", "stake", "reap", "flask", "rime", "storm", "skull", "raven", "ray", "bell", "miasma", "grave", "blast", "shatter", "hit", "die", "hurt", "gem", "heal", "magnet", "moon", "chest", "level", "choose", "bond", "awaken", "feat", "boss", "warn", "dead", "step", "pop"]
+
+/// A hundred of the same at once are one, a little louder. Milliseconds between two of a kind.
+priv fn rest(name: str) -> f64 {
+    match name {
+        "hit" => 45.0
+        "die" => 60.0
+        "skull" => 160.0
+        "miasma" => 700.0
+        "gem" => 40.0
+        "warn" => 900.0
+        "shatter" => 80.0
+        "blast" => 70.0
+        "pop" => 28.0
+        _ => 55.0
+    }
+}
+
+pub fn App.say(mut a: App, name: str, volume: f64, pan: f64, pitch: f64) needs { Page } {
+    if a.quiet || !a.shown { return }
+    for i in 0..SOUNDS.len() {
+        if SOUNDS[i] != name { continue }
+        if a.now - a.sounded[i] < rest(name) { return }
+        a.sounded[i] = a.now
+    }
+    Page.sound(name, volume.to_f32(), pan.to_f32(), pitch.to_f32())
+}
+
+/// Somewhere in the world: quieter the further away, and from its side.
+pub fn App.hear_at(mut a: App, name: str, x: f64, y: f64, volume: f64, pitch: f64) needs { Page } {
+    let dx = x - (a.brush.left + a.brush.wide / 2.0)
+    let dy = y - (a.brush.top + a.brush.high / 2.0)
+    let near = 1.0 - std.f64.hypot(dx, dy) / 420.0
+    if near <= 0.05 { return }
+    // Those who only watch the title hear the night from afar.
+    let v = volume * near * if a.playing { 1.0 } else { 0.3 }
+    a.say(name, v, std.f64.clamp(dx / 260.0, -0.8, 0.8), pitch)
+}
+
+/// Which music, and how much of it.
+pub fn App.listen(mut a: App) needs { Page } {
+    let track = if a.quiet || !a.shown { "" } else if !a.playing || a.over { "title" } else if a.bosses_seen.len() > 0 { "boss" } else { "battle" }
+    // The band of the ball plays along with what is seen: it is told where it should be, once a second.
+    if track == "battle" {
+        if a.ball() is .Some(b) {
+            if a.asleep {
+                if a.changed("music", "ball, waiting") { Page.music("", 0.0) }
+                return
+            }
+            if a.changed("music", "ball ${(b.since / 30.0).to_i64()}") { Page.music("ball", (b.since / 30.0).to_f32()) }
+            return
+        }
+    }
+    let crowd = if a.shelf.len() > 0 { a.shelf[0].foes.len().to_f64() } else { 0.0 }
+    let heat = if a.asleep || a.paused { 0.0 } else { std.f64.clamp(a.clock / 780.0 * 0.7 + crowd / 160.0 * 0.5, 0.0, 1.0) }
+    a.heat += (heat - a.heat) * 0.01
+    let level = std.f64.round(a.heat * 40.0) / 40.0
+    if a.changed("music", "$track $level") { Page.music(track, level.to_f32()) }
+}

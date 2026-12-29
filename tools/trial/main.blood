@@ -1,0 +1,120 @@
+namespace trial
+
+priv fn arg(args: Vec<str>, i: u64, other: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? other } else { other } }
+priv fn mean(sum: f64, n: f64) -> str { if n == 0.0 { "-" } else { "${(sum / n * 10.0).to_i64().to_f64() / 10.0}" } }
+
+priv fn boss(kind: f64) -> u64 { kind.to_u64() - game.Kind.Digger.tag() }
+
+/// Many nights, one table: how far they come, what the weapons do.
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let players = arg(args, 0, 1)
+        let nights = arg(args, 1, 100)
+        let seed = arg(args, 2, 1)
+        // By minute: how many nights came so far, and sums over them.
+        let reached = Vec.filled<f64>(26, 0.0)
+        let level = Vec.filled<f64>(26, 0.0)
+        let foes = Vec.filled<f64>(26, 0.0)
+        let life = Vec.filled<f64>(26, 0.0)
+        // By weapon: nights begun with it and won, nights owned at the end, share of the damage, won with it, its levels.
+        let begun = Vec.filled<f64>(12, 0.0)
+        let begun_won = Vec.filled<f64>(12, 0.0)
+        let begun_time = Vec.filled<f64>(12, 0.0)
+        let owned = Vec.filled<f64>(12, 0.0)
+        let share = Vec.filled<f64>(12, 0.0)
+        let owned_won = Vec.filled<f64>(12, 0.0)
+        let levels = Vec.filled<f64>(12, 0.0)
+        let gift = Vec.filled<f64>(14, 0.0)
+        let gift_won = Vec.filled<f64>(14, 0.0)
+        let won: f64 = 0.0
+        let steps: u64 = 0
+        let took: u64 = 0
+        let slowest: u64 = 0
+        let crowded = ""
+        let shots_most: u64 = 0
+        let falls: f64 = 0.0
+        // How long each of the three bosses lasted.
+        let fights: Vec<Vec<f64>> = [[], [], []]
+        for n in 0..nights {
+            let came = [-1.0f64, -1.0, -1.0]
+            let w = game.World.new(((n + seed * 1000) * 7919 + 17).to_u32())
+            for _ in 0..players { let _ = w.join("bot") }
+            let first: Option<u64> = .None
+            while w.phase is .Night && w.clock < 1500.0 {
+                for h in 0..players {
+                    pick(mut w, h)
+                    let (x, y) = steer(w, h)
+                    w.pace(h, 0, x, y)
+                }
+                if first is .None { for k in 0..12 { if w.heroes[0].build.weapons[k] > 0 { first = .Some(k) } } }
+                let t = std.perf.now_ns()
+                w.step()
+                let one = std.perf.now_ns() - t
+                took += one
+                if one > slowest {
+                    slowest = one
+                    crowded = "${w.events.len()} events, ${w.foes.len()} foes, ${w.shots.len()} shots at ${w.clock.to_i64()} s"
+                }
+                steps += 1
+                shots_most = std.num.max(shots_most, w.shots.len())
+                for e in w.events {
+                    if e.what is .Fall { falls += 1.0 }
+                    if e.what is .Boss { came[boss(e.a)] = w.clock }
+                    if e.what is .Die && e.a >= game.Kind.Digger.tag().to_f64() && came[boss(e.a)] >= 0.0 {
+                        fights[boss(e.a)].push(w.clock - came[boss(e.a)])
+                        came[boss(e.a)] = -1.0
+                    }
+                }
+                w.events.clear()
+                if w.ticks % 1800 == 0 {
+                    let m = w.ticks / 1800
+                    reached[m] += 1.0
+                    foes[m] += w.foes.len().to_f64()
+                    for h in w.heroes {
+                        level[m] += h.level.to_f64() / players.to_f64()
+                        life[m] += h.life / h.traits.life / players.to_f64()
+                    }
+                }
+            }
+            let is_won = if w.phase is .Dawn { 1.0 } else { 0.0 }
+            won += is_won
+            if first is .Some(k) {
+                begun[k] += 1.0
+                begun_won[k] += is_won
+                begun_time[k] += w.clock / 60.0
+            }
+            for h in w.heroes {
+                let all: f64 = 0.0
+                for d in h.dealt { all += d }
+                for k in 0..12 {
+                    if h.build.weapons[k] == 0 { continue }
+                    owned[k] += 1.0
+                    share[k] += h.dealt[k] / std.f64.max(all, 1.0) * 100.0
+                    owned_won[k] += is_won
+                    levels[k] += h.build.weapons[k].to_f64()
+                }
+                for k in 0..14 {
+                    if h.build.gifts[k] < 3 { continue }
+                    gift[k] += 1.0
+                    gift_won[k] += is_won
+                }
+            }
+        }
+        let out = "$nights nights with $players: won ${mean(won * 100.0, nights.to_f64())}%, falls ${mean(falls, nights.to_f64())} a night, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
+        for m in 1..26 { if reached[m] > 0.0 { out.push("  $m\t${reached[m].to_i64()}\t${mean(level[m], reached[m])}\t${mean(foes[m], reached[m])}\t${mean(life[m] * 100.0, reached[m])}\n") } }
+        for i in 0..3 {
+            fights[i].sort()
+            let n = fights[i].len()
+            if n > 0 { out.push("boss ${i + 1}: slain $n times, after ${mean(fights[i][0], 1.0)} to ${mean(fights[i][n - 1], 1.0)} s, half within ${mean(fights[i][n / 2], 1.0)} s\n") }
+        }
+        out.push("weapon   begun won% minutes | owned won% level damage%\n")
+        for k in game.Weapon.values() {
+            let i = k.tag()
+            out.push("  ${k.name()}\t${begun[i].to_i64()}\t${mean(begun_won[i] * 100.0, begun[i])}\t${mean(begun_time[i], begun[i])}\t| ${owned[i].to_i64()}\t${mean(owned_won[i] * 100.0, owned[i])}\t${mean(levels[i], owned[i])}\t${mean(share[i], owned[i])}\n")
+        }
+        out.push("gift (3+)   owned won%\n")
+        for g in game.Gift.values() { out.push("  ${g.name()}\t${gift[g.tag()].to_i64()}\t${mean(gift_won[g.tag()] * 100.0, gift[g.tag()])}\n") }
+        std.sys.Stdio.write_out(out)?
+    }
+}

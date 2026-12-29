@@ -1,0 +1,273 @@
+/// The ball as it is seen and heard: a floor of light, a ball of mirrors, the steps of the dead, and which way to go (game/ball.blood).
+namespace web
+
+priv const LAMPS: [u32; 6] = [0xff4a6a, 0xf7b23e, 0xb48cff, 0x5fe0c0, 0xff8ad0, 0x7fc8ff]
+/// Half steps up from one right figure to the next: whatever the band plays, these fit.
+priv const LADDER: [f64; 16] = [0.0, 3.0, 5.0, 7.0, 10.0, 12.0, 12.0, 15.0, 15.0, 17.0, 17.0, 19.0, 19.0, 22.0, 22.0, 24.0]
+
+/// What the page remembers from one picture to the next: how far the ball was, and how the own hunter did.
+@derive(Copy)
+pub struct Revel { at: f64 = -1.0, hit: u64 = 0, right: u64 = 0, row: u64 = 0, praise: f64 = 0.0 }
+
+/// The ball of the picture that is shown, at this very moment.
+pub fn App.ball(a: App) -> Option<wire.SeenBall> {
+    if a.shelf.len() == 0 { return .None }
+    let .Some(b) = a.shelf[0].ball else { return .None }
+    if a.shelf.len() > 1 {
+        if a.shelf[1].ball is .Some(n) {
+            // Nothing between the end of one and the beginning of another.
+            if n.since >= b.since {
+                let k = a.between()
+                b.since += (n.since - b.since) * k
+                b.x += (n.x - b.x) * k
+                b.y += (n.y - b.y) * k
+            }
+        }
+    }
+    .Some(b)
+}
+priv fn since(step: u64, t: f64) -> f64 { t - step.to_f64() }
+/// How far this moment is into its beat, 0..1, and which beat it is.
+priv fn beat_of(t: f64) -> (f64, u64) {
+    let beat = std.f64.max(t, 0.0) / game.BEAT.to_f64()
+    (beat - std.f64.floor(beat), beat.to_u64())
+}
+priv fn smooth(x: f64) -> f64 {
+    let t = std.f64.clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+// ---- what happens ----
+
+/// Whatever sounds or appears once.
+pub fn App.revel(mut a: App, dt: f64) needs { Page } {
+    let was = a.revels.at
+    a.revels.praise = std.f64.max(a.revels.praise - dt, 0.0)
+    let .Some(b) = a.ball() else {
+        a.revels = Revel {}
+        return
+    }
+    let t = b.since
+    a.revels.at = t
+    a.revels.right = b.right
+    a.revels.row = b.row
+    if was < 0.0 {
+        a.revels.hit = b.hit
+        return
+    }
+    if !a.playing { return }
+    // It is gone again when the ball of mirrors comes down.
+    let hint = game.GATHER.to_f64() - 14.0
+    if was < hint && t >= hint { a.tell(.Boss, "<div class='note doom'><b>Danse Macabre</b><span>Walk the way they dance</span></div>", 2.0) }
+    if b.hit != a.revels.hit && b.hit > 0 {
+        a.revels.hit = b.hit
+        a.revels.praise = 0.7
+        let n = std.num.clamp(b.row, 1, 16) - 1
+        a.show(Show { what: .Wave, x: 0.0, y: 0.0, a: 40.0 + 6.0 * n.to_f64(), life: 0.45, tint: LAMPS[b.hit % 6], mine: true })
+        a.say("step", 0.9, 0.0, std.f64.pow(2.0, LADDER[n] / 12.0))
+    }
+    if was < game.LAST.to_f64() && t >= game.LAST.to_f64() {
+        let (x, y) = a.mirror_at(b)
+        a.burst(.Dot, 40, x, y + 60.0, 60.0, 150.0, 0xe8f4ff, 0.0)
+        a.show(Show { what: .Shatter, x, y, life: 0.4, size: 2.0 })
+        for i in 0..3 { a.show(Show { what: .Wave, x: b.x, y: b.y, a: 330.0, age: -0.09 * i.to_f64(), life: 0.9, tint: LAMPS[i] }) }
+        a.shake = 4.5
+        a.say("shatter", 1.0, 0.0, 0.8)
+    }
+    // Before the cards of whatever was learnt meanwhile cover everything.
+    let verdict = game.LAST.to_f64() + 12.0
+    if was < verdict && t >= verdict { a.review() }
+}
+
+/// How it was, once it is over.
+priv fn App.review(mut a: App) {
+    let n = a.revels.right
+    let text = if n == game.FIGURES { "The dead would do it all again, if they could." } else if n >= game.ADMIRED { "The dead were moved. Some to tears, most to pieces." } else if n >= game.PASSED { "Good enough to fall apart over." } else if n > 0 { "The dead have seen stiffer. Not often." } else { "The dead asked so nicely." }
+    let title = if n == game.FIGURES { "Not one step wrong" } else if n == 0 { "Not one step" } else { "$n of ${game.FIGURES} steps" }
+    a.tell(.Big, "<div class=\'note bond'>${a.icon_of(.Gift(.Stride))}<div><b>$title</b><span>$text</span></div></div>", 5.0)
+}
+
+/// Coloured paper instead of blood.
+pub fn App.confetti(mut a: App, x: f64, y: f64) needs { Page } {
+    for _ in 0..7 {
+        let way = a.dice.between(0.0, std.f64.TAU)
+        let far = a.dice.between(14.0, 78.0)
+        let tint = LAMPS[a.dice.below(6)]
+        let life = a.dice.between(0.8, 1.7)
+        a.bit(Bit { art: if a.dice.chance(0.5) { .Dot } else { .Splinter }, n: 0, x, y, z: 12.0, vx: std.f64.cos(way) * far, vy: std.f64.sin(way) * far * 0.7, vz: a.dice.between(50.0, 120.0), turn: way, spin: a.dice.between(-12.0, 12.0), life, tint, lit: 0.0, fall: 120.0 })
+    }
+    a.show(Show { what: .Spark, x, y: y - 10.0, life: 0.2, tint: LAMPS[a.dice.below(6)] })
+    a.hear_at("pop", x, y, 0.55, a.dice.between(0.75, 1.5))
+}
+
+// ---- what is seen ----
+
+/// How dark the night has become for it, 0..1, and how bright the last note flashes.
+pub fn App.hush_light(a: App) -> (f64, f64) {
+    let .Some(b) = a.ball() else { return (0.0, 0.0) }
+    let end = since(game.LAST, b.since)
+    if end >= 0.0 { return (std.f64.max(1.0 - end / 30.0, 0.0), std.f64.max(1.0 - end / 14.0, 0.0)) }
+    (std.f64.min(b.since / 24.0, 1.0), 0.0)
+}
+
+/// The floor: coloured light on the ground that changes with every beat, and a bright band that goes the way everybody goes.
+pub fn App.dance_floor(mut a: App) {
+    let .Some(b) = a.ball() else { return }
+    let t = b.since
+    if t >= game.TAP.to_f64() && t < game.GATHER.to_f64() + 20.0 {
+        // The one who begins stands in a light of their own.
+        for i in 0..a.shelf[0].foes.len() {
+            if a.shelf[0].foes[i].id != b.lead { continue }
+            let (x, y) = (a.shelf[0].foes[i].x, a.shelf[0].foes[i].y)
+            a.brush.light(x, y - 8.0, 44.0, 0xfff0d0, 1.7)
+            a.brush.light(x, y - 8.0, 60.0, 0xfff0d0, 0.8)
+            a.brush.ring(x, y, 20.0, 1.0, 3.0, 0xfff0d0, 0.5, 0.0)
+        }
+    }
+    let open = smooth(since(game.GATHER, t) / 60.0) * (1.0 - smooth(since(game.LAST, t) / 24.0))
+    if open <= 0.0 { return }
+    let (part, beat) = beat_of(t)
+    let glow = 0.26 + 0.16 * (1.0 - part)
+    let at = std.f64.clamp(since(game.DROP, t), 0.0, (game.LAST - game.DROP - 1).to_f64())
+    let (dx, dy) = game.figure(b.number, (at / game.FIGURE.to_f64()).to_u64())
+    let into = std.f64.rem_euclid(at, game.FIGURE.to_f64()) / game.FIGURE.to_f64()
+    let side: f64 = 24.0
+    let x0 = std.f64.floor(a.brush.left / side).to_i64()
+    let y0 = std.f64.floor(a.brush.top / side).to_i64()
+    for y in y0..=y0 + (a.brush.high / side).to_i64() + 1 {
+        for x in x0..=x0 + (a.brush.wide / side).to_i64() + 1 {
+            let cx = (x.to_f64() + 0.5) * side - b.x
+            let cy = (y.to_f64() + 0.5) * side - b.y
+            let far = std.f64.hypot(cx / 1.55, cy) / 175.0
+            if far > open * 1.1 { continue }
+            let chance = game.place_hash(x, y + beat.to_i64() * 7, 91)
+            let tint = LAMPS[(chance * 5.99).to_u64()]
+            let alpha = glow * (1.0 - far * 0.55) * if chance * 17.0 % 1.0 < 0.3 { 0.3 } else { 1.0 }
+            if t >= game.DROP.to_f64() {
+                let ahead = cx * dx + cy * dy - (into * 2.0 - 1.0) * 200.0
+                alpha += 0.3 * std.f64.exp(-ahead * ahead / 1400.0)
+            }
+            a.brush.bar(x.to_f64() * side + 1.0, y.to_f64() * side + 1.0, side - 2.0, side - 2.0, tint, std.f64.clamp(alpha * open, 0.0, 0.62))
+        }
+    }
+    // Spots from the mirrors wander over everything.
+    for i in 0..26 {
+        let way = i.to_f64() * 2.4 + a.now / 1000.0 * (0.5 + 0.2 * (i % 3).to_f64())
+        let far = 34.0 + (i * 47 % 230).to_f64()
+        a.brush.light(b.x + std.f64.cos(way) * far * 1.2, b.y + std.f64.sin(way) * far * 0.7, 19.0, if i % 4 == 0 { 0xffffff } else { LAMPS[i % 6] }, 1.15 * open)
+    }
+    a.brush.light(b.x, b.y, 210.0, 0x9a7ad0, 0.45 * open)
+}
+
+/// It hangs over the middle of the floor, as far as the view allows.
+priv fn App.mirror_at(a: App, b: wire.SeenBall) -> (f64, f64) {
+    let down = smooth(since(game.GATHER + 32, b.since) / 27.0)
+    let middle = a.brush.left + a.brush.wide / 2.0
+    (middle + std.f64.clamp((b.x - middle) * 0.35, -60.0, 60.0), a.brush.top - 24.0 + down * (a.brush.high * 0.5 - 54.0))
+}
+/// A ball of little mirrors that turns, on its cord, with the light it throws about.
+pub fn App.mirror(mut a: App) {
+    let .Some(b) = a.ball() else { return }
+    if b.since < game.GATHER.to_f64() || b.since >= game.LAST.to_f64() { return }
+    let (x, y) = a.mirror_at(b)
+    let (part, beat) = beat_of(b.since)
+    if b.since >= game.DROP.to_f64() {
+        for i in 0..7 {
+            let way = i.to_f64() / 7.0 * std.f64.TAU + a.now / 1700.0
+            let tint = LAMPS[(i + beat) % 6]
+            a.brush.line(x, y, x + std.f64.cos(way) * 330.0, y + 30.0 + (std.f64.sin(way) * 0.5 + 0.45) * 260.0, 7.0, tint, 0.10 + 0.07 * (1.0 - part), 1.0)
+        }
+    }
+    a.brush.bar(x - 0.5, a.brush.top - 2.0, 1.0, y - a.brush.top - 12.0, 0x8b98a8, 0.9)
+    let r: f64 = 5.4
+    for j in -5i64..=5 {
+        for i in -5i64..=5 {
+            let (u, v) = (i.to_f64(), j.to_f64())
+            if u * u + v * v > r * r { continue }
+            // Which mirror is it, on a ball that turns?
+            let wide = std.f64.sqrt(r * r - v * v)
+            let round = std.f64.asin(std.f64.clamp(u / wide, -1.0, 1.0)) + a.now / 900.0
+            let n = (std.f64.floor(round * 2.6).to_i64() % 16 + 16) % 16
+            let chance = game.place_hash(n, j, 92)
+            let lit = 0.45 + 0.4 * chance - 0.05 * (u + v)
+            let tint: u32 = if game.place_hash(n, j + beat.to_i64() * 11, 93) > 0.86 { 0xffffff } else if chance > 0.6 { 0xbcc7d0 } else if chance > 0.3 { 0x8b98a8 } else { LAMPS[(chance * 19.0).to_u64() % 6] }
+            a.brush.bar(x + u * 3.0 - 1.5, y + v * 3.0 - 1.5, 3.0, 3.0, 0x1a1626, 1.0)
+            a.brush.bar(x + u * 3.0 - 1.5, y + v * 3.0 - 1.5, 2.6, 2.6, tint, std.f64.clamp(lit, 0.25, 1.0))
+        }
+    }
+    a.brush.light(x, y, 70.0, 0xffffff, 0.8)
+}
+
+/// How one of the dead stands at this moment.
+@derive(Copy)
+pub struct Pose { n: u64, hop: f64, left: bool }
+pub fn App.pose(a: App, f: wire.SeenFoe, x: f64, y: f64) -> Option<Pose> {
+    let .Some(b) = a.ball() else { return .None }
+    let own = f.id.to_u64()
+    let far = std.f64.hypot(x - b.x, y - b.y)
+    if f.boss || far > 520.0 { return .None }
+    let t = b.since
+    let (part, beat) = beat_of(t)
+    let up = if part < 0.6 { std.f64.sin(part / 0.6 * std.f64.PI) } else { 0.0 }
+    // It spreads from the one who begins.
+    let begins = if f.id == b.lead { game.TAP.to_f64() } else { game.TAP.to_f64() + 24.0 + far * 0.14 }
+    if t < begins { return .Some(Pose { n: own % 4, hop: 0.0, left: f.left }) }
+    if t < game.GATHER.to_f64() { return .Some(Pose { n: beat % 2 * 2, hop: up * 2.5, left: beat % 2 == 0 }) }
+    if t < game.DROP.to_f64() { return .Some(Pose { n: (a.now / 70.0).to_u64() % 4, hop: up * 2.0, left: f.left }) }
+    if t >= game.LAST.to_f64() { return .Some(Pose { n: 0, hop: 0.0, left: own % 2 == 0 }) }
+    let (dx, _) = game.figure(b.number, (since(game.DROP, t) / game.FIGURE.to_f64()).to_u64())
+    // Up and down they turn to one side and to the other.
+    .Some(Pose { n: if part < 0.6 { beat % 2 * 2 + 1 } else { beat % 2 * 2 }, hop: up * 6.0, left: if dx != 0.0 { dx < 0.0 } else { beat % 2 == 0 } })
+}
+
+/// A solid arrow that points this way, with a dark edge.
+priv fn App.pointer(mut a: App, x: f64, y: f64, dx: f64, dy: f64, size: i64, tint: u32, alpha: f64) {
+    for edge in [true, false] {
+        let grow = if edge { 1.0 } else { 0.0 }
+        for k in 0..size {
+            let half = k.to_f64() + 0.5 + grow
+            // From the tip backwards.
+            let at = (size - k).to_f64() - size.to_f64() / 2.0
+            let thick = 1.0 + grow * 2.0
+            let (w, h) = if dx != 0.0 { (thick, half * 2.0) } else { (half * 2.0, thick) }
+            a.brush.bar(x + dx * at - w / 2.0, y + dy * at - h / 2.0, w, h, if edge { 0x0d0a12 } else { tint }, if edge { alpha * 0.8 } else { alpha })
+        }
+    }
+}
+/// Four arrows around the own hunter: which way it goes now, and with the last beat before it which way it goes next.
+pub fn App.pointers(mut a: App) {
+    if !a.playing || a.own.fallen >= 0.0 { return }
+    let .Some(b) = a.ball() else { return }
+    let t = b.since - game.DROP.to_f64()
+    let last = (game.LAST - game.DROP).to_f64()
+    if t < -30.0 || t >= last { return }
+    let (x, y) = a.here()
+    let (part, _) = beat_of(b.since)
+    let long = game.FIGURE.to_f64()
+    let n = (std.f64.max(t, 0.0) / long).to_u64()
+    let (nx, ny) = game.figure(b.number, n)
+    let into = std.f64.rem_euclid(t, long) / long
+    let steer = std.f64.max(std.f64.hypot(a.steer_x, a.steer_y), 0.01)
+    let along = t >= 0.0 && (a.steer_x * nx + a.steer_y * ny) / steer > 0.7
+    for (dx, dy) in [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        let px = x + dx * 34.0
+        let py = y - 9.0 + dy * if dy < 0.0 { 31.0 } else { 33.0 }
+        let now = t >= 0.0 && dx == nx && dy == ny
+        if now {
+            let push = 4.0 * (1.0 - part)
+            a.pointer(px + dx * push, py + dy * push, dx, dy, 8, if along { 0xffd34d } else { 0xffffff }, 1.0)
+            a.brush.light(px, py, 34.0, if along { 0xffd34d } else { 0xffffff }, 0.9)
+            continue
+        }
+        // The next one, while there is still time to turn.
+        let coming = if t < 0.0 { dx == nx && dy == ny } else if n + 1 < game.FIGURES && into > 0.55 {
+            let (cx, cy) = game.figure(b.number, n + 1)
+            dx == cx && dy == cy
+        } else { false }
+        a.pointer(px, py, dx, dy, 5, if coming { 0xffffff } else { 0x8b98a8 }, if coming { 0.45 + 0.4 * (1.0 - part) } else { 0.28 })
+    }
+    if a.revels.praise > 0.0 && b.row > 0 {
+        let up = 10.0 * (1.0 - a.revels.praise / 0.7)
+        a.brush.write(if b.row > 1 { "${b.row} in step" } else { "in step" }, x, y - 53.0 - 0.7 * up, LAMPS[b.hit % 6], std.f64.min(a.revels.praise * 3.0, 1.0), if b.row >= 4 { 2.0 } else { 1.0 })
+    }
+}

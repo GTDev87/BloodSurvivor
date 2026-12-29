@@ -1,0 +1,190 @@
+/// The mixing desk: every sound of the game is laid note by note onto a `Desk`, dry, with sends
+/// to a hall and to a tape echo. A desk is either a one-shot or a circle: on a circle everything
+/// that rings past the end comes in again at the beginning, so that music loops without a seam.
+namespace bloodshot.survivor
+
+pub const RATE: f32 = 48000.0
+
+pub struct Desk {
+    pub frames: u64
+    pub circle: bool
+    pub dry: Vec<f32>
+    pub hall: Vec<f32>
+    pub echo: Vec<f32>
+}
+
+pub fn Desk.new(frames: u64, circle: bool) -> Desk {
+    Desk {
+        frames
+        circle
+        dry: Vec.filled(frames * 2, 0.0)
+        hall: Vec.filled(frames * 2, 0.0)
+        echo: Vec.filled(frames * 2, 0.0)
+    }
+}
+
+/// A desk for one effect, `seconds` long.
+pub fn Desk.shot(seconds: f32) -> Desk { Desk.new((seconds * RATE).to_u64(), false) }
+
+/// Where a voice stands: left to right, how much of it goes to the hall and to the echo.
+@derive(Copy)
+pub struct Place {
+    pub pan: f32 = 0.0
+    pub hall: f32 = 0.0
+    pub echo: f32 = 0.0
+}
+
+pub fn Desk.add(mut d: Desk, at: u64, l: f32, r: f32, hall: f32, echo: f32) {
+    let i = at
+    if d.circle {
+        while i >= d.frames { i -= d.frames }
+    } else if i >= d.frames {
+        return
+    }
+    let k = i * 2
+    d.dry[k] = d.dry[k] + l
+    d.dry[k + 1] = d.dry[k + 1] + r
+    if hall > 0.0 {
+        d.hall[k] = d.hall[k] + l * hall
+        d.hall[k + 1] = d.hall[k + 1] + r * hall
+    }
+    if echo > 0.0 {
+        d.echo[k] = d.echo[k] + l * echo
+        d.echo[k + 1] = d.echo[k + 1] + r * echo
+    }
+}
+
+/// Lays a finished buffer (an `audio.sfx.Track`, for example) onto the desk.
+pub fn Desk.lay(mut d: Desk, b: audio.Buffer, at: u64, gain: f32, hall: f32) {
+    for i in 0..b.frames() {
+        d.add(at + i, b.samples[i * 2] * gain, b.samples[i * 2 + 1] * gain, hall, 0.0)
+    }
+}
+
+/// The room the sends go to.
+@derive(Copy)
+pub struct Space {
+    pub seconds: f32 = 1.8
+    pub before_ms: f32 = 18.0
+    pub damp: f32 = 0.5
+    pub size: f32 = 1.0
+    pub wet: f32 = 0.5
+    pub echo_ms: f32 = 312.5
+    pub feedback: f32 = 0.35
+    pub echo_wet: f32 = 0.45
+}
+
+priv const TAIL: u64 = 336000
+
+/// Dry signal, hall and echo together. On a circle the tail is folded back onto the beginning.
+pub fn Desk.mix(d: Desk, s: Space) -> audio.Buffer {
+    let out = audio.Buffer.silent(audio.SR, d.frames)
+    let hall = audio.HouseholderFdnReverb.new(s.seconds, s.before_ms, s.damp)
+    hall.set_size(s.size)
+    let tape = audio.PingPongDelay.new(s.echo_ms, s.feedback)
+    let n = if d.circle { d.frames + TAIL } else { d.frames }
+    for i in 0..n {
+        let live = i < d.frames
+        let k = i * 2
+        let el: f32 = if live { d.echo[k] } else { 0.0 }
+        let er: f32 = if live { d.echo[k + 1] } else { 0.0 }
+        let hl: f32 = if live { d.hall[k] } else { 0.0 }
+        let hr: f32 = if live { d.hall[k + 1] } else { 0.0 }
+        let (tl, tr) = tape.step(el, er)
+        let (wl, wr) = hall.step(hl + tl * 0.25, hr + tr * 0.25, (i & 63) == 0)
+        let left = n - i
+        let g: f32 = if !live && left < 48000 { left.to_f32() / 48000.0 } else { 1.0 }
+        let j = (if live { i } else { (i - d.frames) % d.frames }) * 2
+        out.samples[j] = out.samples[j] + (wl * s.wet + tl * s.echo_wet) * g
+        out.samples[j + 1] = out.samples[j + 1] + (wr * s.wet + tr * s.echo_wet) * g
+        if live {
+            out.samples[j] = out.samples[j] + d.dry[k]
+            out.samples[j + 1] = out.samples[j + 1] + d.dry[k + 1]
+        }
+    }
+    out
+}
+
+/// Mixes one group of instruments into a piece at a loudness of its own: the balance of the
+/// orchestra is written in LUFS, not guessed.
+pub fn layer(mut into: audio.Buffer, d: Desk, s: Space, lufs: f32) {
+    let b = d.mix(s)
+    let now = audio.measure_lufs(b.samples.view_of(), audio.SR).integrated_lufs
+    let g = audio.db_to_lin(lufs - now)
+    for i in 0..(b.frames() * 2) {
+        into.samples[i] = into.samples[i] + b.samples[i] * g
+    }
+}
+
+/// One bar-true attack, decay, sustain and release, in seconds. Decay and release are time constants.
+@derive(Copy)
+pub struct Env {
+    pub attack: f32 = 0.003
+    pub decay: f32 = 0.10
+    pub sustain: f32 = 1.0
+    pub release: f32 = 0.03
+}
+
+pub fn Env.tail(e: Env) -> u64 { (e.release * 7.0 * RATE).to_u64() }
+
+pub fn Env.at(e: Env, t: f32, held: f32) -> f32 {
+    let u = if t < held { t } else { held }
+    let body = if u < e.attack {
+        u / e.attack
+    } else {
+        e.sustain + (1.0 - e.sustain) * audio.fast_exp((e.attack - u) / e.decay)
+    }
+    if t <= held { return body }
+    let x = (t - held) / e.release
+    if x >= 7.0 { return 0.0 }
+    body * audio.fast_exp(0.0 - x) * (1.0 - x / 7.0)
+}
+
+pub fn frames(seconds: f32) -> u64 { (seconds * RATE + 0.5).to_u64() }
+
+/// Turns one effect into its file: mono on both channels, starting at its attack, faded at its end,
+/// at `loud` LUFS in its loudest 400 ms and never above -3 dBTP.
+pub fn finish(b: audio.Buffer, loud: f32) -> audio.Buffer {
+    let n = b.frames()
+    let peak: f32 = 0.0
+    let mono: Vec<f32> = Vec.with_capacity(n)
+    let low: f32 = 0.0
+    for i in 0..n {
+        // One pole at 25 Hz takes away what only moves the loudspeaker.
+        let x = 0.5 * (b.samples[i * 2] + b.samples[i * 2 + 1])
+        low = low + 0.0033 * (x - low)
+        let y = x - low
+        mono.push(y)
+        if y.abs() > peak { peak = y.abs() }
+    }
+    let first: u64 = 0
+    while first < n && mono[first].abs() < peak * 0.004 { first += 1 }
+    let m = n - first
+    let fade: u64 = if m > 48000 { 9600 } else { m / 5 }
+    let room: u64 = if m < 48000 { 48000 } else { m + 19200 }
+    let padded: Vec<f32> = Vec.filled(room * 2, 0.0)
+    for i in 0..m {
+        let left = m - i
+        let g: f32 = if left < fade { left.to_f32() / fade.to_f32() } else { 1.0 }
+        let start: f32 = if i < 24 { i.to_f32() / 24.0 } else { 1.0 }
+        let y = mono[first + i] * g * g * start
+        padded[i * 2] = y
+        padded[i * 2 + 1] = y
+    }
+    let now = audio.measure_lufs(padded.view_of(), audio.SR).max_momentary_lufs
+    let gain = audio.db_to_lin(loud - now).to_f64()
+    let ready: Vec<f32> = Vec.filled(room * 2, 0.0)
+    audio.apply_true_peak_limiter(padded.view_of(), mut ready, audio.SR, gain, 0.70)
+    let out = audio.Buffer.silent(audio.SR, m)
+    for i in 0..(m * 2) { out.samples[i] = ready[i] }
+    out
+}
+
+/// A loop as it is delivered: the whole circle, then its first two seconds again.
+pub fn unroll(b: audio.Buffer) -> audio.Buffer {
+    let n = b.frames()
+    let more: u64 = 96000
+    let out = audio.Buffer.silent(audio.SR, n + more)
+    for i in 0..((n + more) * 2) { out.samples[i] = b.samples[i % (n * 2)] }
+    out
+}

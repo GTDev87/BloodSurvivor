@@ -1,0 +1,178 @@
+namespace server
+
+priv fn ask(text: str) -> Option<Ask> { Ask.read(text) }
+
+test "a request is read as far as it matters" {
+    let .Some(a) = ask("GET /assets/a.png?v=2 HTTP/1.1\r\nhost: x\r\nAccept-Encoding: br, GZIP;q=0.8\r\nIf-None-Match: \"12\"\r\nRANGE:bytes=0-1\r\n\r\n") else { fail std.NotFound {} }
+    assert a.method is .Get && a.path == "/assets/a.png" && a.stays && a.gzip && !a.body && !a.upgrade
+    assert a.has == "\"12\"" && a.range == "bytes=0-1"
+    let .Some(b) = ask("HEAD / HTTP/1.0\r\nAccept-Encoding: gzip;q=0\r\nContent-Length: 3\r\n\r\n") else { fail std.NotFound {} }
+    assert b.method is .Head && !b.stays && !b.gzip && b.body
+    let .Some(c) = ask("GET /ws HTTP/1.1\r\nConnection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\nSec-WebSocket-Version: 13\r\n\r\n") else { fail std.NotFound {} }
+    assert c.upgrade && c.version == "13" && c.stays
+}
+
+test "what is no request is none" {
+    for text in ["\r\n\r\n", "GET /\r\n\r\n", "GET x HTTP/1.1\r\n\r\n", "GET / HTTP/2\r\n\r\n", "GET / HTTP/1.1\r\nwords\r\n\r\n", "\u{0}\u{16}\r\n\r\n"] { assert ask(text) is .None }
+    assert Ask.read([255, 254, 13, 10, 13, 10]) is .None
+}
+
+test "a head ends at its empty line" {
+    assert head_end(b"GET / HTTP/1.1\r\n\r") is .None && head_end([]) is .None
+    assert head_end(b"a\r\n\r\nb") == .Some(5)
+}
+
+test "ranges" {
+    assert span("", 10) == .All && span("lines=1-2", 10) == .All && span("bytes=1-2,4-5", 10) == .All && span("bytes=5-2", 10) == .All && span("bytes=a-", 10) == .All && span("bytes=-", 10) == .All
+    assert span("bytes=0-1", 10) == .Part { from: 0, end: 2 } && span("bytes=3-", 10) == .Part { from: 3, end: 10 } && span("bytes=-4", 10) == .Part { from: 6, end: 10 }
+    assert span("bytes=-99", 10) == .Part { from: 0, end: 10 } && span("bytes=9-999999999999999999", 10) == .Part { from: 9, end: 10 }
+    assert span("bytes=10-", 10) == .Beyond && span("bytes=-0", 10) == .Beyond && span("bytes=0-", 0) == .Beyond && span("bytes=-1", 0) == .Beyond
+    assert span("bytes=99999999999999999999-", 10) == .All
+}
+
+priv fn shelf() -> Shelf {
+    let s = Shelf {}
+    s.put("/index.html", std.bytes.of_str("<p>night</p>"), std.bytes.of_str("packed"))
+    s.put("/assets/a.m4a", std.bytes.of_str("0123456789"), [])
+    s
+}
+
+/// The head of the answer, and what follows it.
+priv fn answer(s: Shelf, text: str) -> (str, str) {
+    let out = std.bytes.Bytes.new()
+    let body = s.answer(ask(text) ?? Ask {}, mut out)
+    (std.text.from_utf8_lossy(out), std.text.from_utf8_lossy(s.piece(body)))
+}
+
+test "answers" {
+    let s = shelf()
+    let (head, body) = answer(s, "GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n")
+    assert head.starts_with("HTTP/1.1 200 OK\r\n") && head.contains("Content-Encoding: gzip\r\n") && head.contains("Content-Length: 6\r\n") && head.contains("no-cache") && head.contains("Vary: Accept-Encoding") && head.ends_with("\r\n\r\n")
+    assert body == "packed"
+    let (plain, whole) = answer(s, "GET / HTTP/1.0\r\n\r\n")
+    assert !plain.contains("gzip") && plain.contains("Connection: close\r\n") && whole == "<p>night</p>"
+    let (known, nothing) = answer(s, "GET / HTTP/1.1\r\nIf-None-Match: \"${s.leaves[0].mark}-gz\"\r\n\r\n")
+    assert known.starts_with("HTTP/1.1 304 ") && !known.contains("Content-Length") && nothing.is_empty()
+    let (part, piece) = answer(s, "GET /assets/a.m4a HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n")
+    assert part.starts_with("HTTP/1.1 206 ") && part.contains("Content-Range: bytes 2-4/10\r\n") && part.contains("max-age=86400") && piece == "234"
+    let (changed, all) = answer(s, "GET /assets/a.m4a HTTP/1.1\r\nRange: bytes=2-4\r\nIf-Range: \"1\"\r\n\r\n")
+    assert changed.starts_with("HTTP/1.1 200 ") && all == "0123456789"
+    let (only, none) = answer(s, "HEAD /assets/a.m4a HTTP/1.1\r\n\r\n")
+    assert only.contains("Content-Length: 10\r\n") && none.is_empty()
+    for path in ["/../a", "/assets", "/assets/../index.html", "/index.html.gz", "/%69ndex.html"] { assert answer(s, "GET $path HTTP/1.1\r\n\r\n").0.starts_with("HTTP/1.1 404 ") }
+    assert answer(s, "POST / HTTP/1.1\r\n\r\n").0.starts_with("HTTP/1.1 405 ")
+}
+
+/// What a browser sends: `op` with the last bit if it is the end, masked.
+priv fn sent(mut rx: std.bytes.Bytes, first: u8, content: [u8]) {
+    rx.push_byte(first)
+    if content.len() < 126 { rx.push_byte(128 | content.len().to_u8()) } else {
+        rx.push_byte(254)
+        rx.push_u16_be(content.len().to_u16())
+    }
+    let mask: [u8; 4] = [7, 200, 31, 99]
+    rx.push_bytes(mask)
+    for i in 0..content.len() { rx.push_byte(content[i] ^ mask[i % 4]) }
+}
+
+test "messages come whole, in parts, and one byte at a time" {
+    let rx = std.bytes.Bytes.new()
+    let long: Vec<u8> = Vec.filled(512, 5)
+    sent(mut rx, 0x82, [1, 2, 3])
+    sent(mut rx, 0x02, [4])
+    sent(mut rx, 0x89, [9])
+    sent(mut rx, 0x00, [5])
+    sent(mut rx, 0x80, [6, 7])
+    sent(mut rx, 0x82, long)
+    sent(mut rx, 0x88, [3, 232])
+    let ear = Ear {}
+    let into = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let heard: Vec<Heard> = []
+    let texts: Vec<Vec<u8>> = []
+    for n in 0..rx.len() + 1 {
+        loop {
+            let h = ear.next(rx.view_range(0, n), mut at, 0, mut into)
+            if h is .Silence { break }
+            heard.push(h)
+            if h is .Message | .Ping { texts.push(into.view_of().to_vec()) }
+        }
+    }
+    assert heard == [.Message, .Murmur, .Ping, .Murmur, .Message, .Message, .Bye] && at == rx.len()
+    assert texts == [[1, 2, 3], [9], [4, 5, 6, 7], long]
+}
+
+/// What the first envelope of `rx` is taken for.
+priv fn first(rx: [u8]) -> Heard {
+    let ear = Ear {}
+    let at: u64 = 0
+    let into = std.bytes.Bytes.new()
+    ear.next(rx, mut at, 0, mut into)
+}
+
+test "nonsense is told by its number" {
+    assert first([0x82, 0x01, 5]) == .Wrong(BROKEN) && first([0xc2, 0x80]) == .Wrong(BROKEN) && first([0x83, 0x80]) == .Wrong(BROKEN) && first([0x8b, 0x80]) == .Wrong(BROKEN)
+    assert first([0x09, 0x80]) == .Wrong(BROKEN) && first([0x89, 0xfe]) == .Wrong(BROKEN) && first([0x80, 0x80, 0, 0, 0, 0]) == .Wrong(BROKEN)
+    assert first([0x81, 0x80, 0, 0, 0, 0]) == .Wrong(NO_TEXT) && first([0x82, 0xff]) == .Wrong(TOO_BIG) && first([0x82, 0xfe, 2, 1]) == .Wrong(TOO_BIG)
+    assert first([]) == .Silence && first([0x82]) == .Silence && first([0x82, 0xfe, 2]) == .Silence && first([0x82, 0x80, 0, 0, 0]) == .Silence
+}
+
+test "whatever arrives, it is read or refused" (seed: u64, mut random: std.Tape) {
+    let rx = std.bytes.Bytes.new()
+    for _ in 0..random.pick(40) { rx.push_byte(random.pick(256).to_u8()) }
+    let ear = Ear {}
+    let into = std.bytes.Bytes.new()
+    let at: u64 = 0
+    for _ in 0..50u64 {
+        let before = at
+        let h = ear.next(rx, mut at, 0, mut into)
+        assert at <= rx.len()
+        if h is .Silence | .Wrong(_) { return }
+        assert at >= before + 6
+    }
+}
+
+test "what we send has the shortest length there is" {
+    for (n, head) in [(0u64, 2u64), (125, 2), (126, 4), (65535, 4), (65536, 10)] {
+        let out = std.bytes.Bytes.new()
+        wrap(mut out, BINARY, Vec.filled<u8>(n, 1))
+        assert out.len() == n + head && out.byte(0) == 0x82
+    }
+    let bye = std.bytes.Bytes.new()
+    wrap_close(mut bye, GOING_AWAY)
+    assert bye.view_of() == [0x88u8, 2, 3, 233]
+}
+
+test "the key of the handshake" {
+    assert accept_key("dGhlIHNhbXBsZSBub25jZQ==") == .Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    assert accept_key("") is .None && accept_key("dGhlIHNhbXBsZSBub25jZQ=!") is .None && accept_key("dGhlIHNhbXBsZSBub25jZWFh") is .None
+}
+
+test "thirty steps a second, for hours, and never more than three at once" {
+    let b = Beat { from: 500 }
+    let n: u64 = 0
+    let now: u64 = 500
+    while now < 500 + 7200 * SECOND {
+        now = b.next()
+        n += b.owed(now)
+    }
+    assert n == 7200 * 30 && b.owed(now) == 0
+    assert b.owed(now + 10 * SECOND) == 3 && b.owed(now + 10 * SECOND) == 0
+    assert b.next() == now + 10 * SECOND + SECOND / 30
+}
+
+test "ninety messages a second are borne, and ten seconds of them at once" {
+    let paid: u64 = 0
+    for i in 0..5000u64 { assert may_speak(mut paid, i * SECOND / 90 + SECOND) }
+    let rush: u64 = 0
+    let n: u64 = 0
+    while may_speak(mut rush, SECOND) { n += 1 }
+    assert n == 900
+}
+
+priv fn from(address: str) -> u64 { (ask("GET /ws HTTP/1.1\r\nFly-Client-IP: $address\r\n\r\n") ?? Ask {}).origin }
+test "one connection to the internet is one origin" {
+    assert from("203.0.113.7") == from("203.0.113.7") && from("203.0.113.7") != from("203.0.113.8") && from("203.0.113.7") != 0
+    assert from("2001:db8:1:2:3:4:5:6") == from("2001:db8:1:2:9:9:9:9") && from("2001:db8:1:2:3:4:5:6") != from("2001:db8:1:3:3:4:5:6")
+    assert ((ask("GET /ws HTTP/1.1\r\nHost: x\r\n\r\n")) ?? Ask {}).origin == 0
+}

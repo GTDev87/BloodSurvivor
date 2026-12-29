@@ -1,0 +1,132 @@
+/// The lord of the graveyard: 36 bars in C minor at 180 beats a minute, 48 seconds.
+///
+///   bars  1-4   the riff that will not leave the tritone alone
+///   bars  5-12  the hunt                       Cm Cm Ab G7 | Cm Fm Db G7
+///   bars 13-20  defiance, wide                 Ab Bb Cm Cm | Ab Bb G G7
+///   bars 21-24  the floor gives way            Cm F#o Cm G7
+///   bars 25-32  the hunt, closer               as before, with a second voice
+///   bars 33-36  the last steps                 Ab Bb Db G7
+namespace bloodshot.survivor
+
+priv const DUEL: Grid = Grid { step: 4000, bar: 16 }
+
+priv const BOSS_HUNT: str = "C5:4 Eb5:2 G5:4 F#5:2 G5:4 | C6:6 B5:2 G5:4 Eb5:4 | C5:4 Eb5:2 Ab5:4 G5:2 Ab5:4 | B5:6 Ab5:2 G5:8 | G5:4 C6:2 Eb6:4 D6:2 C6:4 | Ab5:6 G5:2 F5:4 C5:4 | F5:4 Ab5:2 Db6:4 C6:2 Db6:4 | B5:4 D6:2 B5:2 G5:4 F5:4"
+priv const BOSS_WIDE: str = "Eb5:8 Ab5:6 Bb5:2 | Bb5:6 Ab5:2 F5:8 | G5:8 C6:6 D6:2 | Eb6:6 D6:2 C6:8 | C6:6 Bb5:2 Ab5:4 Eb5:4 | D6:6 C6:2 Bb5:4 F5:4 | B5:4 D6:4 G5:4 B5:4 | F5:2 G5:2 Ab5:2 G5:2 F5:2 D5:2 B4:4"
+priv const BOSS_FALL: str = "C6:2 B5:2 Bb5:2 A5:2 Ab5:2 G5:2 F#5:2 F5:2 | F#5:2 A5:2 C6:2 A5:2 F#5:2 Eb5:2 C5:4 | Eb6:2 D6:2 Db6:2 C6:2 B5:2 Bb5:2 A5:2 Ab5:2 | G5:2 Ab5:2 B5:2 Ab5:2 G5:2 F5:2 D5:2 B4:2"
+priv const BOSS_CLOSER: str = "C5:4 Eb5:2 G5:4 F#5:2 G5:4 | C6:2 D6:2 Eb6:2 D6:2 C6:4 G5:4 | C5:4 Eb5:2 Ab5:4 G5:2 Ab5:4 | B5:2 C6:2 D6:2 C6:2 B5:4 G5:4 | G5:4 C6:2 Eb6:4 D6:2 C6:4 | Ab5:2 C6:2 F5:2 Ab5:2 C6:4 Ab5:4 | F5:4 Ab5:2 Db6:4 C6:2 Db6:4 | D6:4 B5:2 G5:2 F5:4 D5:4"
+priv const BOSS_SECOND: str = "G4:4 C5:2 Eb5:4 C5:2 Eb5:4 | G5:2 G5:2 G5:2 G5:2 Eb5:4 Eb5:4 | Ab4:4 C5:2 Eb5:4 Eb5:2 Eb5:4 | G5:2 G5:2 B5:2 G5:2 G5:4 D5:4 | Eb5:4 G5:2 C6:4 G5:2 G5:4 | F5:2 F5:2 C5:2 F5:2 Ab5:4 F5:4 | Db5:4 F5:2 Ab5:4 Ab5:2 Ab5:4 | B5:4 G5:2 D5:2 D5:4 B4:4"
+priv const BOSS_STEPS: str = "C6:12 Bb5:4 | D6:12 C6:4 | Db6:8 F5:4 Ab5:4 | B5:4 G5:4 F5:4 D5:4"
+
+/// The riff on the root of each bar: it leans on the tritone over minor chords, on the fifth over major ones.
+priv fn riff(mut d: Desk, g: Grid, over: Bars, h: [Harmony], vel: f32) {
+    let minor: [i32; 9] = [0, 0, 0, 3, 0, 6, 5, 3, -1]
+    let major: [i32; 9] = [0, 0, 0, 4, 0, 7, 5, 4, 2]
+    let when: [u64; 9] = [0, 2, 3, 4, 6, 8, 10, 12, 14]
+    for b in over.from..over.to {
+        let c = h[b * 2].ground(33)
+        let third = ((h[b * 2].tones[1] - c.to_i32()) % 12 + 12) % 12
+        for k in 0..9 {
+            let up = if third == 3 { minor[k] } else { major[k] }
+            let len: u64 = if k == 1 || k == 2 { 1 } else { 2 }
+            let loud: f32 = if k == 0 || k == 5 { 1.0 } else { 0.84 }
+            d.bass(g.at(b, when[k]), len * g.step * 84 / 100, c + up.to_f32(), loud * vel)
+        }
+    }
+}
+
+pub fn boss_theme() -> audio.Buffer {
+    let g = DUEL
+    let n = g.at(36, 0)
+    let h = changes("Cm Cm Db G7 | Cm Cm Ab G7 Cm Fm Db G7 | Ab Bb Cm Cm Ab Bb G G7 | Cm F#o Cm G7 | Cm Cm Ab G7 Cm Fm Db G7 | Ab Bb Db G7")
+    let out = audio.Buffer.silent(audio.SR, n)
+    let room = Space { seconds: 1.5, before_ms: 12.0, damp: 0.55, wet: 0.40, echo_ms: 250.0, feedback: 0.30, echo_wet: 0.45 }
+
+    let bass = Desk.new(n, true)
+    riff(mut bass, g, bars(0, 12), h, 1.0)
+    bass.bass_line(g, bars(12, 20), h, 33, "r.r.o.r.r.r.o.f.", 1.0)
+    riff(mut bass, g, bars(20, 32), h, 1.0)
+    bass.bass_line(g, bars(32, 36), h, 33, "r.r.r.r.r.r.r.r.", 1.0)
+    layer(mut out, bass, room, -21.0)
+
+    let drums = Desk.new(n, true)
+    drums.beat(g, bars(0, 4), .Kick, "x.....x.x.......", 1.0)
+    for part in [bars(4, 12), bars(24, 32)] {
+        drums.beat(g, part, .Kick, "x.x...x.x.x...x.", 0.95)
+        drums.beat(g, part, .Snare, "....x.......x...", 1.0)
+        drums.beat(g, part, .Hat, "x.o.x.o.x.o.x.o.", 0.6)
+    }
+    drums.beat(g, bars(12, 20), .Kick, "x.....x...x.....", 0.95)
+    drums.beat(g, bars(12, 20), .Snare, "........x.......", 1.05)
+    drums.beat(g, bars(12, 20), .Open, "..x...x...x...x.", 0.7)
+    drums.beat(g, bars(20, 24), .Kick, "x...............", 1.0)
+    drums.beat(g, bars(32, 35), .Kick, "x.x.x.x.x.x.x.x.", 0.8)
+    drums.beat(g, bars(32, 35), .Snare, "........x.......", 1.0)
+    drums.beat(g, bars(0, 4), .Anvil, "x...............", 1.0)
+    drums.beat(g, bars(20, 24), .Anvil, "x.......x.......", 0.9)
+    for b in [0u64, 4, 12, 16, 20, 24, 28, 32] { drums.beat(g, bars(b, b + 1), .Crash, "x...............", 0.95) }
+    for b in 0..3 { drums.fill(g, b, "............f.ff", 0.9) }
+    drums.fill(g, 3, "f...f...l.l.mmhh", 1.0)
+    drums.fill(g, 11, "........h.mhm.lf", 1.0)
+    drums.fill(g, 19, "........hhmmllff", 1.0)
+    for b in 20..23 { drums.fill(g, b, "f..l..f.f..l..f.", 0.95) }
+    drums.fill(g, 23, "f.l.m.h.ssssssss", 0.95)
+    drums.fill(g, 31, "........h.mhm.lf", 1.0)
+    drums.fill(g, 35, "f.f.l.l.mmhhssss", 1.0)
+    for b in [0u64, 2, 20, 22] { drums.kettle(g.at(b, 0), 36.0, 1.0) }
+    layer(mut out, drums, room, -20.5)
+
+    let lead = Desk.new(n, true)
+    let voice = Reed {
+        env: Env { attack: 0.004, decay: 0.22, sustain: 0.72, release: 0.035 }
+        width: 0.25, sway: 0.06, cut: 4000.0, bite: 0.7, cents: 7.0, vibrato: 18.0, wait: 0.14, under: 0.30, gain: 0.2
+        place: Place { pan: 0.05, hall: 0.22, echo: 0.16 }
+    }
+    lead.play(g, 4, tune(BOSS_HUNT, 16), 0.0, 1.0, 0.92, voice)
+    lead.play(g, 12, tune(BOSS_WIDE, 16), 0.0, 1.0, 0.97, voice)
+    lead.play(g, 20, tune(BOSS_FALL, 16), 0.0, 0.9, 0.80, Reed { width: 0.125, ..voice })
+    lead.play(g, 24, tune(BOSS_CLOSER, 16), 0.0, 1.0, 0.92, voice)
+    lead.play(g, 32, tune(BOSS_STEPS, 16), 0.0, 1.0, 0.97, voice)
+    layer(mut out, lead, room, -20.0)
+
+    let other = Desk.new(n, true)
+    other.play(g, 24, tune(BOSS_SECOND, 16), 0.0, 1.0, 0.92, Reed { width: 0.5, cut: 2600.0, under: 0.0, place: Place { pan: -0.35, hall: 0.25, echo: 0.1 }, ..voice })
+    other.play(g, 12, tune(BOSS_WIDE, 16), -12.0, 0.9, 0.97, Reed { width: 0.5, cut: 2000.0, under: 0.0, place: Place { pan: -0.3, hall: 0.25 }, ..voice })
+    layer(mut out, other, room, -25.5)
+
+    let quill = Desk.new(n, true)
+    let right = Place { pan: 0.28, hall: 0.2, echo: 0.05 }
+    quill.broken(g, bars(4, 12), h, 60, "0.1.2.1.3.1.2.1.", 0.9, right)
+    quill.broken(g, bars(12, 20), h, 55, "0.2.4.2.5.2.4.2.", 0.9, right)
+    quill.broken(g, bars(24, 32), h, 60, "0012321001232100", 0.85, right)
+    quill.broken(g, bars(32, 36), h, 55, "0.2.4.2.5.2.4.2.", 0.9, right)
+    layer(mut out, quill, room, -26.0)
+
+    let pipes = Desk.new(n, true)
+    let stab = Organ { env: Env { attack: 0.005, decay: 0.12, sustain: 0.6, release: 0.035 }, place: Place { hall: 0.3 } }
+    let full = Organ { stops: [0.8, 0.6, 0.25, 0.3, 0.1, 0.1], place: Place { hall: 0.35 } }
+    pipes.chords(g, bars(0, 4), h, 55, "x~~.........x~x~", 1.1, stab)
+    pipes.chords(g, bars(4, 12), h, 55, "x~....x~....x~..", 0.95, stab)
+    pipes.chords(g, bars(12, 20), h, 55, "x~~~~~~~x~~~~~~~", 0.8, full)
+    pipes.chords(g, bars(20, 24), h, 55, "x~~.x~~.x~~.x~~.", 1.0, stab)
+    pipes.chords(g, bars(24, 32), h, 55, "x~....x~....x~..", 1.0, stab)
+    pipes.chords(g, bars(32, 36), h, 55, "x~~~~~~~~~~~~~~~", 0.9, full)
+    layer(mut out, pipes, room, -25.0)
+
+    let choir = Desk.new(n, true)
+    let shout = Choir { from: audio.Vowel.A, to: audio.Vowel.A, attack: 0.03, bright: 0.6 }
+    choir.choir(g, bars(0, 4), h, 50, 0.9, Choir { from: audio.Vowel.O, to: audio.Vowel.U })
+    choir.choir(g, bars(12, 20), h, 58, 0.9, Choir { from: audio.Vowel.O, to: audio.Vowel.A })
+    choir.choir(g, bars(20, 24), h, 53, 1.0, shout)
+    choir.choir(g, bars(24, 32), h, 58, 0.7, shout)
+    choir.choir(g, bars(32, 36), h, 58, 1.0, shout)
+    layer(mut out, choir, room, -25.0)
+
+    let bows = Desk.new(n, true)
+    let shiver = Strings { env: Env { attack: 0.02, decay: 0.5, sustain: 0.9, release: 0.05 }, cut: 1500.0, bow: 12.0, place: Place { hall: 0.25 } }
+    bows.pad(g, bars(0, 4), h, 48, 1.0, shiver)
+    bows.pad(g, bars(20, 24), h, 48, 1.0, shiver)
+    bows.pad(g, bars(32, 36), h, 48, 1.0, shiver)
+    layer(mut out, bows, room, -26.5)
+
+    seal(out, -2.5, -2.0)
+}

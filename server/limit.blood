@@ -1,0 +1,25 @@
+/// Every visitor is an open file, and systems allow a program only a few hundred unless it asks for more.
+namespace server
+
+@derive(Copy)
+@repr(C)
+priv struct Limit { now: u64, most: u64 }
+
+@target(os: "linux", os: "macos")
+priv extern service Limits {
+    fn getrlimit(what: i32, mut limit: Limit) -> i32 fails { std.os.Errno } = "getrlimit"
+    fn setrlimit(what: i32, limit: Limit) -> i32 fails { std.os.Errno } = "setrlimit"
+}
+
+/// Asks for as many as there may be, and says how many it is.
+priv fn allow_files() -> u64 needs { Limits } {
+    let files: i32 = if std.os.target() is .Linux { 7 } else { 8 }
+    let limit = Limit { now: 0, most: 0 }
+    try {
+        let _ = Limits.getrlimit(files, mut limit)?
+        // macOS says "no limit" and then refuses more than this.
+        let most = if std.os.target() is .MacOs { std.num.min(limit.most, 10240) } else { limit.most }
+        let _ = Limits.setrlimit(files, Limit { now: most, most: limit.most })?
+        most
+    } catch { std.os.Errno { .. } => limit.now }
+}

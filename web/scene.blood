@@ -1,0 +1,662 @@
+/// Puts the world on the canvas: ground, what lies flat, what stands (from the back to the front), what flies, light, letters.
+namespace web
+
+/// What stands is drawn by the height of its feet; one number holds that height, the kind of thing and its place in the list.
+priv const PROP: u64 = 0
+priv const FIND: u64 = 1
+priv const GROUND_SHOT: u64 = 2
+priv const FOE: u64 = 3
+priv const HERO: u64 = 4
+priv const DREAM: u64 = 5
+
+/// A colour for everyone: names, rings and arrows.
+priv const HUES: [u32; 10] = [0xf7b23e, 0x7fc8ff, 0xa8e84a, 0xff8ad0, 0xb48cff, 0x5fe0c0, 0xff8a5a, 0xe8e070, 0x8aa0ff, 0xf6a0a0]
+pub fn hue(slot: u64) -> u32 { HUES[slot % 10] }
+
+priv fn lerp(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+/// Between two places, but not across a jump.
+priv fn glide(x: f64, y: f64, x2: f64, y2: f64, k: f64) -> (f64, f64) {
+    if std.f64.abs(x2 - x) + std.f64.abs(y2 - y) > 90.0 { return if k < 0.5 { (x, y) } else { (x2, y2) } }
+    (lerp(x, x2, k), lerp(y, y2, k))
+}
+/// The picture of something that runs in a circle, each one a little out of step.
+priv fn App.beat(a: App, ms: f64, own: u64) -> u64 { (a.now / ms + (own * 7 % 16).to_f64() / 4.0).to_u64() }
+/// An unsteady flame, 0.8..1.
+priv fn App.flicker(a: App, own: i64) -> f64 { 0.8 + 0.2 * game.place_hash((a.now / 110.0).to_i64() + own * 31, own, 7) }
+
+pub fn App.paint(mut a: App, dt: f64) needs { Page } {
+    a.brush.clear()
+    a.look(dt)
+    a.ground()
+    a.flat()
+    a.standing()
+    a.flying()
+    a.effects()
+    a.mirror()
+    a.marks()
+    a.finish(dt)
+}
+
+/// Where the view is.
+priv fn App.look(mut a: App, dt: f64) {
+    let (x, y) = if a.playing { a.here() } else if a.shelf.len() > 0 && a.present > 0 {
+        let k = a.between()
+        let to = if a.shelf.len() > 1 { 1u64 } else { 0 }
+        glide(a.shelf[0].x, a.shelf[0].y, a.shelf[to].x, a.shelf[to].y, k)
+    } else { (a.camera_x + dt * 7.0, a.camera_y + dt * 2.0) }
+    if a.playing || std.f64.hypot(x - a.camera_x, y - a.camera_y) > 500.0 {
+        a.camera_x = x
+        a.camera_y = y
+    } else {
+        // Someone who watches is not thrown from one hunter to the next.
+        let k = 1.0 - std.f64.exp(-dt * 8.0)
+        a.camera_x += (x - a.camera_x) * k
+        a.camera_y += (y - a.camera_y) * k
+    }
+    // It swings, and does not jump about: that would look like a picture that hangs.
+    let sx = a.shake * 0.8 * std.f64.sin(a.now / 15.0)
+    let sy = a.shake * 0.8 * std.f64.sin(a.now / 19.0 + 1.0)
+    a.brush.left = on_grid(a.camera_x + sx - a.brush.wide / 2.0)
+    a.brush.top = on_grid(a.camera_y + sy - 6.0 - a.brush.high / 2.0)
+}
+
+/// Slow hills of chance over the tiles, 0..1.
+priv fn hills(x: i64, y: i64, wide: i64, salt: u32) -> f64 {
+    let gx = std.f64.floor(x.to_f64() / wide.to_f64()).to_i64()
+    let gy = std.f64.floor(y.to_f64() / wide.to_f64()).to_i64()
+    let fx = (x - gx * wide).to_f64() / wide.to_f64()
+    let fy = (y - gy * wide).to_f64() / wide.to_f64()
+    let sx = fx * fx * (3.0 - 2.0 * fx)
+    let sy = fy * fy * (3.0 - 2.0 * fy)
+    lerp(lerp(game.place_hash(gx, gy, salt), game.place_hash(gx + 1, gy, salt), sx), lerp(game.place_hash(gx, gy + 1, salt), game.place_hash(gx + 1, gy + 1, salt), sx), sy)
+}
+
+priv fn App.ground(mut a: App) {
+    let x0 = std.f64.floor(a.brush.left / 16.0).to_i64()
+    let y0 = std.f64.floor(a.brush.top / 16.0).to_i64()
+    let nx = (a.brush.wide / 16.0).to_i64() + 2
+    let ny = (a.brush.high / 16.0).to_i64() + 2
+    for y in y0..y0 + ny {
+        for x in x0..x0 + nx {
+            let r = game.place_hash(x, y, 21)
+            let earth = hills(x, y, 7, 22) + (r - 0.5) * 0.1
+            let paving = hills(x + 900, y, 9, 23) + (r - 0.5) * 0.06
+            let n: u64 = if paving > 0.74 { 10 + (r * 3.99).to_u64() } else if earth > 0.7 { 6 + (r * 3.99).to_u64() } else if r > 0.965 { 5 } else if r > 0.93 { 4 } else { (r * 4.0).to_u64() }
+            a.brush.put(.Ground, n, x.to_f64() * 16.0, y.to_f64() * 16.0, Look {})
+        }
+    }
+}
+
+/// What lies on the ground.
+priv fn App.flat(mut a: App) {
+    a.dance_floor()
+    for i in 0..a.stains.len() {
+        let s = a.stains[i]
+        a.brush.put(.Stain, s.n, s.x, s.y, Look { flip: s.flip, alpha: s.alpha, flash: if s.tint == 0xa81824 { 0.0 } else { 0.55 }, tint: s.tint })
+    }
+    if a.shelf.len() == 0 { return }
+    let (sx, sy) = a.slip()
+    let k = a.between()
+    // Burning ground, clouds and mist.
+    for i in 0..a.shelf[0].shots.len() {
+        let s = a.shelf[0].shots[i]
+        let mine = a.playing && s.by == a.own.slot
+        match s.form {
+            .Fire => {
+                let fade = std.f64.min((1.0 - s.age) * 4.0, 1.0)
+                a.brush.put(.Stain, s.id.to_u64(), s.x, s.y, Look { alpha: 0.5 * fade, flash: 0.8, tint: 0x1a1012, scale: std.f64.max(s.size / 11.0, 1.0) })
+                a.brush.light(s.x, s.y - 4.0, s.size * 2.6 + 20.0, 0xff9a4a, 0.85 * fade * a.flicker(s.id.to_i64()))
+            }
+            .Mist => {
+                let (x, y) = if mine { a.here() } else { a.placed(i, k) }
+                a.puffs(x, y - 4.0, s.size, s.id.to_i64(), 0x7fae3a, if mine { 0.34 } else { 0.16 })
+                a.brush.ring(x, y - 4.0, s.size, 1.0, 5.0, 0xa8e84a, if mine { 0.4 } else { 0.16 }, a.now / 6000.0)
+            }
+            .Cloud => a.puffs(s.x, s.y, s.size, s.id.to_i64(), 0x7fae3a, 0.42 * std.f64.min((1.0 - s.age) * 3.0, 1.0))
+            .Ring => {
+                let (x, y) = if mine { (s.x + sx * (1.0 - s.age), s.y + sy * (1.0 - s.age)) } else { (s.x, s.y) }
+                let to = a.shot_later(s.id)
+                let r = if to is .Some(n) { lerp(s.size, n.size, k) } else { s.size }
+                let fade = if mine { 0.95 } else { 0.4 }
+                a.brush.ring(x, y - 4.0, r, 2.0, 4.0, 0xffe08a, fade * (1.0 - s.age * 0.6), 0.0)
+                a.brush.ring(x, y - 4.0, r - 4.0, 1.0, 5.0, 0xc98a3a, fade * 0.6 * (1.0 - s.age), 0.3)
+                a.brush.light(x, y, r + 26.0, 0xffd080, 0.3 * (1.0 - s.age))
+            }
+            _ => {}
+        }
+    }
+    for i in 0..a.shows.len() {
+        let s = a.shows[i]
+        if s.age < 0.0 { continue }
+        let (x, y) = if s.mine { a.here() } else { (s.x, s.y) }
+        let t = s.age / s.life
+        if s.what is .Halo {
+            a.brush.put(.Halo, (t * 5.99).to_u64(), x, y, Look { alpha: 1.0 - t * 0.4 })
+            a.brush.light(x, y, 90.0, 0xffe6a0, 1.0 - t)
+        }
+        if s.what is .Wave {
+            let r = s.a * (1.0 - (1.0 - t) * (1.0 - t))
+            a.brush.ring(x, y - 6.0, r, 2.0, 4.0, s.tint, 1.0 - t, 0.0)
+            a.brush.light(x, y, r + 20.0, s.tint, 0.5 * (1.0 - t))
+        }
+    }
+}
+/// A cloud: puffs that wander about inside a circle.
+priv fn App.puffs(mut a: App, x: f64, y: f64, r: f64, seed: i64, tint: u32, alpha: f64) {
+    if !a.brush.sees(x, y, r) { return }
+    let n = std.num.clamp((r * r / 150.0).to_i64(), 5, 34)
+    for i in 0..n {
+        let far = std.f64.sqrt(game.place_hash(seed, i, 41)) * std.f64.max(r - 5.0, 1.0)
+        let way = game.place_hash(seed, i, 42) * std.f64.TAU + a.now / 1000.0 * (0.25 + game.place_hash(seed, i, 43) * 0.35)
+        let swell = 0.5 + 0.5 * std.f64.sin(a.now / 700.0 + i.to_f64() * 1.7)
+        a.brush.put(.Smoke, 1 + (swell * 2.0).to_u64(), x + std.f64.cos(way) * far, y + std.f64.sin(way) * far, Look { alpha: alpha * (0.6 + 0.4 * swell), flash: 0.75, tint, lit: 0.5, scale: 1.0 })
+    }
+}
+
+priv fn App.shot_later(a: App, id: u16) -> Option<wire.SeenShot> {
+    if a.shelf.len() < 2 { return .None }
+    let j = a.shot_at[id.to_u64()].to_u64()
+    if j < a.shelf[1].shots.len() && a.shelf[1].shots[j].id == id { .Some(a.shelf[1].shots[j]) } else { .None }
+}
+/// Where the shot `i` of the first picture is at this moment.
+priv fn App.placed(a: App, i: u64, k: f64) -> (f64, f64) {
+    let s = a.shelf[0].shots[i]
+    let .Some(n) = a.shot_later(s.id) else { return (s.x, s.y) }
+    glide(s.x, s.y, n.x, n.y, k)
+}
+
+priv fn App.shadow(mut a: App, x: f64, y: f64, size: f64) { a.brush.put(.Shadow, if size <= 6.0 { 0 } else if size <= 9.0 { 1 } else if size <= 14.0 { 2 } else { 3 }, x, y, Look { alpha: 0.45, lit: 0.0 }) }
+
+/// Everything with feet, from the back to the front.
+priv fn App.standing(mut a: App) {
+    let order: Vec<u64> = []
+    let top = a.brush.top - 200.0
+    let props: Vec<game.Prop> = []
+    for py in game.plot_of(a.brush.top - 20.0)..=game.plot_of(a.brush.top + a.brush.high + 70.0) {
+        for px in game.plot_of(a.brush.left - 30.0)..=game.plot_of(a.brush.left + a.brush.wide + 30.0) {
+            let .Some(p) = game.plot(px, py) else { continue }
+            if p.kind is .Bones | .Rubble {
+                let kind: art.Art = if p.kind is .Bones { .Bones } else { .Rubble }
+                a.brush.put(kind, p.look.to_u64(), p.x, p.y, Look { flip: p.look > 127 })
+                continue
+            }
+            order.push(key(p.y - top, PROP, props.len()))
+            props.push(p)
+        }
+    }
+    let k = a.between()
+    if a.shelf.len() > 0 {
+        for i in 0..a.shelf[0].finds.len() { order.push(key(a.shelf[0].finds[i].y - top, FIND, i)) }
+        for i in 0..a.shelf[0].shots.len() {
+            let s = a.shelf[0].shots[i]
+            if s.form is .Fire {
+                // A pool is many small flames, each in its own row.
+                let n = std.num.clamp((s.size / 4.0).to_u64(), 3, 9)
+                for j in 0..n { order.push(key(s.y + a.lick(s, j).1 - top, GROUND_SHOT, i * 16 + j)) }
+            } else if s.form is .Grave { order.push(key(s.y - top, GROUND_SHOT, i * 16)) }
+        }
+        for i in 0..a.shelf[0].foes.len() {
+            let (x, y) = a.foe_place(i, k)
+            if a.brush.sees(x, y - 16.0, 48.0) { order.push(key(y - top, FOE, i)) }
+        }
+        for i in 0..a.shelf[0].heroes.len() { order.push(key(a.hero_place(i, k).1 - top, HERO, i)) }
+        if a.present == 0 { for i in 0u64..18 { order.push(key(a.dream(i).1 - top, DREAM, i)) } }
+    }
+    order.sort()
+    for o in order {
+        let n = o & 0xffffff
+        match o >> 24 & 255 {
+            0 => a.prop(props[n])
+            1 => a.find(n, k)
+            2 => a.ground_shot(n)
+            3 => a.foe(n, k)
+            4 => a.hero(n, k)
+            _ => {
+                let (x, y) = a.dream(n)
+                a.shadow(x, y, 6.0)
+                a.brush.put(if n % 3 == 0 { .Bride } else { .Shambler }, a.beat(220.0, n), x, y, Look { flip: n % 2 == 1 })
+            }
+        }
+    }
+}
+priv fn key(y: f64, kind: u64, n: u64) -> u64 { (std.f64.clamp(y * 8.0, 0.0, 1000000.0)).to_u64() << 32 | kind << 24 | n }
+
+/// When nobody is in the night, the dead still wander over the title.
+priv fn App.dream(a: App, n: u64) -> (f64, f64) {
+    let i = n.to_i64()
+    let speed = if n % 2 == 1 { -9.0 } else { 9.0 }
+    let x = game.place_hash(i, 1, 61) * 700.0 + a.now / 1000.0 * speed * (0.6 + game.place_hash(i, 2, 61))
+    (a.brush.left - 40.0 + std.f64.rem_euclid(x - a.brush.left, a.brush.wide + 80.0), a.brush.top + 40.0 + std.f64.rem_euclid(game.place_hash(i, 3, 61) * 400.0 - a.brush.top, a.brush.high))
+}
+
+priv fn App.prop(mut a: App, p: game.Prop) {
+    let n = p.look.to_u64()
+    let seed = p.x.to_i64() * 7 + p.y.to_i64()
+    match p.kind {
+        .Grave => a.brush.put(.Grave, n, p.x, p.y, Look {})
+        .Cross => a.brush.put(.Cross, n, p.x, p.y, Look {})
+        .Angel => a.brush.put(.Angel, 0, p.x, p.y, Look {})
+        .Tree => a.brush.put(.Tree, n, p.x, p.y, Look { flip: n > 127 })
+        .Bush => a.brush.put(.Bush, n, p.x, p.y, Look { flip: n > 127 })
+        .Lamp => {
+            a.brush.put(.Lamp, a.beat(190.0, n), p.x, p.y, Look {})
+            a.brush.light(p.x, p.y - 20.0, 84.0, 0xffb060, 0.95 * a.flicker(seed))
+        }
+        .Candles => {
+            a.brush.put(.Candles, a.beat(170.0, n), p.x, p.y, Look {})
+            a.brush.light(p.x, p.y - 8.0, 48.0, 0xffa050, 0.85 * a.flicker(seed))
+        }
+        _ => {}
+    }
+}
+
+priv fn App.find(mut a: App, i: u64, k: f64) {
+    let f = a.shelf[0].finds[i]
+    let (x, y) = (f.x, f.y)
+    if a.shelf.len() > 1 {
+        let j = a.find_at[f.id.to_u64()].to_u64()
+        if j < a.shelf[1].finds.len() && a.shelf[1].finds[j].id == f.id {
+            let (nx, ny) = glide(x, y, a.shelf[1].finds[j].x, a.shelf[1].finds[j].y, k)
+            x = nx
+            y = ny
+        } else if f.flying && a.playing {
+            // It reaches its hunter between two pictures.
+            let (hx, hy) = a.here()
+            if std.f64.hypot(hx - x, hy - y) < 40.0 {
+                x = lerp(x, hx, k)
+                y = lerp(y, hy - 8.0, k)
+            }
+        }
+    }
+    let own = f.id.to_u64()
+    let bob = std.f64.round(std.f64.sin(a.now / 380.0 + own.to_f64()) * 1.2)
+    match f.kind {
+        .Gem => {
+            let glint: u64 = if a.beat(120.0, own) % 13 == 0 { 1 } else { 0 }
+            a.brush.put(.Gem, f.grand * 2 + glint, x, y - if f.flying { 5.0 } else { 0.0 }, Look { flash: if f.flying { 0.35 } else { 0.0 } })
+        }
+        .Heart => {
+            a.shadow(x, y, 5.0)
+            a.brush.put(.Heart, 0, x, y - 3.0 + bob, Look {})
+            a.brush.light(x, y - 4.0, 30.0, 0xff5060, 0.8)
+        }
+        .Magnet => {
+            a.shadow(x, y, 5.0)
+            a.brush.put(.Magnet, 0, x, y - 3.0 + bob, Look {})
+            a.brush.light(x, y - 4.0, 34.0, 0x70a0ff, 0.9)
+        }
+        .Moonstone => {
+            a.shadow(x, y, 5.0)
+            a.brush.put(.Moonstone, 0, x, y - 4.0 + bob, Look {})
+            a.brush.light(x, y - 4.0, 44.0, 0xff4050, 1.0)
+        }
+        .Chest => {
+            a.brush.put(.Chest, 0, x, y, Look {})
+            a.brush.light(x, y - 6.0, 56.0, 0xffc860, 0.75 + 0.25 * std.f64.sin(a.now / 200.0))
+            if a.beat(400.0, own) % 3 == 0 { a.brush.put(.Spark, a.beat(100.0, own), x + 5.0, y - 12.0, Look {}) }
+        }
+    }
+}
+
+/// Where the flame `j` of a pool burns, from its middle.
+priv fn App.lick(a: App, s: wire.SeenShot, j: u64) -> (f64, f64) {
+    let way = game.place_hash(s.id.to_i64(), j.to_i64(), 51) * std.f64.TAU
+    let far = std.f64.sqrt(game.place_hash(s.id.to_i64(), j.to_i64(), 52)) * s.size * 0.85
+    (std.f64.cos(way) * far, std.f64.sin(way) * far * 0.8)
+}
+priv fn App.ground_shot(mut a: App, n: u64) {
+    let s = a.shelf[0].shots[n / 16]
+    let j = n % 16
+    if s.form is .Grave {
+        let soon = s.age > 0.85
+        a.brush.put(.Mine, if soon { 1 } else { 0 }, s.x, s.y, Look { alpha: if a.playing && s.by != a.own.slot { 0.6 } else { 1.0 } })
+        return
+    }
+    let (dx, dy) = a.lick(s, j)
+    let fade = std.f64.min((1.0 - s.age) * 4.0, 1.0)
+    a.brush.put(.Flame, a.beat(90.0, n + j * 3), s.x + dx, s.y + dy, Look { alpha: fade, flip: j % 2 == 0 })
+}
+
+priv fn App.foe_place(a: App, i: u64, k: f64) -> (f64, f64) {
+    let f = a.shelf[0].foes[i]
+    if a.shelf.len() < 2 { return (f.x, f.y) }
+    let j = a.foe_at[f.id.to_u64()].to_u64()
+    if j >= a.shelf[1].foes.len() || a.shelf[1].foes[j].id != f.id { return (f.x, f.y) }
+    glide(f.x, f.y, a.shelf[1].foes[j].x, a.shelf[1].foes[j].y, k)
+}
+
+priv fn picture(k: game.Kind) -> (art.Art, f64) {
+    match k {
+        .Shambler => (.Shambler, 200.0)
+        .Bride => (.Bride, 180.0)
+        .Runner => (.Runner, 80.0)
+        .Crawler => (.Crawler, 160.0)
+        .Spitter => (.Spitter, 150.0)
+        .Bloater => (.Bloater, 170.0)
+        .Knight => (.Knight, 160.0)
+        .Wraith => (.Wraith, 130.0)
+        .Howler => (.Howler, 150.0)
+        .Brute => (.Brute, 200.0)
+        .Digger => (.Digger, 200.0)
+        .Choir => (.Choir, 225.0)
+        .Countess => (.Countess, 160.0)
+    }
+}
+
+priv fn App.foe(mut a: App, i: u64, k: f64) {
+    let f = a.shelf[0].foes[i]
+    let (x, y) = a.foe_place(i, k)
+    let own = f.id.to_u64()
+    let size = f.kind.breed().size
+    if f.buried {
+        a.brush.put(.Rubble, a.beat(90.0, own), x + a.dice.between(-2.0, 2.0), y, Look {})
+        if a.dice.chance(0.3) { a.smoke(1, x, y, 9.0, 0x8a7360) }
+        return
+    }
+    let (art, ms) = picture(f.kind)
+    let pose = a.pose(f, x, y)
+    let n = if pose is .Some(p) { p.n } else if f.frozen { own % 4 } else { a.beat(if f.chilled { ms * 1.7 } else if f.hasted { ms * 0.7 } else { ms }, own) }
+    let look = Look { flip: f.left }
+    let foot = y
+    if pose is .Some(p) {
+        look.flip = p.left
+        y -= p.hop
+    }
+    if f.elite { look.scale = 1.5 }
+    a.shadow(x, foot, if f.elite { size * 1.5 } else { size })
+    if f.kind is .Wraith { look.alpha = 0.85 }
+    if f.elite {
+        // Rank glows around the edges.
+        let glow = Look { flip: look.flip, scale: look.scale, lit: 0.0, flash: 1.0, tint: 0xd8202c, alpha: 0.6 + 0.3 * std.f64.sin(a.now / 160.0) }
+        for (dx, dy) in [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] { a.brush.put(art, n, x + dx, y + dy, glow) }
+        a.brush.light(x, y - 10.0, 54.0, 0xff3040, 0.8)
+    }
+    if f.struck {
+        look.flash = 0.85
+    } else if f.frozen {
+        look.flash = 0.5
+        look.tint = 0x9fe0ff
+    } else if f.burning && a.beat(120.0, own) % 2 == 0 {
+        look.flash = 0.3
+        look.tint = 0xff8a3a
+    } else if f.envenomed {
+        look.flash = 0.28
+        look.tint = 0x8fd03a
+    } else if f.chilled {
+        look.flash = 0.32
+        look.tint = 0x7fc8ff
+    } else if f.hasted {
+        look.flash = 0.22
+        look.tint = 0xb48cff
+    }
+    a.brush.put(art, n, x, y, look)
+    let high = a.brush.book.frame(art, n).h.to_f64() * look.scale
+    if f.burning {
+        a.brush.put(.Flame, a.beat(90.0, own), x + (own % 5).to_f64() - 2.0, y + 1.0, Look { alpha: 0.85 })
+        a.brush.light(x, y - 8.0, 34.0, 0xff8a3a, 0.55)
+    }
+    if f.frozen { a.brush.put(.Frozen, 0, x, y + 1.0, Look { alpha: 0.85, scale: if size > 9.0 { 2.0 } else { 1.0 } }) }
+    if f.marked { a.brush.put(.Drop, own, x, y - high - 4.0 + std.f64.round(std.f64.sin(a.now / 150.0)), GLOW) }
+    if f.boss {
+        match f.kind {
+            .Digger => a.brush.light(x + if f.left { 22.0 } else { -22.0 }, y - 33.0, 80.0, 0xffb060, 1.0)
+            .Countess => a.brush.light(x + if f.left { -25.0 } else { 25.0 }, y - 54.0, 90.0, 0xff4050, 1.0)
+            _ => a.brush.light(x, y - 20.0, 80.0, 0xd08090, 0.6)
+        }
+    }
+    if f.elite && f.life < 1.0 { a.life_bar(x, y - high - 5.0, 18.0, f.life, 0xd8202c) }
+}
+
+priv fn App.life_bar(mut a: App, x: f64, y: f64, wide: f64, part: f64, tint: u32) {
+    let left = x - wide / 2.0
+    a.brush.bar(left - 1.0, y - 1.0, wide + 2.0, 4.0, 0x0d0a12, 0.85)
+    a.brush.bar(left, y, std.f64.max(std.f64.round(wide * std.f64.clamp(part, 0.0, 1.0)), if part > 0.0 { 1.0 } else { 0.0 }), 2.0, tint, 1.0)
+}
+
+priv fn App.hero_place(a: App, i: u64, k: f64) -> (f64, f64) {
+    let h = a.shelf[0].heroes[i]
+    if a.playing && h.slot == a.own.slot { return a.here() }
+    if a.shelf.len() > 1 {
+        for n in a.shelf[1].heroes { if n.slot == h.slot { return glide(h.x, h.y, n.x, n.y, k) } }
+    }
+    (h.x, h.y)
+}
+
+priv fn App.hero(mut a: App, i: u64, k: f64) {
+    let h = a.shelf[0].heroes[i]
+    let own = a.playing && h.slot == a.own.slot
+    let (x, y) = a.hero_place(i, k)
+    let walking = if own { a.moving() } else { h.walking }
+    let left = if own { a.left } else { std.f64.cos(h.turn) < -0.01 }
+    let n = if walking { a.beat(115.0, h.slot) } else { 1 }
+    let fallen = if own { a.own.fallen >= 0.0 } else { h.fallen }
+    a.shadow(x, y, 6.0)
+    if !own { a.brush.ring(x, y, 8.0, 1.0, 4.0, hue(h.slot), 0.55, a.now / 1500.0) }
+    let look = Look { flip: left }
+    if own && a.hurt > 0.5 { look.flash = 0.6 }
+    if fallen {
+        look.turn = if left { std.f64.PI / 2.0 } else { -std.f64.PI / 2.0 }
+        a.brush.put(.Hero, 1, x + if left { -9.0 } else { 9.0 }, y - 3.0, look)
+        a.brush.light(x, y, 40.0, 0x8090c0, 0.5)
+        a.life_bar(x, y + 6.0, 18.0, if own { std.f64.max(a.own.raised, a.own.fallen / game.RISING) } else { h.raised }, 0xf6efe6)
+        return
+    }
+    a.brush.put(.Hero, n, x, y, look)
+    let side = if left { -6.0 } else { 6.0 }
+    a.brush.light(x + side, y - 7.0, if own { 172.0 } else { 124.0 }, 0xffdca8, (if own { 1.05 } else { 0.8 }) * (0.94 + 0.06 * a.flicker(h.slot.to_i64())))
+    let ward = if own { a.own.ward > 0.0 } else { h.ward }
+    if ward && (!own || a.own.ward > 1.0 || a.beat(90.0, 0) % 2 == 0) {
+        a.brush.ring(x, y - 9.0, 17.0, 2.0, 6.0, 0xbfe4ff, 0.8, a.now / 500.0)
+        a.brush.light(x, y - 9.0, 50.0, 0x90c0ff, 0.5)
+    }
+    let life = if own { a.own.life / std.f64.max(a.own.most, 1.0) } else { h.life }
+    // The own one is drawn over everything else, in `marks`.
+    if !own && life < 1.0 { a.life_bar(x, y + 5.0, 16.0, life, hue(h.slot)) }
+}
+
+priv fn App.flying(mut a: App) {
+    if a.shelf.len() == 0 { return }
+    let k = a.between()
+    let (sx, sy) = a.slip()
+    for i in 0..a.shelf[0].shots.len() {
+        let s = a.shelf[0].shots[i]
+        let mine = a.playing && s.by == a.own.slot
+        let (x, y) = a.placed(i, k)
+        // The own shots begin where the own hunter is seen, and are where the server has them soon after.
+        if mine {
+            let hold = if s.form is .Skull | .Ray { 1.0 } else if s.form is .Raven | .Spit | .Drop | .Shard | .Bone { 0.0 } else { std.f64.max(1.0 - s.age * 2.5, 0.0) }
+            x += sx * hold
+            y += sy * hold
+        }
+        let alpha = if mine || !a.playing || s.form is .Spit | .Drop { 1.0 } else { 0.6 }
+        let own = s.id.to_u64()
+        match s.form {
+            .Fang => a.brush.put(.Fang, 0, x, y - 8.0, Look { turn: s.turn, alpha, scale: std.f64.clamp(s.size / 4.0, 1.0, 2.5), lit: 0.35 })
+            .Stake => {
+                a.brush.line(x - std.f64.cos(s.turn) * 26.0, y - 8.0 - std.f64.sin(s.turn) * 26.0, x, y - 8.0, 2.0, 0xffe0b0, 0.25 * alpha, 1.0)
+                a.brush.put(.Stake, 0, x, y - 8.0, Look { turn: s.turn, alpha, scale: std.f64.clamp(s.size / 6.0, 1.0, 2.5), lit: 0.35 })
+            }
+            .Ice => {
+                a.brush.put(.Shard, 0, x, y - 7.0, Look { turn: s.turn, alpha, scale: std.f64.clamp(s.size / 4.0, 1.0, 2.5), lit: 0.0 })
+                if own % 3 == 0 { a.brush.light(x, y, 22.0, 0x70b8ff, 0.6) }
+            }
+            .Shard => a.brush.put(.Splinter, 0, x, y - 7.0, Look { turn: s.turn, alpha, lit: 0.2, scale: 1.0 })
+            .Bone => a.brush.put(.Fang, 0, x, y - 7.0, Look { turn: a.now / 60.0 + own.to_f64(), alpha, lit: 0.3 })
+            .Flask => {
+                a.shadow(x, y, 5.0)
+                a.brush.put(.Flask, a.beat(70.0, own), x, y - 8.0 - std.f64.sin(std.f64.min(s.age, 1.0) * std.f64.PI) * 28.0, Look { alpha })
+                a.brush.light(x, y - 14.0, 36.0, 0xff9a4a, 0.7)
+            }
+            .Skull => {
+                a.brush.put(.Skull, a.beat(180.0, own), x, y - 8.0, Look { alpha, scale: if s.size > 13.0 { 2.0 } else { 1.0 } })
+                a.brush.light(x, y - 8.0, 30.0, 0x70e0d0, 0.6 * alpha)
+            }
+            .Raven => {
+                // The wild hunt: a red streak behind each that dives.
+                if s.age > 0.5 {
+                    let (ux, uy) = (std.f64.cos(s.turn), std.f64.sin(s.turn))
+                    a.brush.line(x - ux * 34.0, y - 12.0 - uy * 34.0, x, y - 12.0, 5.0, 0xc8202c, 0.45 * alpha, 1.0)
+                    a.brush.line(x - ux * 20.0, y - 12.0 - uy * 20.0, x, y - 12.0, 2.0, 0xff9a80, 0.8 * alpha, 1.0)
+                    a.brush.light(x, y - 12.0, 44.0, 0xff4050, 0.9 * alpha)
+                }
+                a.brush.put(.Raven, a.beat(80.0, own), x, y - 12.0, Look { alpha, flip: std.f64.cos(s.turn) < 0.0 })
+                // Those of the old god carry his light. Of the others nobody knows what they have learnt.
+                if mine && a.build.bound(.Thunderbirds) { a.brush.light(x, y - 12.0, 26.0, 0x70b8ff, 0.5 + 0.3 * a.flicker(s.id.to_i64())) }
+            }
+            .Ray => {
+                let (ex, ey) = (x + std.f64.cos(s.turn) * s.reach, y - 8.0 + std.f64.sin(s.turn) * s.reach)
+                let thick = s.size * (1.0 + 0.2 * std.f64.sin(a.now / 40.0)) * std.f64.min((1.0 - s.age) * 5.0, 1.0)
+                a.ray(x, y - 8.0, ex, ey, std.f64.max(thick, 1.0), alpha)
+            }
+            .Spit => {
+                a.brush.put(.Spit, a.beat(100.0, own), x, y - 7.0, Look { turn: s.turn, lit: 0.0 })
+                a.brush.light(x, y - 7.0, 20.0, 0x90e040, 0.6)
+            }
+            .Drop => {
+                a.brush.put(.Bloodball, a.beat(90.0, own), x, y - 7.0, Look { lit: 0.0 })
+                a.brush.light(x, y - 7.0, 26.0, 0xff3040, 0.8)
+            }
+            _ => {}
+        }
+    }
+}
+/// A ray of blood: a dark edge, red, and a hot core.
+priv fn App.ray(mut a: App, x: f64, y: f64, x2: f64, y2: f64, thick: f64, alpha: f64) {
+    a.brush.line(x, y, x2, y2, thick * 2.0 + 4.0, 0x8a1020, 0.45 * alpha, 1.0)
+    a.brush.line(x, y, x2, y2, thick * 1.3 + 1.0, 0xe02038, 0.9 * alpha, 0.0)
+    a.brush.line(x, y, x2, y2, std.f64.max(thick * 0.5, 1.0), 0xffd8c8, alpha, 0.0)
+    for i in 0..6 { a.brush.light(lerp(x, x2, i.to_f64() / 5.0), lerp(y, y2, i.to_f64() / 5.0), 34.0, 0xff3040, 0.7 * alpha) }
+}
+
+priv fn App.effects(mut a: App) {
+    // The more there is to see, the thinner the smoke of each.
+    let blasts = a.shows.count { s => s.what is .Blast }.to_f64()
+    let smoke = std.f64.clamp(0.75 - blasts * 0.03, 0.3, 0.75)
+    for i in 0..a.shows.len() {
+        let s = a.shows[i]
+        if s.age < 0.0 { continue }
+        let t = s.age / s.life
+        let tinted = s.tint != 0xffffff
+        match s.what {
+            .Blast => {
+                // Its first pictures go by faster than its last.
+                let n = (std.f64.sqrt(t) * 6.99).to_u64()
+                a.brush.put(.Blast, n, s.x, s.y, Look { scale: s.size, flash: if tinted { 0.55 } else { 0.0 }, tint: s.tint, alpha: if n > 3 { smoke } else if tinted { 0.8 } else { 1.0 } })
+                a.brush.light(s.x, s.y, 60.0 * s.size + 24.0, if tinted { s.tint } else { 0xffa050 }, 1.2 * (1.0 - t))
+            }
+            .Spark => a.brush.put(.Spark, (t * 3.99).to_u64(), s.x, s.y, Look { flash: if tinted { 0.4 } else { 0.0 }, tint: s.tint })
+            .Smoke => a.brush.put(.Smoke, (t * 4.99).to_u64(), s.x, s.y - t * 6.0, Look { alpha: smoke, flash: if tinted { 0.6 } else { 0.0 }, tint: s.tint })
+            .Shatter => {
+                a.brush.put(.Shatter, (t * 4.99).to_u64(), s.x, s.y, Look { scale: s.size, lit: 0.0 })
+                a.brush.light(s.x, s.y, 50.0 * s.size, 0x80c8ff, 1.0 - t)
+            }
+            .Thunder => {
+                a.brush.put(.Thunder, (t * 3.99).to_u64(), s.x, s.y, Look { lit: 0.0, scale: s.size })
+                a.brush.light(s.x, s.y - 6.0, 110.0 * s.size, 0xa0c8ff, 1.5 * (1.0 - t))
+            }
+            .Slash => {
+                let (x, y) = if s.mine { a.here() } else { (s.x, s.y) }
+                a.brush.put(.Slash, (t * 4.99).to_u64(), x, y - 7.0, Look { turn: s.a, scale: s.size, lit: 0.0, alpha: if s.mine || !a.playing { 1.0 } else { 0.6 } })
+                a.brush.light(x + std.f64.cos(s.a) * 26.0, y - 7.0 + std.f64.sin(s.a) * 26.0, 60.0 * s.size, 0xff5060, 0.8 * (1.0 - t))
+            }
+            .Arc => {
+                a.brush.jagged(s.x, s.y, s.a, s.b, s.seed + (s.age * 24.0).to_i64(), 1.0 - t * 0.6)
+                a.brush.light(s.a, s.b, 40.0, 0x90c0ff, 1.0 - t)
+            }
+            .Beam => a.ray(s.x, s.y, s.a, s.b, 2.0 * (1.0 - t) + 0.5, 1.0 - t * 0.5)
+            _ => {}
+        }
+    }
+    for i in 0..a.bits.len() {
+        let b = a.bits[i]
+        a.brush.put(b.art, b.n, b.x, b.y - b.z, Look { turn: b.turn, alpha: if b.age > b.life * 0.7 { 0.6 } else { 1.0 }, flash: if b.tint == 0xffffff { 0.0 } else { 0.7 }, tint: b.tint, lit: b.lit })
+    }
+}
+
+/// Letters over it all: names, numbers, arrows to what is far.
+priv fn App.marks(mut a: App) {
+    let k = a.between()
+    if a.shelf.len() > 0 {
+        for i in 0..a.shelf[0].heroes.len() {
+            let h = a.shelf[0].heroes[i]
+            let own = a.playing && h.slot == a.own.slot
+            let (x, y) = a.hero_place(i, k)
+            if !own {
+                a.brush.write(a.called(h.slot), x, y - 33.0, hue(h.slot), 0.95, 1.0)
+                if h.paused || h.choosing { a.brush.write("...", x, y - 40.0, 0xf6efe6, 0.9, 1.0) }
+            } else {
+                if h.paused { a.brush.write("...", x, y - 33.0, 0xf6efe6, 0.9, 1.0) }
+                if !h.fallen { a.life_bar(x, y + 5.0, 16.0, a.own.life / std.f64.max(a.own.most, 1.0), 0xe03040) }
+            }
+        }
+        if a.playing { a.arrows(k) }
+        a.pointers()
+    }
+    for i in 0..a.shows.len() {
+        let s = a.shows[i]
+        if !(s.what is .Number) { continue }
+        let t = s.age / s.life
+        let up = 12.0 * (1.0 - (1.0 - t) * (1.0 - t))
+        let n = std.f64.round(s.a).to_i64()
+        let text = if s.seed == -1 { "-$n" } else if n >= 10000 { "${n / 1000}K" } else { "$n" }
+        a.brush.write(text, s.x, s.y - up, s.tint, if t > 0.7 { 0.55 } else { 1.0 }, s.size)
+    }
+}
+/// At the edge of the view: friends in their colour, bosses in red, a coffin in gold.
+priv fn App.arrows(mut a: App, k: f64) {
+    // The nearest five; whoever has fallen counts as nearer, because they need someone.
+    let (x, y) = a.here()
+    let near: Vec<(i64, u64)> = []
+    for i in 0..a.names.len() {
+        if a.names[i].slot == a.own.slot { continue }
+        near.push(((std.f64.hypot(a.names[i].x - x, a.names[i].y - y) * if a.names[i].fallen { 0.5 } else { 1.0 }).to_i64(), i))
+    }
+    near.sort()
+    for j in 0..std.num.min(near.len(), 5) {
+        let i = near[j].1
+        a.arrow(a.names[i].x, a.names[i].y, hue(a.names[i].slot), if a.names[i].fallen { "!" } else { "" }, 10.0)
+    }
+    for i in 0..a.shelf[0].foes.len() {
+        if !a.shelf[0].foes[i].boss { continue }
+        let (x, y) = a.foe_place(i, k)
+        a.arrow(x, y, 0xff3a4a, "", 20.0)
+    }
+}
+priv fn App.arrow(mut a: App, x: f64, y: f64, tint: u32, sign: str, off: f64) {
+    if a.brush.sees(x, y - 10.0, off) { return }
+    let cx = a.brush.left + a.brush.wide / 2.0
+    let cy = a.brush.top + a.brush.high / 2.0
+    let (dx, dy) = (x - cx, y - cy)
+    let by = std.f64.min((a.brush.wide / 2.0 - 12.0) / std.f64.max(std.f64.abs(dx), 0.01), (a.brush.high / 2.0 - 26.0) / std.f64.max(std.f64.abs(dy), 0.01))
+    let (px, py) = (cx + dx * by, cy + dy * by)
+    let turn = std.f64.atan2(dy, dx)
+    for side in [-1.0f64, 1.0] {
+        let w = turn + std.f64.PI - side * 0.65
+        a.brush.line(px, py, px + std.f64.cos(w) * 9.0, py + std.f64.sin(w) * 9.0, 4.0, 0x0d0a12, 0.8, 0.0)
+    }
+    for side in [-1.0f64, 1.0] {
+        let w = turn + std.f64.PI - side * 0.65
+        a.brush.line(px, py, px + std.f64.cos(w) * 8.0, py + std.f64.sin(w) * 8.0, 2.0, tint, 1.0, 0.0)
+    }
+    if sign.len() > 0 { a.brush.write(sign, px - std.f64.cos(turn) * 14.0, py - std.f64.sin(turn) * 14.0 - 2.0, tint, 1.0, 1.0) }
+}
+
+priv fn blend(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] { [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)] }
+/// The night turns from blue over purple to red, and gives way to the sun when it is won.
+priv fn App.finish(mut a: App, dt: f64) needs { Page } {
+    let hour = std.f64.clamp(a.clock / 900.0, 0.0, 1.0)
+    let night: [f64; 3] = if hour < 0.55 { blend([0.36, 0.43, 0.64], [0.43, 0.35, 0.62], hour / 0.55) } else { blend([0.43, 0.35, 0.62], [0.58, 0.28, 0.36], (hour - 0.55) / 0.45) }
+    let day = a.over && a.phase is .Dawn
+    a.dawn = std.f64.clamp(a.dawn + if day { dt / 5.0 } else { -dt }, 0.0, 1.0)
+    let light = blend(night, [1.05, 0.93, 0.8], a.dawn)
+    if a.over && a.phase is .Lost { light = [0.36, 0.14, 0.18] }
+    let (hush, flash) = a.hush_light()
+    light = blend(light, [0.2, 0.16, 0.34], hush * 0.9)
+    light = blend(light, [1.5, 1.4, 1.3], flash * 0.8)
+    let dark = if a.playing && (a.offer.len() > 0 || a.paused || a.over) && a.own.fallen < 0.0 { 0.72 } else if !a.playing || a.over { 0.12 } else if a.own.fallen >= 0.0 { 0.35 } else { 0.0 }
+    a.dim += (dark - a.dim) * (1.0 - std.f64.exp(-dt * 14.0))
+    // The title lies over a graveyard in the moonlight.
+    if a.present == 0 && !a.over { light = blend(light, [0.62, 0.7, 0.98], 0.8) }
+    let frame: Vec<f32> = [a.brush.wide.to_f32(), a.brush.high.to_f32(), light[0].to_f32(), light[1].to_f32(), light[2].to_f32(), a.hurt.to_f32(), a.dim.to_f32(), 0.03, 0.02, 0.06]
+    Page.draw(a.brush.sprites, a.brush.lights, frame)
+}

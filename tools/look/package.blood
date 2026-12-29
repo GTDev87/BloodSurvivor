@@ -1,0 +1,7 @@
+// Writes the page of all pictures as bytes, for tools/look.mjs.
+Package {
+    name: "look"
+    entry: "look.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [Dep { name: "art", caps: [] }]
+}

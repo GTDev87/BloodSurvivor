@@ -1,0 +1,19 @@
+/// `look <dir>` writes <dir>/page.rgba and <dir>/frames.txt: a line `name number x y w h ax ay` for every picture.
+namespace look
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let dir = std.os.args()[0].clone()
+        let book = art.Book.new()
+        let list = std.bytes.Bytes.new()
+        for a in art.Art.values() {
+            for i in 0..book.count(a) {
+                let f = book.frame(a, i)
+                list.push_str("${a.name()} $i ${f.x} ${f.y} ${f.w} ${f.h} ${f.ax} ${f.ay}\n")
+            }
+        }
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write("$dir/frames.txt", list.into_vec())?
+        std.sys.Fs.write("$dir/page.rgba", book.pixels.clone())?
+    }
+}

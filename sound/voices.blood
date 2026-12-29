@@ -1,0 +1,303 @@
+/// The instruments: pulse reeds and a stepped triangle from the consoles of old, a pipe organ, a
+/// harpsichord, a choir, strings and bells. Each is one function that lays one note on the desk.
+namespace bloodshot.survivor
+
+@inline
+priv fn pulse(mut phase: f32, dt: f32, width: f32) -> f32 {
+    let t = phase
+    phase = audio.wrap01(t + dt)
+    let flat = if t < width { 2.0 * (1.0 - width) } else { -2.0 * width }
+    let u = if t < width { t - width + 1.0 } else { t - width }
+    flat + audio.poly_blep(t, dt) - audio.poly_blep(u, dt)
+}
+
+@inline
+priv fn saw(mut phase: f32, dt: f32) -> f32 {
+    let t = phase
+    phase = audio.wrap01(t + dt)
+    2.0 * t - 1.0 - audio.poly_blep(t, dt)
+}
+
+/// Two pulses a few cents apart behind a soft low pass, with delayed vibrato and, if wanted, a
+/// square an octave below for body.
+@derive(Copy)
+pub struct Reed {
+    pub env: Env = Env {}
+    pub width: f32 = 0.25
+    /// How far the width wanders, slowly.
+    pub sway: f32 = 0.0
+    pub cut: f32 = 5000.0
+    /// How much further the filter opens at the attack.
+    pub bite: f32 = 0.0
+    pub cents: f32 = 5.0
+    pub vibrato: f32 = 0.0
+    pub wait: f32 = 0.20
+    pub under: f32 = 0.0
+    /// The note begins this many semitones away and slides home in `slide` seconds.
+    pub bend: f32 = 0.0
+    pub slide: f32 = 0.03
+    pub gain: f32 = 0.2
+    pub place: Place = Place {}
+}
+
+pub fn Desk.reed(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, v: Reed) {
+    let hz = audio.midi_to_hz(midi)
+    let held_s = held.to_f32() / RATE
+    let up = audio.fast_exp2(v.cents / 1200.0)
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let fl = audio.CytomicSvf.new(v.cut, 0.707)
+    let fr = audio.CytomicSvf.new(v.cut, 0.707)
+    let a: f32 = 0.0
+    let b: f32 = 0.41
+    let c: f32 = 0.0
+    let pitch = hz
+    let width = v.width
+    for i in 0..(held + v.env.tail()) {
+        let t = i.to_f32() / RATE
+        if (i & 31) == 0 {
+            let bloom = audio.clamp_f32((t - v.wait) * 4.0, 0.0, 1.0)
+            let shake = v.vibrato * bloom * audio.fast_sin01(audio.wrap01(t * 5.6))
+            let from = if t < v.slide { v.bend * (1.0 - t / v.slide) } else { 0.0 }
+            pitch = hz * audio.fast_exp2((shake * 0.01 + from) / 12.0)
+            width = v.width + v.sway * audio.fast_sin01(audio.wrap01(t * 0.9))
+            if v.bite > 0.0 {
+                let open = v.cut * (1.0 + v.bite * audio.fast_exp(t * -14.0))
+                fl.set_params(open, 0.707)
+                fr.set_params(open, 0.707)
+            }
+        }
+        let e = v.env.at(t, held_s) * vel * v.gain
+        let x = pulse(mut a, pitch * up / RATE, width)
+        let y = pulse(mut b, pitch / up / RATE, width)
+        let z: f32 = if v.under > 0.0 { pulse(mut c, pitch * 0.5 / RATE, 0.5) * v.under } else { 0.0 }
+        let l = fl.step(.LowPass, x * 0.65 + y * 0.35 + z)
+        let r = fr.step(.LowPass, x * 0.35 + y * 0.65 + z)
+        d.add(at + i, l * e * gl, r * e * gr, v.place.hall, v.place.echo)
+    }
+}
+
+/// The stepped triangle with a short plucked pulse on top, so that small loudspeakers hear the bass.
+pub fn Desk.bass(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32) {
+    let hz = audio.midi_to_hz(midi)
+    let env = Env { attack: 0.004, decay: 0.22, sustain: 0.62, release: 0.022 }
+    let held_s = held.to_f32() / RATE
+    let osc = audio.ChipOsc.new(1)
+    let soft = audio.CytomicSvf.new(2600.0, 0.707)
+    for i in 0..(held + env.tail()) {
+        let t = i.to_f32() / RATE
+        let x = soft.step(.LowPass, osc.step_triangle(hz)) * env.at(t, held_s) * vel * 0.52
+        d.add(at + i, x, x, 0.0, 0.0)
+    }
+    d.reed(at, held, midi, vel, Reed {
+        env: Env { attack: 0.003, decay: 0.09, sustain: 0.42, release: 0.02 }
+        width: 0.30, cut: 820.0, bite: 3.0, cents: 3.0, gain: 0.24
+    })
+}
+
+/// A pipe organ: six stops of pure tone, the two sides a hair apart, in a slow tremolo.
+@derive(Copy)
+pub struct Organ {
+    pub env: Env = Env { attack: 0.012, decay: 0.2, sustain: 0.9, release: 0.05 }
+    pub stops: [f32; 6] = [0.8, 0.7, 0.3, 0.4, 0.14, 0.16]
+    pub tremolo: f32 = 0.12
+    pub gain: f32 = 0.08
+    pub place: Place = Place {}
+}
+
+priv const RANKS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
+
+pub fn Desk.organ(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, v: Organ) {
+    let hz = audio.midi_to_hz(midi)
+    let held_s = held.to_f32() / RATE
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    let da = (hz * 1.0011 / RATE).to_f64()
+    let db = (hz * 0.9989 / RATE).to_f64()
+    for i in 0..(held + v.env.tail()) {
+        let t = i.to_f32() / RATE
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        for k in 0..6 {
+            if hz * RANKS[k] < 9000.0 {
+                l = l + v.stops[k] * audio.fast_sin01(audio.wrap01((a * RANKS[k].to_f64()).to_f32()))
+                r = r + v.stops[k] * audio.fast_sin01(audio.wrap01((b * RANKS[k].to_f64()).to_f32()))
+            }
+        }
+        a = a + da
+        b = b + db
+        if a >= 1.0 { a = a - 1.0 }
+        if b >= 1.0 { b = b - 1.0 }
+        let sway = audio.fast_sin01(audio.wrap01(t * 5.2)) * v.tremolo
+        let e = v.env.at(t, held_s) * vel * v.gain
+        d.add(at + i, l * e * gl * (1.0 + sway), r * e * gr * (1.0 - sway), v.place.hall, v.place.echo)
+    }
+}
+
+/// A harpsichord: two plucked strings an octave apart, damped when the key goes up.
+pub fn Desk.quill(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, place: Place) {
+    let hz = audio.midi_to_hz(midi)
+    let seed = 0x51ED_2701u64 + at * 31 + (midi * 100.0).to_u64()
+    let low = audio.PluckVoice.new()
+    let high = audio.PluckVoice.new()
+    low.trigger(hz, 0.42 * vel, place.pan, 0.24, 0.11, 0.78, 0.0, seed)
+    high.trigger(hz * 2.0, 0.17 * vel, place.pan, 0.34, 0.13, 0.74, 0.0, seed + 7)
+    let soft_l = audio.CytomicSvf.new(6800.0, 0.6)
+    let soft_r = audio.CytomicSvf.new(6800.0, 0.6)
+    let env = Env { attack: 0.0004, decay: 1.0, sustain: 1.0, release: 0.045 }
+    let held_s = held.to_f32() / RATE
+    for i in 0..(held + env.tail()) {
+        let e = env.at(i.to_f32() / RATE, held_s)
+        let (al, ar) = low.step()
+        let (bl, br) = high.step()
+        let l = soft_l.step(.LowPass, al + bl) * e
+        let r = soft_r.step(.LowPass, ar + br) * e
+        d.add(at + i, l, r, place.hall, place.echo)
+    }
+}
+
+/// How the choir sings a note.
+@derive(Copy)
+pub struct Choir {
+    pub from: audio.Vowel = audio.Vowel.A
+    pub to: audio.Vowel = audio.Vowel.O
+    pub attack: f32 = 0.09
+    pub release: f32 = 0.16
+    pub bright: f32 = 0.55
+    pub breath: f32 = 0.10
+    pub hall: f32 = 0.5
+}
+
+/// Two singers on one note, left and right of `pan`.
+pub fn Desk.sing(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, pan: f32, c: Choir) {
+    let part = if midi > 71.0 {
+        audio.VoicePart.Soprano
+    } else if midi > 64.0 {
+        audio.VoicePart.Alto
+    } else if midi > 55.0 {
+        audio.VoicePart.Tenor
+    } else {
+        audio.VoicePart.Bass
+    }
+    let env = Env { attack: 0.004, decay: 1.0, sustain: 1.0, release: c.release }
+    let held_s = held.to_f32() / RATE
+    for k in 0..2 {
+        let side: f32 = if k == 0 { -0.30 } else { 0.30 }
+        let off: f32 = if k == 0 { -0.05 } else { 0.06 }
+        let v = audio.VocalVoice.new_part(part)
+        v.trigger(
+            audio.midi_to_hz(midi + off), held + env.tail(), 0.30 * vel, audio.clamp_f32(pan + side, -1.0, 1.0),
+            c.from, c.to, 1.0, c.attack * 1000.0, 60.0, c.breath, c.bright,
+            14.0, 4.9 + 0.5 * k.to_f32(), 5.0, 0.0, 0.0, 0.0, 0x7A11u64 + at + k * 977 + (midi * 10.0).to_u64(),
+        )
+        for i in 0..(held + env.tail()) {
+            let e = env.at(i.to_f32() / RATE, held_s)
+            let (l, r) = v.step()
+            d.add(at + i, l * e, r * e, c.hall, 0.0)
+        }
+    }
+}
+
+/// Strings: three saws, slow to speak, dark.
+@derive(Copy)
+pub struct Strings {
+    pub env: Env = Env { attack: 0.16, decay: 0.5, sustain: 0.9, release: 0.18 }
+    pub cut: f32 = 1700.0
+    /// Tremolo of the bow, in strokes per second. Zero draws long bows.
+    pub bow: f32 = 0.0
+    pub gain: f32 = 0.09
+    pub place: Place = Place {}
+}
+
+pub fn Desk.strings(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, v: Strings) {
+    let hz = audio.midi_to_hz(midi)
+    let held_s = held.to_f32() / RATE
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let a: f32 = 0.0
+    let b: f32 = 0.33
+    let c: f32 = 0.71
+    let fl = audio.CytomicSvf.new(v.cut, 0.65)
+    let fr = audio.CytomicSvf.new(v.cut, 0.65)
+    for i in 0..(held + v.env.tail()) {
+        let t = i.to_f32() / RATE
+        let drift = 1.0 + 0.0016 * audio.fast_sin01(audio.wrap01(t * 4.7))
+        let x = saw(mut a, hz * drift / RATE)
+        let y = saw(mut b, hz * 1.0052 / RATE)
+        let z = saw(mut c, hz * 0.9950 / RATE)
+        let e = v.env.at(t, held_s) * vel * v.gain
+        if v.bow > 0.0 { e = e * (0.62 + 0.38 * audio.fast_sin01(audio.wrap01(t * v.bow + 0.25))) }
+        let l = fl.step(.LowPass, x * 0.8 + y)
+        let r = fr.step(.LowPass, x * 0.8 + z)
+        d.add(at + i, l * e * gl, r * e * gr, v.place.hall, v.place.echo)
+    }
+}
+
+/// One overtone of something that rings: its ratio to the ground tone, how loud, and the seconds
+/// until it has died away by 60 dB.
+@derive(Copy)
+pub struct Partial {
+    pub ratio: f32
+    pub amp: f32
+    pub ring: f32
+}
+
+/// A church bell: hum, prime, minor tierce, quint, nominal and the ones above.
+pub const BELL: [Partial; 9] = [
+    Partial { ratio: 0.5, amp: 0.55, ring: 1.0 },
+    Partial { ratio: 1.0, amp: 0.62, ring: 0.72 },
+    Partial { ratio: 1.189, amp: 0.55, ring: 0.60 },
+    Partial { ratio: 1.498, amp: 0.26, ring: 0.44 },
+    Partial { ratio: 2.0, amp: 0.80, ring: 0.42 },
+    Partial { ratio: 2.52, amp: 0.26, ring: 0.26 },
+    Partial { ratio: 3.01, amp: 0.30, ring: 0.21 },
+    Partial { ratio: 4.18, amp: 0.20, ring: 0.13 },
+    Partial { ratio: 5.43, amp: 0.13, ring: 0.09 },
+]
+
+/// The tine of a music box.
+pub const TINE: [Partial; 5] = [
+    Partial { ratio: 1.0, amp: 0.80, ring: 1.0 },
+    Partial { ratio: 2.002, amp: 0.26, ring: 0.55 },
+    Partial { ratio: 3.98, amp: 0.20, ring: 0.26 },
+    Partial { ratio: 6.27, amp: 0.10, ring: 0.10 },
+    Partial { ratio: 9.4, amp: 0.05, ring: 0.05 },
+]
+
+/// Glass and ice.
+pub const GLASS: [Partial; 6] = [
+    Partial { ratio: 1.0, amp: 0.62, ring: 1.0 },
+    Partial { ratio: 2.32, amp: 0.46, ring: 0.72 },
+    Partial { ratio: 3.87, amp: 0.30, ring: 0.50 },
+    Partial { ratio: 4.76, amp: 0.20, ring: 0.36 },
+    Partial { ratio: 5.71, amp: 0.13, ring: 0.28 },
+    Partial { ratio: 7.89, amp: 0.07, ring: 0.18 },
+]
+
+/// Rings `parts` over `hz`; `long` is how many seconds a partial of `ring: 1.0` takes to die away.
+pub fn Desk.ring(mut d: Desk, at: u64, hz: f32, long: f32, gain: f32, parts: [Partial], place: Place) {
+    let (gl, gr) = audio.equal_power_pan(place.pan)
+    for k in 0..parts.len() {
+        let p = parts[k]
+        let f = hz * p.ratio
+        if f < 15000.0 {
+            let n = frames(p.ring * long)
+            // The two sides beat slowly against each other, as cast metal does.
+            let a: f32 = 0.0
+            let b: f32 = 0.0
+            let da = (f * 1.0004) / RATE
+            let db = (f * 0.9996) / RATE
+            let fall = audio.fast_exp(-6.9 / (n + 1).to_f32())
+            let e = p.amp * gain
+            for i in 0..n {
+                let start: f32 = if i < 40 { i.to_f32() / 40.0 } else { 1.0 }
+                let left = n - i
+                let end: f32 = if left < 200 { left.to_f32() / 200.0 } else { 1.0 }
+                let g = e * start * end
+                d.add(at + i, audio.fast_sin01(a) * g * gl, audio.fast_sin01(b) * g * gr, place.hall, place.echo)
+                a = audio.wrap01(a + da)
+                b = audio.wrap01(b + db)
+                e = e * fall
+            }
+        }
+    }
+}

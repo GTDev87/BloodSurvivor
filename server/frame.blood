@@ -1,0 +1,84 @@
+/// The envelopes of a WebSocket (RFC 6455): what a browser sends is masked, what we send is not.
+namespace server
+
+priv const PART: u8 = 0
+priv const TEXT: u8 = 1
+priv const BINARY: u8 = 2
+priv const CLOSE: u8 = 8
+priv const PING: u8 = 9
+priv const PONG: u8 = 10
+
+/// Why a visitor is sent away, as the browser is told it.
+priv const GOING_AWAY: u16 = 1001
+priv const BROKEN: u16 = 1002
+priv const NO_TEXT: u16 = 1003
+priv const REFUSED: u16 = 1008
+priv const TOO_BIG: u16 = 1009
+
+/// The longest message a visitor may send.
+priv const LONGEST: u64 = 512
+
+@derive(Copy, Eq, Show)
+priv enum Envelope {
+    /// The rest has not arrived yet.
+    More
+    /// The content lies at `from..end`, still masked with the four bytes before it.
+    Whole { op: u8, last: bool, from: u64, end: u64 }
+    Wrong { code: u16 }
+}
+
+/// Reads the envelope that begins at `at`. One that is too long is refused before its content arrives.
+priv fn envelope(rx: [u8], at: u64) -> Envelope {
+    if at > rx.len() || rx.len() - at < 2 { return .More }
+    let op = rx[at] & 0x0f
+    let last = rx[at] & 0x80 != 0
+    let short = (rx[at + 1] & 0x7f).to_u64()
+    if rx[at] & 0x70 != 0 || rx[at + 1] & 0x80 == 0 { return .Wrong(BROKEN) }
+    if op >= CLOSE {
+        if op > PONG || !last || short > 125 { return .Wrong(BROKEN) }
+    } else if op > BINARY { return .Wrong(BROKEN) }
+    if short == 127 { return .Wrong(TOO_BIG) }
+    let from = at + 6
+    let long = short
+    if short == 126 {
+        if rx.len() - at < 4 { return .More }
+        long = std.bytes.load_u16_be(rx, at + 2).to_u64()
+        from += 2
+    }
+    if long > LONGEST { return .Wrong(TOO_BIG) }
+    if rx.len() < from + long { return .More }
+    .Whole { op, last, from, end: from + long }
+}
+
+/// Appends `rx[from..end]` without its mask.
+priv fn unmask(rx: [u8], from: u64, end: u64, mut into: std.bytes.Bytes) {
+    for i in from..end { into.push_byte(rx[i] ^ rx[from - 4 + (i - from) % 4]) }
+}
+
+/// Appends one whole message, or one word between the two ends.
+priv fn wrap(mut out: std.bytes.Bytes, op: u8, content: [u8]) {
+    let n = content.len()
+    out.push_byte(0x80 | op)
+    if n < 126 {
+        out.push_byte(n.to_u8())
+    } else if n < 65536 {
+        out.push_byte(126)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push_byte(127)
+        out.push_u64_be(n)
+    }
+    out.push_bytes(content)
+}
+
+priv fn wrap_close(mut out: std.bytes.Bytes, code: u16) { wrap(mut out, CLOSE, [(code >> 8).to_u8(), code.to_u8()]) }
+
+/// The answer to `Sec-WebSocket-Key`; none if that is not sixteen bytes in base64.
+priv fn accept_key(key: str) -> Option<str> {
+    let raw: [u8; 24] = [0; 24]
+    if key.len() != 24 || (std.enc.base64_decode_into(key, .Standard, mut raw) ?? 0) != 16 { return .None }
+    let joined = "${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    let out: [u8; 28] = [0; 28]
+    let _ = std.enc.base64_encode_into(std.crypto.sha1(joined), .Standard, mut out)
+    (try std.bytes.to_str(out)).ok()
+}

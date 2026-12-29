@@ -1,0 +1,159 @@
+/// Drums and everything that bursts: a falling sine for bodies, filtered noise (white, or in the
+/// coarse grains of an old console) for skins, wind, fire and earth.
+namespace bloodshot.survivor
+
+/// A falling sine: the body of drums, thuds and explosions.
+@derive(Copy)
+pub struct Thump {
+    pub from: f32 = 160.0
+    pub to: f32 = 50.0
+    /// Time constants of the fall of pitch and of loudness, in seconds.
+    pub fall: f32 = 0.025
+    pub decay: f32 = 0.09
+    pub attack: f32 = 0.0012
+    pub drive: f32 = 0.0
+    pub gain: f32 = 0.6
+    pub place: Place = Place {}
+}
+
+pub fn Desk.thump(mut d: Desk, at: u64, v: Thump) {
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let n = frames(v.attack + v.decay * 7.0)
+    let phase: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / RATE
+        let hz = v.to + (v.from - v.to) * audio.fast_exp(0.0 - t / v.fall)
+        phase = audio.wrap01(phase + hz / RATE)
+        let start: f32 = if t < v.attack { t / v.attack } else { 1.0 }
+        let x = audio.fast_sin01(phase) * audio.fast_exp(0.0 - t / v.decay) * start
+        if v.drive > 0.0 { x = audio.tanh7(x * (1.0 + v.drive)) }
+        let g = v.gain * (1.0 - i.to_f32() / n.to_f32())
+        d.add(at + i, x * g * gl, x * g * gr, v.place.hall, v.place.echo)
+    }
+}
+
+/// A burst of filtered noise.
+@derive(Copy)
+pub struct Gust {
+    /// The filter goes from here to there, in Hz.
+    pub from: f32 = 2000.0
+    pub to: f32 = 2000.0
+    pub q: f32 = 0.8
+    pub mode: audio.SvfMode = audio.SvfMode.BandPass
+    pub attack: f32 = 0.0015
+    pub hold: f32 = 0.0
+    pub decay: f32 = 0.05
+    /// Clock of the console's noise in Hz. Zero is white noise.
+    pub grain: f32 = 0.0
+    /// The clock at the end, zero to keep it.
+    pub grain_to: f32 = 0.0
+    /// How unsteady it burns, 0 to 1.
+    pub flutter: f32 = 0.0
+    pub drive: f32 = 0.0
+    pub gain: f32 = 0.4
+    pub seed: u64 = 77
+    pub place: Place = Place {}
+}
+
+pub fn Desk.gust(mut d: Desk, at: u64, v: Gust) {
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let n = frames(v.attack + v.hold + v.decay * 7.0)
+    let sweep = v.attack + v.hold + v.decay * 2.5
+    let f = audio.CytomicSvf.new(v.from, v.q)
+    let g = audio.CytomicSvf.new(v.from, v.q)
+    let dice = v.seed * 0x9E37_79B1u64 + 0x1234_5678u64
+    let clock: f32 = 1.0
+    let kept: f32 = 0.0
+    let grain = v.grain
+    let burn: f32 = 0.0
+    let want: f32 = 0.0
+    let moves = v.from != v.to
+    for i in 0..n {
+        let t = i.to_f32() / RATE
+        if (i & 15) == 0 {
+            let u = audio.clamp_f32(t / sweep, 0.0, 1.0)
+            if moves {
+                let hz = v.from * audio.fast_exp2(u * std.f32.log2(v.to / v.from))
+                f.set_params(hz, v.q)
+                g.set_params(hz, v.q)
+            }
+            if v.grain > 0.0 && v.grain_to > 0.0 { grain = v.grain + (v.grain_to - v.grain) * u }
+            if (i & 1023) == 0 { want = audio.rng_bipolar(mut dice) }
+            burn = burn + 0.04 * (want - burn)
+        }
+        let x: f32 = if v.grain > 0.0 {
+            clock = clock + grain / RATE
+            if clock >= 1.0 {
+                clock = clock - 1.0
+                kept = if audio.rng_bipolar(mut dice) > 0.0 { 0.8 } else { -0.8 }
+            }
+            kept
+        } else {
+            audio.rng_bipolar(mut dice)
+        }
+        let y: f32 = if v.grain > 0.0 { x } else { x * 0.6 + audio.rng_bipolar(mut dice) * 0.4 }
+        let e = if t < v.attack {
+            t / v.attack
+        } else if t < v.attack + v.hold {
+            1.0
+        } else {
+            audio.fast_exp((v.attack + v.hold - t) / v.decay)
+        }
+        let k = e * (1.0 - i.to_f32() / n.to_f32()) * (1.0 + v.flutter * burn * 1.6)
+        let l = f.step(v.mode, x) * k
+        let r = g.step(v.mode, y) * k
+        if v.drive > 0.0 {
+            l = audio.tanh7(l * (1.0 + v.drive))
+            r = audio.tanh7(r * (1.0 + v.drive))
+        }
+        d.add(at + i, l * v.gain * gl, r * v.gain * gr, v.place.hall, v.place.echo)
+    }
+}
+
+pub fn Desk.kick(mut d: Desk, at: u64, vel: f32) {
+    d.thump(at, Thump { from: 190.0, to: 49.0, fall: 0.020, decay: 0.080, drive: 0.7, gain: 0.60 * vel })
+    d.gust(at, Gust { from: 2600.0, to: 900.0, q: 0.7, decay: 0.005, gain: 0.55 * vel, seed: 3 })
+}
+
+pub fn Desk.snare(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: 0.04, hall: 0.22 }
+    d.thump(at, Thump { from: 290.0, to: 182.0, fall: 0.012, decay: 0.040, gain: 0.30 * vel, place })
+    d.gust(at, Gust { from: 3200.0, to: 2100.0, q: 0.55, decay: 0.050, gain: 1.10 * vel, seed: at / 5000 + 11, place })
+    d.gust(at, Gust { from: 5200.0, to: 5200.0, q: 0.6, decay: 0.030, grain: 15000.0, gain: 0.40 * vel, seed: 5, place })
+}
+
+pub fn Desk.hat(mut d: Desk, at: u64, vel: f32, open: bool) {
+    let decay: f32 = if open { 0.075 } else { 0.014 }
+    let place = Place { pan: 0.24, hall: 0.06 }
+    d.gust(at, Gust { from: 8200.0, to: 8200.0, q: 0.8, attack: 0.001, decay, gain: 0.62 * vel, seed: at / 5000 + 2, place })
+}
+
+pub fn Desk.crash(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: -0.22, hall: 0.3 }
+    d.gust(at, Gust { from: 6800.0, to: 4600.0, q: 0.45, decay: 0.34, gain: 0.50 * vel, flutter: 0.2, seed: 91, place })
+    d.gust(at, Gust { from: 3300.0, to: 3000.0, q: 1.6, decay: 0.16, gain: 0.20 * vel, seed: 92, place })
+}
+
+pub fn Desk.tom(mut d: Desk, at: u64, hz: f32, vel: f32, pan: f32) {
+    let place = Place { pan, hall: 0.25 }
+    d.thump(at, Thump { from: hz * 1.7, to: hz, fall: 0.028, decay: 0.085, drive: 0.3, gain: 0.46 * vel, place })
+    d.gust(at, Gust { from: hz * 9.0, to: hz * 5.0, q: 0.7, decay: 0.014, gain: 0.40 * vel, seed: 21, place })
+}
+
+/// A kettledrum: a tuned skin with a long breath.
+pub fn Desk.kettle(mut d: Desk, at: u64, midi: f32, vel: f32) {
+    let hz = audio.midi_to_hz(midi)
+    let place = Place { pan: -0.12, hall: 0.35 }
+    d.thump(at, Thump { from: hz * 1.12, to: hz, fall: 0.03, decay: 0.24, gain: 0.44 * vel, place })
+    d.thump(at, Thump { from: hz * 1.52, to: hz * 1.5, fall: 0.03, decay: 0.13, gain: 0.20 * vel, place })
+    d.thump(at, Thump { from: hz * 2.0, to: hz * 1.99, fall: 0.03, decay: 0.09, gain: 0.12 * vel, place })
+    d.gust(at, Gust { from: 900.0, to: 380.0, q: 0.7, decay: 0.018, gain: 0.50 * vel, seed: 31, place })
+}
+
+/// A hammer on iron, for the lord of the graveyard.
+pub fn Desk.anvil(mut d: Desk, at: u64, vel: f32) {
+    let track = audio.sfx.Track.new(audio.ms_to_ns(420.0), audio.SR)
+    track.strike(0, audio.sfx.ModalMaterial.Metal, 1180.0, 360.0, 0.55, 0.0, 0.5)
+    track.strike(0, audio.sfx.ModalMaterial.Metal, 1893.0, 220.0, 0.55, 0.0, 0.25)
+    d.lay(track.to_buffer(), at, 0.5 * vel, 0.3)
+}

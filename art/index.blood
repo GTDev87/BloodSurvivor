@@ -1,0 +1,130 @@
+/// Everything there is a picture of. The comment says how many pictures a thing has and which way it looks.
+namespace art
+
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Art {
+    // ---- people.blood: walk to the right, 4 pictures: contact, passing, contact, passing. The game mirrors them. Anchor between the feet.
+    /// The hunter: wide hat, red scarf that trails, long coat. About 16 by 22.
+    Hero
+    /// The common dead: arms out, torn shirt. About 14 by 20.
+    Shambler
+    /// The same in a torn dress, long hair.
+    Bride
+    /// Thin, bent forward, quick.
+    Runner
+    // ---- beasts.blood: the same four pictures
+    /// Has no legs, drags itself. About 18 by 10.
+    Crawler
+    /// Twice as broad as a man, small head, huge fists. About 28 by 30.
+    Brute
+    /// A swollen belly full of green gas, ready to burst. About 22 by 24.
+    Bloater
+    /// Long neck, jaw hanging open, acid dripping.
+    Spitter
+    /// A dead knight in rusty plate with a shield. About 18 by 24.
+    Knight
+    /// A torn shroud with a skull, floating, no feet; its rags wave.
+    Wraith
+    /// A thin tall woman, mouth wide open, hair standing up.
+    Howler
+    // ---- bosses.blood: 4 pictures each, about 48 to 64 high
+    /// A giant grave digger with a shovel and a lantern on his back.
+    Digger
+    /// A hill of bodies grown together, many heads that sing.
+    Choir
+    /// The lady of the blood moon: tall, crowned, cape of bats, pale.
+    Countess
+    // ---- world.blood
+    /// Ground, 16 by 16, anchor 0,0, fits itself on all sides in any order. 0-5 dark grass (0-3 nearly plain, 4 tufts, 5 small flowers), 6-9 bare earth, 10-13 old paving.
+    Ground
+    /// Grave stones, 4 kinds: round, broken, tall, slab. Anchor at the foot, as with everything that stands.
+    Grave
+    /// A stone cross and a crooked wooden one.
+    Cross
+    /// Bare black trees, 2 kinds, about 40 by 52.
+    Tree
+    /// 2 kinds of thorny bushes.
+    Bush
+    /// An iron lantern on a post, burning: 2 pictures that flicker.
+    Lamp
+    /// A weeping stone angel, about 24 by 38.
+    Angel
+    /// Lies flat: bones, a skull, a rib cage. 3 kinds.
+    Bones
+    /// Candles on the ground: 2 pictures that flicker.
+    Candles
+    /// Lies flat: stones and twigs, 3 kinds.
+    Rubble
+    // ---- things.blood: what flies points to the right, anchor in the middle
+    /// A bone dagger, about 11 by 5.
+    Fang
+    /// A heavy crossbow stake, about 18 by 5.
+    Stake
+    /// A splinter of ice, about 9 by 5.
+    Shard
+    /// A splinter of bone and blood, about 6 by 3.
+    Splinter
+    /// A bottle with a burning rag, 4 pictures that tumble.
+    Flask
+    /// A small fire that stands on the ground, 4 pictures, anchor at its foot, about 10 by 14.
+    Flame
+    /// A skull that burns with cold light, 2 pictures, about 11 by 11.
+    Skull
+    /// A raven in flight from the side, 4 pictures of the wing beat, about 15 by 11.
+    Raven
+    /// A small grave with a hand coming out: 2 pictures, waiting and about to burst.
+    Mine
+    /// A gob of acid, 2 pictures.
+    Spit
+    /// A drop of the countess: a ball of blood, 2 pictures.
+    Bloodball
+    /// Drops of blood turned to crystal, the experience: small, middle, great. 2 pictures of each that glint, so 0-1, 2-3, 4-5.
+    Gem
+    /// Heals: a heart in a small bottle.
+    Heart
+    /// Calls all gems: a horseshoe magnet.
+    Magnet
+    /// Clears the field: a small blood moon.
+    Moonstone
+    /// A coffin as a chest: shut, open.
+    Chest
+    // ---- effects.blood: anchor in the middle unless it says otherwise. Use the glowing letters for light.
+    /// The arc of a scythe that sweeps from up to down on the right side: 5 pictures, about 44 by 60, anchor at the middle of the left edge.
+    Slash
+    /// An explosion: 7 pictures from the flash to thin smoke, about 48 by 48.
+    Blast
+    /// Lightning strikes the ground: 4 pictures, about 24 by 90, anchor at the foot.
+    Thunder
+    /// A small star where something is struck: 4 pictures, about 13 by 13.
+    Spark
+    /// Smoke, 5 pictures, about 14 by 14.
+    Smoke
+    /// Blood on the ground: 8 different ones that lie flat, about 10 by 6 to 26 by 16. Dark colours: they stay.
+    Stain
+    /// Drops of blood in the air: 4 different ones, 2 to 4 pixels.
+    Drop
+    /// Ice bursts: 5 pictures, about 30 by 30.
+    Shatter
+    /// Ice around a frozen foe, about 18 by 18, 1 picture with holes to see through, anchor at the foot.
+    Frozen
+    /// Shadows on the ground, letter 0 only: small, middle, large, huge.
+    Shadow
+    /// A bat, 2 pictures.
+    Bat
+    /// A ring of light under somebody who rises a level: 6 pictures that grow, about 48 by 24.
+    Halo
+    // ---- icons.blood: 24 by 24, anchor 0,0
+    /// Weapons in the order of game.Weapon, then gifts in the order of game.Gift.
+    Icon
+    /// The bonds in the order of game.Bond.
+    Seal
+    /// A sun that rises over graves.
+    Sun
+    // ---- letters.blood
+    /// Three by five, white, in the order of `LETTERS`; anchor 0,0.
+    Letter
+    /// Nothing but white, 3 by 3: for rays, rings, bars.
+    Dot
+}
+
+pub fn Art.at(a: Art) -> u64 { a.tag() }

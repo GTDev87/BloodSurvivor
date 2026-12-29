@@ -1,0 +1,106 @@
+/// Which moment of the world is shown. Pictures of it come fifteen times a second, but a wireless network holds them back now and then and brings them in a heap. What is seen has to flow on evenly all the same.
+namespace web
+
+/// How late the world is shown, in steps: as little as the line allows.
+pub const LEAST: f64 = 3.0
+priv const MOST: f64 = 6.0
+/// From one picture to the next.
+priv const APART: f64 = 2.0
+/// So far beyond the last picture everything goes on as it was going.
+pub const GUESS: f64 = 7.0
+/// Further off than this nobody wants to see what was missed.
+priv const LOST: f64 = 15.0
+
+pub struct Tide {
+    /// How far the clock of the server is ahead of ours by each of the last pictures, in steps.
+    lately: Vec<f64> = []
+    /// The quickest of them: it tells best how late we are.
+    ahead: f64 = 0.0
+    late: f64 = LEAST
+    /// The step that is shown.
+    at: f64 = 0.0
+}
+
+/// The picture of step `beat` has come at the moment `now`, in milliseconds. True: it has nothing to do with those before.
+pub fn Tide.hear(mut t: Tide, beat: f64, now: f64, first: bool) -> bool {
+    let ahead = beat - now * 0.03
+    let anew = first || std.f64.abs(ahead - t.ahead) > 20.0
+    if anew { t.lately.clear() }
+    t.lately.push(ahead)
+    // Six seconds: long enough for the hiccups to be in it, short enough to notice another network.
+    if t.lately.len() > 90 { t.lately.drop_front(1) }
+    t.ahead = ahead
+    for a in t.lately { t.ahead = std.f64.max(t.ahead, a) }
+    if anew {
+        t.at = beat - t.late
+        return true
+    }
+    // Nine of ten pictures should be here in time; for the others there is `GUESS`.
+    let behind: Vec<f64> = []
+    for a in t.lately { behind.push(t.ahead - a) }
+    behind.sort()
+    let want = std.f64.clamp(APART + behind[behind.len() * 9 / 10] + 0.6, LEAST, MOST)
+    t.late += (want - t.late) * if want > t.late { 0.15 } else { 0.01 }
+    false
+}
+
+/// Goes on by `dt` seconds. `last`: the newest step that is known. The world runs a little faster or slower until it is where it should be; it never jumps, unless it is far off, and never turns back.
+pub fn Tide.flow(mut t: Tide, dt: f64, now: f64, last: f64) {
+    let want = now * 0.03 + t.ahead - t.late
+    let off = want - (t.at + dt * 30.0)
+    let to = if off > LOST { want } else { t.at + dt * 30.0 * (1.0 + std.f64.clamp(off * 0.12, -0.3, 1.0)) }
+    t.at = std.f64.max(t.at, std.f64.min(to, last + GUESS))
+}
+
+priv fn short(dx: f64, dy: f64, most: f64) -> (f64, f64) {
+    let far = std.f64.abs(dx) + std.f64.abs(dy)
+    if far <= most { (dx, dy) } else { (dx * most / far, dy * most / far) }
+}
+
+/// What the world will look like `GUESS` steps after `b`, if all goes on as it did since `a`. `places` is room to note where in `a` an id is.
+pub fn guess(a: wire.Picture, b: wire.Picture, mut places: Vec<u16>) -> wire.Picture {
+    let g = b.clone()
+    g.beat = b.beat + GUESS.to_u32()
+    g.events.clear()
+    g.names.clear()
+    if g.ball is .Some(ball) { if !b.asleep { g.ball = .Some(wire.SeenBall { since: ball.since + GUESS, ..ball }) } }
+    let since = b.beat.to_f64() - a.beat.to_f64()
+    // Too long ago to tell where anything was going.
+    if since < 1.0 || since > 8.0 { return g }
+    let f = GUESS / since
+    for i in 0..a.foes.len() { places[a.foes[i].id.to_u64()] = i.to_u16() }
+    for i in 0..b.foes.len() {
+        let j = places[b.foes[i].id.to_u64()].to_u64()
+        if j >= a.foes.len() || a.foes[j].id != b.foes[i].id { continue }
+        // Whoever has just been struck flies fast, but not for long.
+        let (dx, dy) = short((b.foes[i].x - a.foes[j].x) * f, (b.foes[i].y - a.foes[j].y) * f, 20.0)
+        g.foes[i].x += dx
+        g.foes[i].y += dy
+    }
+    for i in 0..a.shots.len() { places[a.shots[i].id.to_u64()] = i.to_u16() }
+    for i in 0..b.shots.len() {
+        let j = places[b.shots[i].id.to_u64()].to_u64()
+        if j >= a.shots.len() || a.shots[j].id != b.shots[i].id { continue }
+        let (dx, dy) = short((b.shots[i].x - a.shots[j].x) * f, (b.shots[i].y - a.shots[j].y) * f, 88.0)
+        g.shots[i].x += dx
+        g.shots[i].y += dy
+        g.shots[i].size = std.f64.max(b.shots[i].size + (b.shots[i].size - a.shots[j].size) * f, 0.0)
+    }
+    for i in 0..b.heroes.len() {
+        for h in a.heroes {
+            if h.slot != b.heroes[i].slot { continue }
+            let (dx, dy) = short((b.heroes[i].x - h.x) * f, (b.heroes[i].y - h.y) * f, 40.0)
+            g.heroes[i].x += dx
+            g.heroes[i].y += dy
+        }
+    }
+    if a.playing && b.playing {
+        let (dx, dy) = short((b.own.x - a.own.x) * f, (b.own.y - a.own.y) * f, 40.0)
+        g.own.x += dx
+        g.own.y += dy
+    }
+    let (dx, dy) = short((b.x - a.x) * f, (b.y - a.y) * f, 40.0)
+    g.x += dx
+    g.y += dy
+    g
+}

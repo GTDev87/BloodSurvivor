@@ -1,0 +1,265 @@
+/// What one visitor sees, as bytes. Places are told from the middle of the view in sixteenths of a pixel; numbers are little-endian.
+/// `read.blood` reads it back in the same order.
+namespace wire
+
+/// A little more than the view, so that things are known before they come in.
+priv const EDGE: f64 = 48.0
+priv const MOST: u64 = 900
+
+pub fn u16_at(b: [u8], i: u64) -> u16 { b[i].to_u16() | b[i + 1].to_u16() << 8 }
+
+priv fn place(mut out: std.bytes.Bytes, v: f64) { out.push_u16_le((std.f64.clamp(v * 16.0, -32000.0, 32000.0)).to_i16().to_u16()) }
+priv fn part(mut out: std.bytes.Bytes, v: f64) { out.push_byte((std.f64.clamp(v, 0.0, 1.0) * 255.0).to_u8()) }
+priv fn angle(mut out: std.bytes.Bytes, v: f64) { out.push_byte((std.f64.rem_euclid(v, std.f64.TAU) / std.f64.TAU * 256.0).to_u32().to_u8()) }
+priv fn real(mut out: std.bytes.Bytes, v: f64) { out.push_u64_le(v.to_bits()) }
+priv fn count_at(mut out: std.bytes.Bytes) -> u64 {
+    out.push_u16_le(0)
+    out.len() - 2
+}
+priv fn set_count(mut out: std.bytes.Bytes, at: u64, n: u64) {
+    let two = out.slice_mut(at, at + 2)
+    two[0] = n.to_u8()
+    two[1] = (n >> 8).to_u8()
+}
+pub fn flag(on: bool, bit: u32) -> u32 { if on { 1u32 << bit } else { 0 } }
+
+pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
+    let x = std.f64.round(h.visitors[v].x)
+    let y = std.f64.round(h.visitors[v].y)
+    let rx = h.visitors[v].wide / 2.0 + EDGE
+    let ry = h.visitors[v].high / 2.0 + EDGE
+    let hero = h.visitors[v].hero
+    out.push_byte(1)
+    // Once a second, but not to all in the same step; at once if somebody comes, for the news names them.
+    let names = h.news || (h.beats / 2 + v) % 15 == 0 || h.visitors[v].told == 0
+    // The deeds for the achievements in between, but the first and the last of a night at once.
+    let over = !(h.world.phase is .Night)
+    let tally = hero is .Some(_) && (over || (h.beats / 2 + v) % 15 == 7 || h.visitors[v].told == 0)
+    let mine = h.told(v)
+    let news = mine != h.visitors[v].told
+    let ball = h.world.ball.since > 0 && std.f64.hypot(x - h.world.ball.x, y - h.world.ball.y) < game.FLOOR + 160.0
+    h.visitors[v].told = mine
+    out.push_byte((flag(hero is .Some(_), 0) | flag(news, 1) | flag(names, 2) | flag(h.world.asleep, 3) | flag(over, 4) | flag(h.visitors[v].again, 5) | flag(tally, 6) | flag(ball, 7)).to_u8())
+    out.push_u32_le(h.beats.to_u32())
+    out.push_byte(h.world.phase.tag().to_u8())
+    out.push_byte(if h.next < 0.0 { 255 } else { std.f64.ceil(h.next).to_u8() })
+    out.push_u32_le((h.world.clock * 30.0).to_u32())
+    out.push_u16_le(h.world.night.to_u16())
+    out.push_u16_le(std.num.max(h.many, 1).to_u16())
+    out.push_u16_le(h.present.to_u16())
+    out.push_u32_le(x.to_i32().to_u32())
+    out.push_u32_le(y.to_i32().to_u32())
+    if hero is .Some(slot) {
+        tell_self(h.world.heroes[slot], slot, mut out)
+        if news { tell_build(h.world.heroes[slot], mut out) }
+    }
+    tell_heroes(h.world, h.faded, x, y, rx, ry, mut out)
+    tell_foes(h.world, x, y, rx, ry, mut out)
+    tell_shots(h.world, h.faded, x, y, rx, ry, mut out)
+    tell_finds(h.world, x, y, rx, ry, mut out)
+    tell_events(h.world, h.faded, h.ripe, x, y, rx, ry, mut out)
+    if names { tell_names(h.world, h.faded, x, y, mut out) }
+    if over { tell_deeds(h.world, hero, mut out) }
+    if tally { if hero is .Some(slot) { tell_tally(h.world.heroes[slot], mut out) } }
+    if ball { tell_ball(h.world, hero, x, y, mut out) }
+}
+
+/// A number that changes with everything `tell_build` tells.
+pub fn Hall.told(h: Hall, v: u64) -> u64 {
+    let .Some(slot) = h.visitors[v].hero else { return 1 }
+    let sum: u64 = 2 + slot * 1000003 + h.world.night.to_u64() * 7000003 + h.world.heroes[slot].offer_number.to_u64() * 131 + h.world.heroes[slot].offer.len() * 7
+    for n in h.world.heroes[slot].build.weapons { sum = sum % 1000000007 * 31 + n.to_u64() }
+    for n in h.world.heroes[slot].build.gifts { sum = sum % 1000000007 * 31 + n.to_u64() }
+    sum + h.world.heroes[slot].build.surges.to_u64()
+}
+
+priv fn tell_self(h: game.Hero, slot: u64, mut out: std.bytes.Bytes) {
+    out.push_u16_le(slot.to_u16())
+    out.push_u16_le(h.walked)
+    // In full, because the page walks on from here with the same numbers.
+    real(mut out, h.x)
+    real(mut out, h.y)
+    out.push_u16_le((h.traits.stride * 1000.0 + 0.5).to_u16())
+    out.push_u16_le(std.f64.ceil(h.life).to_u16())
+    out.push_u16_le(std.f64.ceil(h.traits.life).to_u16())
+    out.push_u16_le(h.level.to_u16())
+    part(mut out, h.blood / game.need(h.level))
+    out.push_u16_le(h.owed.to_u16())
+    out.push_byte(std.f64.min(std.f64.max(h.ward, if h.sheltered() { h.shelter } else { 0.0 }) * 20.0, 255.0).to_u8())
+    out.push_byte(if h.fallen < 0.0 { 255 } else { std.f64.min(h.fallen, 254.0).to_u8() })
+    part(mut out, h.raised)
+    out.push_u32_le(h.slain.to_u32())
+    out.push_byte((flag(h.paused, 0) | flag(h.quick > 0.0, 1)).to_u8())
+}
+
+/// Things are told as one number: weapons first, then gifts.
+pub fn code(t: game.Thing) -> u8 { t.number().to_u8() }
+priv fn tell_build(h: game.Hero, mut out: std.bytes.Bytes) {
+    for n in h.build.weapons { out.push_byte(n.to_u8()) }
+    for n in h.build.gifts { out.push_byte(n.to_u8()) }
+    out.push_u16_le(h.build.surges.to_u16())
+    out.push_byte(h.offer_number)
+    out.push_byte(h.offer.len().to_u8())
+    for t in h.offer { out.push_byte(code(t)) }
+}
+
+priv fn inside(x: f64, y: f64, rx: f64, ry: f64) -> bool { std.f64.abs(x) < rx && std.f64.abs(y) < ry }
+
+priv fn tell_heroes(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here || !inside(w.heroes[i].x - x, w.heroes[i].y - y, rx, ry) || n == MOST || (faded.any { f => f == i }) { continue }
+        n += 1
+        out.push_u16_le(i.to_u16())
+        place(mut out, w.heroes[i].x - x)
+        place(mut out, w.heroes[i].y - y)
+        angle(mut out, std.f64.atan2(w.heroes[i].dy, w.heroes[i].dx))
+        out.push_byte((flag(w.heroes[i].walking, 0) | flag(w.heroes[i].ward > 0.0 || w.heroes[i].sheltered(), 1) | flag(w.heroes[i].fallen >= 0.0, 2) | flag(w.heroes[i].paused, 3) | flag(w.heroes[i].choosing(), 4) | flag(w.heroes[i].row > 0 && w.invited(i), 5)).to_u8())
+        part(mut out, w.heroes[i].life / w.heroes[i].traits.life)
+        part(mut out, if w.heroes[i].fallen >= 0.0 { std.f64.max(w.heroes[i].raised, w.heroes[i].fallen / game.RISING) } else { 0.0 })
+    }
+    set_count(mut out, at, n)
+}
+
+priv fn tell_foes(w: game.World, x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for i in 0..w.foes.len() {
+        let dx = w.foes[i].x - x
+        let dy = w.foes[i].y - y
+        // Bosses are told from anywhere: an arrow at the edge points to them.
+        if !(w.foes[i].boss || inside(dx, dy, rx, ry)) || n >= if w.foes[i].boss { MOST + 3 } else { MOST } { continue }
+        n += 1
+        let known = w.foes[i].elite || w.foes[i].boss
+        out.push_u16_le(w.foes[i].id.to_u16())
+        out.push_byte((w.foes[i].kind.tag().to_u32() | flag(w.foes[i].dx < 0.0, 5) | flag(w.foes[i].elite, 6) | flag(known, 7)).to_u8())
+        place(mut out, dx)
+        place(mut out, dy)
+        out.push_byte((flag(w.foes[i].burn_for > 0.0, 0) | flag(w.foes[i].venom_for > 0.0, 1) | flag(w.foes[i].chill > 0.15, 2) | flag(w.foes[i].frozen > 0.0, 3) | flag(w.foes[i].mark_for > 0.0, 4) | flag(w.foes[i].struck < 0.09, 5) | flag(w.foes[i].hasted > 0.0, 6) | flag(w.foes[i].boss && w.foes[i].kind is .Digger && w.foes[i].plan == 1, 7)).to_u8())
+        if known { part(mut out, w.foes[i].life / w.foes[i].most) }
+    }
+    set_count(mut out, at, n)
+}
+
+priv fn tell_shots(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for i in 0..w.shots.len() {
+        let form = w.shots[i].form
+        let wide = if form is .Ray { w.shots[i].reach } else { w.shots[i].size }
+        if w.shots[i].size < 0.0 || w.shots[i].age < 0.0 || !inside(w.shots[i].x - x, w.shots[i].y - y, rx + wide, ry + wide) || n == MOST { continue }
+        // The fallen have neither skulls nor mist.
+        if form is .Skull | .Raven | .Mist && !w.heroes[w.shots[i].by].standing() { continue }
+        // Whoever is not shown does not shoot either.
+        if !(form is .Spit | .Drop) && (faded.any { f => f == w.shots[i].by }) { continue }
+        n += 1
+        out.push_u16_le(w.shots[i].id.to_u16())
+        out.push_byte(form.tag().to_u8())
+        out.push_u16_le(w.shots[i].by.to_u16())
+        place(mut out, w.shots[i].x - x)
+        place(mut out, w.shots[i].y - y)
+        angle(mut out, w.shots[i].turn)
+        out.push_byte(std.f64.min(w.shots[i].size, 255.0).to_u8())
+        // These have no age. A raven that dives says so here.
+        part(mut out, if form is .Skull | .Raven | .Mist { if w.shots[i].dives() { 1.0 } else { 0.0 } } else { w.shots[i].age / std.f64.max(w.shots[i].life, 0.01) })
+        if form is .Ray { out.push_u16_le(w.shots[i].reach.to_u16()) }
+    }
+    set_count(mut out, at, n)
+}
+
+priv fn tell_finds(w: game.World, x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for i in 0..w.finds.len() {
+        if !inside(w.finds[i].x - x, w.finds[i].y - y, rx, ry) || n == MOST { continue }
+        n += 1
+        let grand: u32 = if w.finds[i].worth >= 20.0 { 2 } else if w.finds[i].worth >= 4.0 { 1 } else { 0 }
+        out.push_u16_le(w.finds[i].id.to_u16())
+        out.push_byte((w.finds[i].kind.tag().to_u32() | grand << 4 | flag(w.finds[i].to > 0, 7)).to_u8())
+        place(mut out, w.finds[i].x - x)
+        place(mut out, w.finds[i].y - y)
+    }
+    set_count(mut out, at, n)
+}
+
+/// Does `a` name the hero this is about?
+pub fn personal(s: game.Sign) -> bool { s is .Wound | .Pick | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter | .Toll }
+priv fn tell_events(w: game.World, faded: [u64], ripe: u64, x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    let hits: u64 = 0
+    for i in 0..ripe {
+        let e = w.events[i]
+        // What concerns one hunter is told in any case.
+        if n >= if personal(e.what) { 400 } else { 220 } { continue }
+        if personal(e.what) && (faded.any { f => f.to_f64() == e.a }) { continue }
+        if !(e.what is .Boss) && !inside(e.x - x, e.y - y, rx + 40.0, ry + 40.0) { continue }
+        if e.what is .Hit {
+            // More numbers than these nobody can read.
+            hits += 1
+            if hits > 70 { continue }
+        }
+        n += 1
+        out.push_byte(e.what.tag().to_u8())
+        place(mut out, e.x - x)
+        place(mut out, e.y - y)
+        if e.what is .Arc | .Beam {
+            place(mut out, e.a - x)
+            place(mut out, e.b - y)
+        } else if e.what is .Sweep {
+            place(mut out, e.a)
+            place(mut out, e.b)
+        } else {
+            out.push_u16_le(std.f64.clamp(std.f64.round(e.a), 0.0, 65535.0).to_u16())
+            out.push_u16_le(std.f64.clamp(std.f64.round(e.b), 0.0, 65535.0).to_u16())
+        }
+    }
+    set_count(mut out, at, n)
+}
+
+/// Who is here, at most sixty-four of them. Places as whole pixels from the middle of the view, for the arrows at its edge.
+priv fn tell_names(w: game.World, faded: [u64], x: f64, y: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here || n == 64 || (faded.any { f => f == i }) { continue }
+        n += 1
+        out.push_u16_le(i.to_u16())
+        out.push_u16_le(w.heroes[i].level.to_u16())
+        out.push_u32_le(w.heroes[i].slain.to_u32())
+        out.push_byte((flag(w.heroes[i].fallen >= 0.0, 0)).to_u8())
+        out.push_u16_le(std.f64.clamp(w.heroes[i].x - x, -32000.0, 32000.0).to_i16().to_u16())
+        out.push_u16_le(std.f64.clamp(w.heroes[i].y - y, -32000.0, 32000.0).to_i16().to_u16())
+        out.push_byte(w.heroes[i].name.len().to_u8())
+        out.push_str(w.heroes[i].name)
+    }
+    set_count(mut out, at, n)
+}
+
+/// At the end of a night: what each weapon did, and for how many seconds this hunter was out there.
+priv fn tell_deeds(w: game.World, hero: Option<u64>, mut out: std.bytes.Bytes) {
+    for k in 0..game.Weapon.count() { out.push_u32_le(if hero is .Some(slot) { std.f64.min(w.heroes[slot].dealt[k], 4000000000.0).to_u32() } else { 0 }) }
+    out.push_byte(w.bosses.to_u8())
+    out.push_u16_le(if hero is .Some(slot) { (w.clock - w.heroes[slot].came).to_u16() } else { 0 })
+}
+
+/// What this hunter has done so far this night (game/tally.blood). Behind all that was there before, so that a page from before there were achievements does not stumble over it.
+priv fn tell_tally(h: game.Hero, mut out: std.bytes.Bytes) {
+    let all = h.account()
+    out.push_byte(all.len().to_u8())
+    for n in all { out.push_u32_le(std.num.min(n, 4294967295).to_u32()) }
+}
+
+/// The ball (game/ball.blood): how far it is, what is danced, and how this hunter is doing.
+priv fn tell_ball(w: game.World, hero: Option<u64>, x: f64, y: f64, mut out: std.bytes.Bytes) {
+    out.push_u16_le(w.ball.since.to_u16())
+    out.push_byte(w.ball.number.to_u8())
+    place(mut out, w.ball.x - x)
+    place(mut out, w.ball.y - y)
+    out.push_u16_le(w.ball.lead.to_u16())
+    let (right, row, hit) = if hero is .Some(slot) { (w.heroes[slot].right, w.heroes[slot].row, w.heroes[slot].hit) } else { (0u64, 0u64, 0u64) }
+    out.push_byte(right.to_u8())
+    out.push_byte(row.to_u8())
+    out.push_byte(hit.to_u8())
+}

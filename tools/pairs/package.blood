@@ -1,0 +1,7 @@
+// How much weapons and gifts lift each other: blood build tools/pairs --opt 2 -o build/pairs && build/pairs [level]
+Package {
+    name: "pairs"
+    entry: "pairs.main"
+    caps: [.Clock, .Stdio, .Env]
+    deps: [Dep { name: "game", caps: [] }]
+}

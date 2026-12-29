@@ -1,0 +1,230 @@
+/// What a hit does: damage, marks, reactions, and more hits. Everything a hit causes joins the same queue with less strength and less `proc`,
+/// so chains are long but end.
+namespace game
+
+/// More than this in one step is lost; it would not be seen either.
+priv const MOST: u64 = 9000
+
+pub fn World.settle(mut w: World) {
+    let i: u64 = 0
+    while i < w.blows.len() && i < MOST {
+        let b = w.blows[i]
+        w.land(b)
+        i += 1
+    }
+    w.blows.clear()
+}
+
+pub fn World.land(mut w: World, b: Blow) {
+    if b.foe >= w.foes.len() || w.foes[b.foe].id != b.id || w.foes[b.foe].gone || w.foes[b.foe].dances { return }
+    let f = w.foes[b.foe]
+    let t = w.heroes[b.by].traits
+    let harm = b.harm * if f.mark_for > 0.0 { 1.0 + f.mark } else { 1.0 }
+    let crit = w.dice.chance(t.crit)
+    if crit { harm *= 1.0 + t.crit_power }
+    if f.frozen > 0.0 && b.proc >= 0.3 && (harm > f.most * 0.12 || crit) {
+        // Ice breaks under a heavy blow.
+        harm *= 1.5
+        f.frozen = 0.0
+        w.count(b.by, .Shatters)
+        w.tell(.Blast, f.x, f.y, 20.0 * t.blast_size, 3.0)
+        w.around(b.by, .Rime, f.x, f.y, 20.0 * t.blast_size, harm * 0.3 * t.marks, 0.2, b.gen + 1, 40.0)
+        if w.heroes[b.by].build.has(.Rime) == MAX_LEVEL && b.gen < 3 { w.splinter(b, f, .Ice, 5, harm * 0.25) }
+    }
+    harm = std.f64.max(harm - f.armour, harm * 0.25)
+    f.life -= harm
+    f.struck = 0.0
+    f.owner = b.by
+    w.heroes[b.by].dealt[b.weapon.tag()] += harm
+    w.heroes[b.by].blow = std.f64.max(w.heroes[b.by].blow, harm)
+    if b.weapon is .Stake && w.heroes[b.by].bound(.Executioner) && !f.boss && f.life < f.most * 0.3 { f.life = 0.0 }
+    w.tell(.Hit, f.x, f.y - f.size, harm, if crit { 1.0 } else { 0.0 })
+    if b.push != 0.0 && !f.boss {
+        let dx = f.x - b.x
+        let dy = f.y - b.y
+        let d = std.f64.max(std.f64.hypot(dx, dy), 1.0)
+        f.vx += dx / d * b.push * f.light
+        f.vy += dy / d * b.push * f.light
+    }
+    w.mark(mut f, t, harm, b)
+    if t.leech > 0.0 && w.heroes[b.by].leeched < 6.0 {
+        let life = std.f64.min(harm * t.leech, 2.0)
+        w.heroes[b.by].leeched += life
+        w.heal(b.by, life)
+    }
+    w.foes[b.foe] = f
+    w.pass_on(f, t, b)
+    if f.life <= 0.0 { w.die(b.foe, b.by, b.weapon, b.gen) }
+}
+
+/// Fire, frost, venom, wounds, and what happens when two of them meet.
+pub fn World.mark(mut w: World, mut f: Foe, t: Traits, harm: f64, b: Blow) {
+    let m = t.marks
+    if t.mark > 0.0 {
+        f.mark = std.f64.max(f.mark, t.mark * m)
+        f.mark_for = 4.0
+    }
+    if t.bleed > 0.0 {
+        f.bleed = std.f64.max(f.bleed, harm * t.bleed * m / 2.0)
+        f.bleed_for = 2.5
+    }
+    if t.burn > 0.0 {
+        f.burn = std.f64.max(f.burn, harm * t.burn * m / 3.0)
+        f.burn_for = 3.0
+    }
+    if t.venom > 0.0 {
+        f.venom = std.f64.min(f.venom + harm * t.venom * (0.2 + b.proc * 0.8) * m / 4.0, 6.0 + f.most * 0.12)
+        f.venom_for = 4.0
+    }
+    if t.chill > 0.0 && f.frozen <= 0.0 { f.chill += t.chill * (0.3 + b.proc * 0.7) * m * if f.boss { 0.12 } else { 1.0 } }
+    if f.chill >= 1.0 {
+        if f.warm > 0.0 { f.chill = 0.95 } else {
+            f.chill = 0.0
+            f.frozen = if f.boss { 0.4 } else { 1.5 }
+            if f.boss { f.warm = 3.5 }
+        }
+    }
+    if f.settled > 0.0 || b.gen > 3 { return }
+    if f.burn_for > 0.0 && (f.chill > 0.3 || f.frozen > 0.0) {
+        f.settled = 1.0
+        f.burn_for = 0.0
+        f.chill = 0.0
+        f.frozen = 0.0
+        let r = 24.0 * t.blast_size
+        w.count(b.by, .Steam)
+        w.tell(.Blast, f.x, f.y, r, 1.0)
+        w.around(b.by, b.weapon, f.x, f.y, r, harm * 0.4 * m + f.burn * 1.5, 0.2, b.gen + 1, 60.0)
+    } else if f.burn_for > 0.0 && f.venom_for > 0.0 && f.venom > f.most * 0.01 {
+        f.settled = 1.0
+        let r = 24.0 * t.blast_size
+        w.count(b.by, .Bursts)
+        w.tell(.Blast, f.x, f.y, r, 2.0)
+        w.around(b.by, b.weapon, f.x, f.y, r, std.f64.min(f.venom * 2.0 * m, f.most * 0.12), 0.2, b.gen + 1, 60.0)
+        f.venom = 0.0
+        f.venom_for = 0.0
+    }
+}
+
+/// Lightning to neighbours, splinters of the hit.
+pub fn World.pass_on(mut w: World, f: Foe, t: Traits, b: Blow) {
+    if b.gen < 4 && t.chain > 0.0 {
+        let seen: [u32; 6] = [f.id, 0, 0, 0, 0, 0]
+        let n = std.num.min(w.dice.about(t.chain * b.proc), 5)
+        for _ in 0..n {
+            let .Some(g) = w.grid.nearest(w.foes, f.x, f.y, 64.0, seen) else { break }
+            let id = w.foes[g].id
+            seen = [id, seen[0], seen[1], seen[2], seen[3], seen[4]]
+            w.tell(.Arc, f.x, f.y, w.foes[g].x, w.foes[g].y)
+            w.strike(Blow { foe: g, id, by: b.by, weapon: b.weapon, harm: b.harm * 0.45, proc: b.proc * 0.35, gen: b.gen + 1, x: f.x, y: f.y })
+        }
+    }
+    if t.split > 0 && b.gen < 2 && b.proc >= 0.3 && w.dice.chance(b.proc) { w.splinter(b, f, .Shard, t.split, b.harm * t.split_power) }
+}
+
+pub fn World.splinter(mut w: World, b: Blow, f: Foe, form: Form, n: i64, harm: f64) {
+    let t = w.heroes[b.by].traits
+    // Onwards, away from where the blow came from.
+    let on = std.f64.atan2(f.y - b.y, f.x - b.x)
+    for j in 0..n {
+        let a = on + (j.to_f64() - (n - 1).to_f64() / 2.0) * (if n > 4 { std.f64.TAU / n.to_f64() } else { 0.55 }) + w.dice.between(-0.15, 0.15)
+        let speed = 190.0 * t.speed
+        w.shoot(Shot { id: 0, form, by: b.by, weapon: b.weapon, x: f.x, y: f.y, vx: std.f64.cos(a) * speed, vy: std.f64.sin(a) * speed, turn: a, size: 3.5, harm, proc: 0.3, gen: b.gen + 1, life: 0.42, pierce: t.pierce / 2, bounce: t.bounce / 2, met: [f.id, 0, 0, 0, 0, 0] })
+    }
+}
+
+/// Fire, venom and wounds at work, three times a second.
+pub fn World.smoulder(mut w: World) {
+    for i in 0..w.foes.len() {
+        if w.foes[i].gone || w.foes[i].dances { continue }
+        w.foes[i].burn_for -= STEP
+        w.foes[i].venom_for -= STEP
+        w.foes[i].bleed_for -= STEP
+        w.foes[i].mark_for -= STEP
+        w.foes[i].warm -= STEP
+        w.foes[i].settled -= STEP
+        w.foes[i].struck += STEP
+        if (w.ticks + w.foes[i].id.to_u64()) % 10 != 0 { continue }
+        let f = w.foes[i]
+        // Venom adds up but fades; without that a quick weapon would pile it up for ever.
+        w.foes[i].venom = if f.venom_for <= 0.0 { 0.0 } else { f.venom * 0.86 }
+        if f.burn_for <= 0.0 { w.foes[i].burn = 0.0 }
+        if f.bleed_for <= 0.0 { w.foes[i].bleed = 0.0 }
+        if f.mark_for <= 0.0 { w.foes[i].mark = 0.0 }
+        let burn = if f.burn_for > 0.0 { f.burn } else { 0.0 }
+        let venom = if f.venom_for > 0.0 { f.venom } else { 0.0 }
+        // Wounds open with every step.
+        let bleed = if f.bleed_for > 0.0 && f.frozen <= 0.0 { f.bleed } else { 0.0 }
+        let harm = (burn + venom + bleed) / 3.0
+        if harm <= 0.0 { continue }
+        w.foes[i].life -= harm
+        let h = f.owner
+        w.heroes[h].dealt[(if burn >= venom && burn >= bleed { Weapon.Pyre } else if venom >= bleed { Weapon.Miasma } else { Weapon.Reaper }).tag()] += harm
+        w.tell(.Hit, f.x, f.y - f.size, harm, 2.0)
+        if burn > 0.0 && w.heroes[h].bound(.Wildfire) && w.dice.chance(0.3) {
+            if w.grid.nearest(w.foes, f.x, f.y, 30.0, [f.id, 0, 0, 0, 0, 0]) is .Some(g) {
+                w.foes[g].burn = std.f64.max(w.foes[g].burn, burn)
+                w.foes[g].burn_for = 3.0
+                w.foes[g].owner = h
+            }
+        }
+        if w.foes[i].life <= 0.0 { w.die(i, h, if burn >= venom { .Pyre } else { .Miasma }, 1) }
+    }
+}
+
+/// A burst that throws back and passes little on.
+pub fn World.explode(mut w: World, by: u64, k: Weapon, x: f64, y: f64, r: f64, harm: f64, gen: u8) {
+    w.tell(.Blast, x, y, r, 0.0)
+    w.around(by, k, x, y, r, harm, 0.25, gen + 1, 110.0)
+}
+
+/// `by` is the hero it falls to.
+pub fn World.die(mut w: World, i: u64, by: u64, k: Weapon, gen: u8) {
+    if w.foes[i].gone { return }
+    w.foes[i].gone = true
+    let f = w.foes[i]
+    let t = w.heroes[by].traits
+    w.heroes[by].slain += 1
+    w.count_slain(by, f)
+    w.tell(.Die, f.x, f.y, f.kind.tag().to_f64(), if f.elite || f.boss { 1.0 } else { 0.0 })
+    w.spill(f)
+    if f.kind is .Bloater {
+        w.tell(.Blast, f.x, f.y, 34.0, 2.0)
+        for h in 0..w.heroes.len() { if w.heroes[h].standing() && std.f64.hypot(w.heroes[h].x - f.x, w.heroes[h].y - f.y) < 34.0 { w.hurt(h, f.harm) } }
+        w.around(by, k, f.x, f.y, 34.0, f.most * 0.4, 0.0, std.num.min(gen, 250) + 1, 90.0)
+    }
+    if gen < 5 && w.dice.chance(t.blast) {
+        w.explode(by, .Graves, f.x, f.y, 25.0 * t.blast_size, 8.0 * t.might + std.f64.min(f.most, 900.0) * 0.16, gen)
+        if w.heroes[by].bound(.Corpsefire) && gen < 3 {
+            let fire = w.power(by, .Pyre) * 0.6
+            w.pool(by, .Fire, .Pyre, f.x, f.y, 15.0 * t.size, fire, 1.6 * t.lasting, 1)
+        }
+    }
+    if f.venom_for > 0.0 {
+        if w.heroes[by].bound(.Plague) {
+            let seen: [u32; 6] = [f.id, 0, 0, 0, 0, 0]
+            for _ in 0..3 {
+                let .Some(g) = w.grid.nearest(w.foes, f.x, f.y, 75.0, seen) else { break }
+                let id = w.foes[g].id
+                seen = [id, seen[0], seen[1], seen[2], seen[3], seen[4]]
+                w.foes[g].venom = std.f64.max(w.foes[g].venom, f.venom)
+                w.foes[g].venom_for = 4.0
+                w.foes[g].owner = by
+            }
+        }
+        if w.heroes[by].build.has(.Miasma) == MAX_LEVEL && gen < 3 && w.dice.chance(0.3) {
+            let harm = w.power(by, .Miasma) * 0.8
+            w.pool(by, .Cloud, .Miasma, f.x, f.y, 20.0 * t.size, harm, 1.6 * t.lasting, 2)
+        }
+    }
+    if k is .Reaper && gen == 0 && w.heroes[by].bound(.DoomKnell) {
+        let spec = w.heroes[by].arms[Weapon.Bell.tag()].spec
+        let harm = w.power(by, .Bell) * 0.5
+        w.ring(by, .Bell, f.x, f.y, 44.0 * t.size, spec.speed, harm, 0.15, 0.0, 2)
+    }
+    if !f.boss { return }
+    for h in 0..w.heroes.len() { if w.heroes[h].here { w.heroes[h].trophies += 1 } }
+    if f.kind is .Countess {
+        w.phase = .Dawn
+        w.since = 0.0
+    }
+}

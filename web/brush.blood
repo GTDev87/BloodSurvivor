@@ -1,0 +1,161 @@
+/// Collects the sprites and lights of one picture. Places are places in the world; the brush knows where the view is.
+namespace web
+
+pub struct Brush {
+    book: art.Book
+    sprites: Vec<f32>
+    lights: Vec<f32>
+    /// The upper left corner of the view, on the grid of `on_grid`, and its size.
+    left: f64
+    top: f64
+    wide: f64
+    high: f64
+}
+
+/// Pixels are large on the screen, so what moves goes by parts of them. The view and the own hunter keep to twelfths: whatever the card then rounds to (host/gl.js), all that stands on whole pixels goes the same way, and the hunter stays in the middle.
+pub fn on_grid(v: f64) -> f64 { std.f64.round(v * 12.0) / 12.0 }
+
+/// How a picture is put down.
+@derive(Copy)
+pub struct Look {
+    flip: bool = false
+    turn: f64 = 0.0
+    alpha: f64 = 1.0
+    add: f64 = 0.0
+    lit: f64 = 1.0
+    flash: f64 = 0.0
+    tint: u32 = 0xffffff
+    /// Whole numbers and halves keep the pixels even.
+    scale: f64 = 1.0
+}
+
+pub const GLOW: Look = Look { lit: 0.0 }
+
+pub fn Brush.new() -> Brush {
+    let book = art.Book.new()
+    Brush { book: move book, sprites: [], lights: [], left: 0.0, top: 0.0, wide: 480.0, high: 270.0 }
+}
+
+pub fn Brush.clear(mut b: Brush) {
+    b.sprites.clear()
+    b.lights.clear()
+}
+
+/// Is a thing of this size anywhere in the view?
+pub fn Brush.sees(b: Brush, x: f64, y: f64, r: f64) -> bool { x + r > b.left && x - r < b.left + b.wide && y + r > b.top && y - r < b.top + b.high }
+
+priv fn Brush.quad(mut b: Brush, x: f64, y: f64, w: f64, h: f64, f: art.Frame, l: Look) {
+    b.sprites.push(x.to_f32())
+    b.sprites.push(y.to_f32())
+    b.sprites.push((if l.flip { -w } else { w }).to_f32())
+    b.sprites.push(h.to_f32())
+    b.sprites.push(f.x.to_f32())
+    b.sprites.push(f.y.to_f32())
+    b.sprites.push(f.w.to_f32())
+    b.sprites.push(f.h.to_f32())
+    b.sprites.push(l.turn.to_f32())
+    b.sprites.push(l.alpha.to_f32())
+    b.sprites.push(l.add.to_f32())
+    b.sprites.push(l.lit.to_f32())
+    b.sprites.push(l.flash.to_f32())
+    b.sprites.push(l.tint.to_f32())
+}
+
+/// A picture with its anchor at this place.
+pub fn Brush.put(mut b: Brush, a: art.Art, n: u64, x: f64, y: f64, l: Look) {
+    let f = b.book.frame(a, n)
+    let w = f.w.to_f64() * l.scale
+    let h = f.h.to_f64() * l.scale
+    // From the anchor to the middle of the picture, mirrored and turned like the picture.
+    let dx = (w / 2.0 - f.ax.to_f64() * l.scale) * if l.flip { -1.0 } else { 1.0 }
+    let dy = h / 2.0 - f.ay.to_f64() * l.scale
+    let px = x - b.left
+    let py = y - b.top
+    if px + w + h < 0.0 || py + w + h < 0.0 || px - w - h > b.wide || py - w - h > b.high { return }
+    if l.turn == 0.0 { b.quad(px + dx, py + dy, w, h, f, l) } else {
+        let (s, c) = std.f64.sin_cos(l.turn)
+        b.quad(px + dx * c - dy * s, py + dx * s + dy * c, w, h, f, l)
+    }
+}
+
+/// A plain rectangle, from its upper left corner.
+pub fn Brush.bar(mut b: Brush, x: f64, y: f64, w: f64, h: f64, tint: u32, alpha: f64) {
+    let f = b.book.frame(.Dot, 0)
+    b.quad(x - b.left + w / 2.0, y - b.top + h / 2.0, w, h, f, Look { lit: 0.0, flash: 1.0, tint, alpha })
+}
+/// A straight line of light.
+pub fn Brush.line(mut b: Brush, x: f64, y: f64, x2: f64, y2: f64, wide: f64, tint: u32, alpha: f64, add: f64) {
+    let d = std.f64.hypot(x2 - x, y2 - y)
+    if d < 0.5 { return }
+    let f = b.book.frame(.Dot, 0)
+    b.quad((x + x2) / 2.0 - b.left, (y + y2) / 2.0 - b.top, d + wide * 0.5, wide, f, Look { lit: 0.0, flash: 1.0, tint, alpha, add, turn: std.f64.atan2(y2 - y, x2 - x) })
+}
+/// Lightning: a line that cannot make up its mind. `seed` decides which way it goes.
+pub fn Brush.jagged(mut b: Brush, x: f64, y: f64, x2: f64, y2: f64, seed: i64, alpha: f64) {
+    let d = std.f64.hypot(x2 - x, y2 - y)
+    let n = std.num.clamp((d / 9.0).to_i64(), 1, 14)
+    let (ux, uy) = ((x2 - x) / std.f64.max(d, 1.0), (y2 - y) / std.f64.max(d, 1.0))
+    let (px, py) = (x, y)
+    for i in 1..=n {
+        let k = i.to_f64() / n.to_f64()
+        let off = if i == n { 0.0 } else { (game.place_hash(seed, i, 5) - 0.5) * 9.0 }
+        let (qx, qy) = (x + (x2 - x) * k - uy * off, y + (y2 - y) * k + ux * off)
+        b.line(px, py, qx, qy, 3.0, 0x3f8fff, alpha * 0.7, 1.0)
+        b.line(px, py, qx, qy, 1.0, 0xe8fbff, alpha, 0.0)
+        px = qx
+        py = qy
+    }
+}
+/// A circle of dots.
+pub fn Brush.ring(mut b: Brush, x: f64, y: f64, r: f64, dot: f64, apart: f64, tint: u32, alpha: f64, turn: f64) {
+    let n = std.num.clamp((std.f64.TAU * r / apart).to_i64(), 6, 260)
+    let f = b.book.frame(.Dot, 0)
+    for i in 0..n {
+        let a = turn + std.f64.TAU * i.to_f64() / n.to_f64()
+        let px = x + std.f64.cos(a) * r
+        let py = y + std.f64.sin(a) * r
+        if !b.sees(px, py, 2.0) { continue }
+        b.quad(px - b.left, py - b.top, dot, dot, f, Look { lit: 0.0, flash: 1.0, tint, alpha })
+    }
+}
+
+/// Small capitals, `x` in the middle; what the font does not have becomes a dash. `scale` 1 or 2.
+pub fn Brush.write(mut b: Brush, text: str, x: f64, y: f64, tint: u32, alpha: f64, scale: f64) {
+    let shapes: Vec<u64> = []
+    let wide: f64 = 0.0
+    for c in text.chars() {
+        let code: u32 = c
+        if code == 32 {
+            shapes.push(1000)
+            wide += 3.0
+            continue
+        }
+        let up = if code >= 97 && code <= 122 { code - 32 } else { code }
+        let n: u64 = 37
+        for i in 0..art.LETTERS.len() { if art.LETTERS.byte(i).to_u32() == up { n = i } }
+        shapes.push(n)
+        wide += b.book.frame(.Letter, n).w.to_f64() + 1.0
+    }
+    if !b.sees(x, y, wide * scale) { return }
+    let at = x - (wide - 1.0) * scale / 2.0
+    for n in shapes {
+        if n == 1000 {
+            at += 3.0 * scale
+            continue
+        }
+        for (ox, oy) in [(1.0f64, 0.0f64), (0.0, 1.0), (1.0, 1.0)] { b.put(.Letter, n, at + ox * scale, y + oy * scale, Look { lit: 0.0, flash: 1.0, tint: 0x0d0a12, alpha: alpha * 0.8, scale }) }
+        b.put(.Letter, n, at, y, Look { lit: 0.0, flash: 1.0, tint, alpha, scale })
+        at += (b.book.frame(.Letter, n).w.to_f64() + 1.0) * scale
+    }
+}
+
+/// Light over the ground; `power` 1 is a lantern close by.
+pub fn Brush.light(mut b: Brush, x: f64, y: f64, r: f64, tint: u32, power: f64) {
+    if b.lights.len() >= 1200 || !b.sees(x, y, r) || power <= 0.01 { return }
+    b.lights.push((x - b.left).to_f32())
+    b.lights.push((y - b.top).to_f32())
+    b.lights.push(r.to_f32())
+    b.lights.push(((tint >> 16 & 255).to_f64() / 255.0 * power).to_f32())
+    b.lights.push(((tint >> 8 & 255).to_f64() / 255.0 * power).to_f32())
+    b.lights.push(((tint & 255).to_f64() / 255.0 * power).to_f32())
+}

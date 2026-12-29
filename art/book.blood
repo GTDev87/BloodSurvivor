@@ -1,0 +1,126 @@
+/// All pictures laid out on one big page, which the graphics card gets once.
+namespace art
+
+/// One picture on the page. The anchor is the pixel that lies on the point where the thing stands: between the feet, or the middle of what flies.
+@derive(Copy)
+pub struct Frame { x: i64, y: i64, w: i64, h: i64, ax: i64, ay: i64 }
+
+/// The pictures of one thing, one after the other.
+@derive(Copy)
+priv struct Strip { first: u64 = 0, count: u64 = 0 }
+
+pub const PAGE: i64 = 1024
+
+pub struct Book {
+    /// RGBA, PAGE by PAGE. Alpha is 255 for what the night darkens, 200 for what glows, 0 for nothing.
+    pixels: Vec<u8>
+    priv frames: Vec<Frame>
+    priv strips: Vec<Strip>
+    // Where the next picture goes: shelves from the top.
+    priv x: i64 = 0
+    priv y: i64 = 0
+    priv high: i64 = 0
+}
+
+pub fn Book.count(b: Book, a: Art) -> u64 { b.strips[a.at()].count }
+/// A picture of a thing; the number wraps around.
+pub fn Book.frame(b: Book, a: Art, n: u64 = 0) -> Frame {
+    let s = b.strips[a.at()]
+    if s.count == 0 { return b.frames[0] }
+    b.frames[s.first + n % s.count]
+}
+
+/// Letters to colours, once.
+priv fn inks() -> Vec<Option<Ink>> {
+    let table: Vec<Option<Ink>> = Vec.filled(256, .None)
+    for ink in INKS { table[ink.letter.to_u64()] = .Some(ink) }
+    table
+}
+
+/// Adds the pictures of one thing. `anchor` in pixels from the top left. Every picture is rows of letters, all as long as the first;
+/// blank lines before and after do not count.
+pub fn Book.add(mut b: Book, a: Art, ax: i64, ay: i64, pictures: [str]) {
+    let table = inks()
+    let first = b.frames.len()
+    for picture in pictures { b.lay(a, ax, ay, picture, table) }
+    b.strips[a.at()] = Strip { first, count: pictures.len() }
+}
+
+/// The same with every row given from the right as well: for things that are the same on both sides. A row holds the left half and, if `middle`, the middle column.
+pub fn Book.add_even(mut b: Book, a: Art, ay: i64, middle: bool, pictures: [str]) {
+    let whole: Vec<str> = []
+    let ax: i64 = 0
+    for picture in pictures {
+        let out = std.bytes.Bytes.new()
+        for line in picture.lines() {
+            let t = line.trim()
+            if t.is_empty() { continue }
+            let row: [u8] = t
+            ax = row.len().to_i64()
+            out.push_bytes(row)
+            let i = row.len()
+            if middle { i -= 1 }
+            while i > 0 {
+                i -= 1
+                out.push_byte(row[i])
+            }
+            out.push_byte('\n')
+        }
+        whole.push(out.to_str() ?? "")
+    }
+    b.add(a, if middle { ax - 1 } else { ax }, ay, whole)
+}
+
+priv fn Book.lay(mut b: Book, a: Art, ax: i64, ay: i64, picture: str, table: Vec<Option<Ink>>) {
+    let w: i64 = 0
+    let h: i64 = 0
+    for line in picture.lines() {
+        let n = line.trim().len().to_i64()
+        if n > 0 {
+            h += 1
+            if w == 0 { w = n }
+        }
+    }
+    // One clear pixel between neighbours.
+    if b.x + w + 1 > PAGE {
+        b.x = 0
+        b.y += b.high + 1
+        b.high = 0
+    }
+    assert b.y + h <= PAGE
+    if h > b.high { b.high = h }
+    let y = b.y
+    for line in picture.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let row: [u8] = t
+        for i in 0..row.len() {
+            if i.to_i64() < w {
+                if table[row[i].to_u64()] is .Some(ink) {
+                    let at = ((y * PAGE + b.x + i.to_i64()) * 4).to_u64()
+                    b.pixels[at] = ink.r
+                    b.pixels[at + 1] = ink.g
+                    b.pixels[at + 2] = ink.b
+                    b.pixels[at + 3] = if ink.glows { 200 } else { 255 }
+                }
+            }
+        }
+        y += 1
+    }
+    b.frames.push(Frame { x: b.x, y: b.y, w, h, ax, ay })
+    b.x += w + 1
+}
+
+/// Draws everything there is.
+pub fn Book.new() -> Book {
+    let b = Book { pixels: Vec.filled((PAGE * PAGE * 4).to_u64(), 0), frames: [], strips: Vec.filled(Art.count(), Strip {}) }
+    draw_people(mut b)
+    draw_beasts(mut b)
+    draw_bosses(mut b)
+    draw_world(mut b)
+    draw_things(mut b)
+    draw_effects(mut b)
+    draw_icons(mut b)
+    draw_letters(mut b)
+    b
+}

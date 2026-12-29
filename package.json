@@ -1,0 +1,18 @@
+{
+  "name": "bloodsurvivor",
+  "version": "1.0.0",
+  "description": "BloodSurvivor: a pixel-art survival game for everyone who has the page open at once.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node tools/serve.mjs",
+    "build": "node tools/build.mjs",
+    "check": "node tools/blood.mjs check && node tools/blood.mjs lint",
+    "test": "node tools/blood.mjs test game wire server && node tools/blood.mjs test web --engine vm",
+    "look": "node test/browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.64.1"
+  }
+}

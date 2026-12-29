@@ -1,0 +1,4 @@
+Workspace {
+    members: ["art", "game", "wire", "server", "web", "tools/look", "tools/trial", "tools/pairs"]
+    toolchain: "0.0.26"
+}

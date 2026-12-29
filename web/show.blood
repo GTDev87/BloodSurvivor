@@ -1,0 +1,327 @@
+/// What flashes up, flies about and stains the ground. None of it matters to the rules: the server says what happened, the page makes a show of it.
+namespace web
+
+@derive(Copy, Eq)
+pub enum Act { Blast, Spark, Smoke, Shatter, Thunder, Slash, Halo, Arc, Beam, Wave, Number, Word }
+
+@derive(Copy)
+pub struct Show {
+    what: Act
+    x: f64
+    y: f64
+    /// Where it ends, or how it is turned; the number of a Number.
+    a: f64 = 0.0
+    b: f64 = 0.0
+    /// Below 0 it is still to come.
+    age: f64 = 0.0
+    life: f64
+    size: f64 = 1.0
+    tint: u32 = 0xffffff
+    seed: i64 = 0
+    /// Goes along with the own hunter.
+    mine: bool = false
+}
+
+/// Something small that flies and falls.
+@derive(Copy)
+pub struct Bit {
+    art: art.Art
+    n: u64
+    x: f64
+    y: f64
+    /// Height over the ground.
+    z: f64
+    vx: f64
+    vy: f64
+    vz: f64
+    turn: f64 = 0.0
+    spin: f64 = 0.0
+    age: f64 = 0.0
+    life: f64
+    tint: u32 = 0xffffff
+    lit: f64 = 1.0
+    fall: f64 = 260.0
+}
+@derive(Copy)
+pub struct Stain { x: f64, y: f64, n: u64, flip: bool, tint: u32, alpha: f64 }
+
+pub fn App.show(mut a: App, s: Show) { if a.shows.len() < 420 { a.shows.push(s) } }
+pub fn App.bit(mut a: App, b: Bit) { if a.bits.len() < 420 { a.bits.push(b) } }
+pub fn App.stain(mut a: App, x: f64, y: f64, tint: u32) {
+    // The oldest go when the ground is full.
+    if a.stains.len() >= 320 { a.stains.drop_front(40) }
+    let n = a.dice.below(8)
+    a.stains.push(Stain { x, y, n, flip: a.dice.chance(0.5), tint, alpha: 0.75 })
+}
+
+/// Drops, bones, sparks in all directions.
+pub fn App.burst(mut a: App, art: art.Art, many: i64, x: f64, y: f64, z: f64, force: f64, tint: u32, lit: f64) {
+    for _ in 0..many {
+        let way = a.dice.between(0.0, std.f64.TAU)
+        let far = a.dice.between(0.2, 1.0) * force
+        let life = a.dice.between(0.3, 0.75)
+        a.bit(Bit { art, n: a.dice.below(6), x, y, z, vx: std.f64.cos(way) * far, vy: std.f64.sin(way) * far * 0.7, vz: a.dice.between(0.4, 1.2) * force, turn: way, spin: a.dice.between(-9.0, 9.0), life, tint, lit })
+    }
+}
+pub fn App.smoke(mut a: App, many: i64, x: f64, y: f64, r: f64, tint: u32) {
+    for _ in 0..many { a.show(Show { what: .Smoke, x: x + a.dice.between(-r, r), y: y + a.dice.between(-r, r) * 0.7, age: -a.dice.between(0.0, 0.12), life: 0.4, tint }) }
+}
+/// The ground trembles. However many things burst at once, it never trembles more than the strongest of them would alone, `most`: late in the night something bursts all the time.
+pub fn App.quake(mut a: App, x: f64, y: f64, power: f64, most: f64) {
+    let (cx, cy) = (a.brush.left + a.brush.wide / 2.0, a.brush.top + a.brush.high / 2.0)
+    let near = 1.0 - std.f64.hypot(x - cx, y - cy) / 320.0
+    if near > 0.0 { a.shake = std.f64.max(a.shake, std.f64.min(a.shake + power * near, most * near)) }
+}
+
+/// What a foe leaves on the ground and in the air.
+pub fn gore(k: game.Kind) -> u32 {
+    match k {
+        .Bloater => 0x6f9a2f
+        .Spitter => 0x7fa838
+        .Wraith => 0x8f9fd0
+        .Knight => 0x9a7a62
+        .Choir => 0xb05a6a
+        _ => 0xa81824
+    }
+}
+
+/// Everything that happened in the picture that is shown from now on.
+pub fn App.happen(mut a: App) needs { Page } {
+    let events = a.shelf[0].events.clone()
+    let (sx, sy) = a.slip()
+    let own = if a.playing { a.own.slot } else { 65535 }
+    for e in events {
+        let who = e.a.to_u64()
+        match e.what {
+            .Hit => a.on_hit(e)
+            .Die => a.on_death(e)
+            .Blast => a.on_blast(e)
+            .Arc => {
+                a.show(Show { what: .Arc, x: e.x, y: e.y - 6.0, a: e.a, b: e.b - 8.0, life: 0.17, seed: a.dice.below(9999).to_i64() })
+                a.show(Show { what: .Spark, x: e.a, y: e.b - 8.0, life: 0.14, tint: 0x9fd8ff })
+            }
+            .Beam => a.show(Show { what: .Beam, x: e.x, y: e.y - 8.0, a: e.a, b: e.b - 8.0, life: 0.22 })
+            .Bolt => {
+                // The hammer of the old god is to be seen among all the small ones.
+                let hammer = e.b == 1.0
+                a.show(Show { what: .Thunder, x: e.x, y: e.y + 2.0, life: if hammer { 0.4 } else { 0.21 }, size: if hammer { 2.0 } else { 1.0 } })
+                a.burst(.Spark, if hammer { 12 } else { 2 }, e.x, e.y, 2.0, if hammer { 150.0 } else { 60.0 }, 0x9fd8ff, 0.0)
+                a.quake(e.x, e.y, if hammer { 2.5 } else { 0.5 }, if hammer { 2.5 } else { 0.5 })
+                if hammer {
+                    a.show(Show { what: .Wave, x: e.x, y: e.y, a: e.a, life: 0.35, tint: 0x9fd8ff })
+                    a.hear_at("storm", e.x, e.y, 0.6, 0.6)
+                }
+            }
+            .Sweep => {
+                let mine = a.playing && std.f64.hypot(e.x + sx - a.x, e.y + sy - a.y) < 26.0
+                let r = std.f64.abs(e.b)
+                let (x, y) = if mine { (0.0f64, 0.0f64) } else { (e.x, e.y) }
+                a.show(Show { what: .Slash, x, y, a: e.a, life: 0.19, size: r / 42.0, mine })
+                if e.b < 0.0 { a.show(Show { what: .Slash, x, y, a: e.a + std.f64.PI, life: 0.19, size: r / 42.0, mine }) }
+            }
+            .Toll => {
+                a.hear_at("bell", e.x, e.y, if who == own { 0.8 } else { 0.35 }, 1.0)
+            }
+            .Fire => a.on_fire(e, e.b.to_u64() == own)
+            .Wound => {
+                a.burst(.Drop, 5, e.x, e.y, 10.0, 60.0, 0xffffff, 1.0)
+                a.stain(e.x + a.dice.between(-5.0, 5.0), e.y + a.dice.between(-2.0, 3.0), 0xa81824)
+                if who == own {
+                    a.hurt = std.f64.min(a.hurt + 0.35 + e.b / std.f64.max(a.own.most, 1.0) * 1.6, 1.0)
+                    a.shake = std.f64.max(a.shake, std.f64.min(a.shake + 2.2, 3.0))
+                    a.show(Show { what: .Number, x: e.x, y: e.y - 26.0, a: e.b, life: 0.7, tint: 0xff4a4a, size: 1.0, seed: -1 })
+                    a.say("hurt", 0.8, 0.0, a.dice.between(0.92, 1.08))
+                }
+            }
+            .Pick => a.on_pick(e, who == own)
+            .Level => {
+                a.show(Show { what: .Halo, x: if who == own { 0.0 } else { e.x }, y: if who == own { 0.0 } else { e.y }, life: 0.5, mine: who == own })
+                if who == own { a.say("level", 0.8, 0.0, 1.0) }
+            }
+            .Bond => if who == own {
+                let b = game.Bond.values()[std.num.min(e.b.to_u64(), game.Bond.count() - 1)]
+                a.tell(.Big, "<div class=\'note bond'>${a.icon(.Seal, b.tag())}<div><b>${b.title()}</b><span>${b.does()}</span></div></div>", 7.0)
+                a.show(Show { what: .Wave, x: 0.0, y: 0.0, a: 90.0, life: 0.7, tint: 0xf7b23e, mine: true })
+                a.say("bond", 0.9, 0.0, 1.0)
+            }
+            .Awaken => if who == own {
+                let w = game.Weapon.values()[std.num.min(e.b.to_u64(), game.Weapon.count() - 1)]
+                a.tell(.Big, "<div class=\'note awake'>${a.icon(.Icon, w.tag())}<div><b>${w.title()} awakens</b><span>Level 10, the last. ${w.awakens()}</span></div></div>", 7.0)
+                a.show(Show { what: .Wave, x: 0.0, y: 0.0, a: 130.0, life: 0.9, tint: 0xd8202c, mine: true })
+                a.say("awaken", 1.0, 0.0, 1.0)
+            }
+            .Fall => {
+                a.stain(e.x, e.y, 0xa81824)
+                a.burst(.Drop, 12, e.x, e.y, 10.0, 80.0, 0xffffff, 1.0)
+                if who == own { a.say("dead", 1.0, 0.0, 1.0) } else { a.tell(.Small, "<div class=\'note small'>${escape(a.called(who))} has fallen</div>", 4.0) }
+            }
+            .Rise => {
+                a.show(Show { what: .Halo, x: e.x, y: e.y, life: 0.6 })
+                a.show(Show { what: .Wave, x: e.x, y: e.y, a: 60.0, life: 0.5, tint: 0xfff0b0 })
+                if who != own { a.tell(.Small, "<div class=\'note small'>${escape(a.called(who))} is back on their feet</div>", 3.0) } else { a.say("heal", 0.9, 0.0, 1.0) }
+            }
+            .Enter => {
+                a.smoke(6, e.x, e.y - 6.0, 8.0, 0x8f86a0)
+                if who != own && a.playing { a.tell(.Small, "<div class=\'note small'>${escape(a.called(who))} walks into the night</div>", 3.5) }
+            }
+            .Boss => {
+                let k = game.Kind.values()[std.num.min(who, game.Kind.count() - 1)]
+                a.tell(.Boss, "<div class=\'note doom'><b>${k.title()}</b><span>${omen(k)}</span></div>", 5.0)
+                a.say("boss", 1.0, 0.0, 1.0)
+                a.shake = 4.0
+            }
+            .Howl => {
+                a.show(Show { what: .Wave, x: e.x, y: e.y - 8.0, a: e.a, life: 0.6, tint: 0xb48cff })
+                a.hear_at("warn", e.x, e.y, 0.35, 1.25)
+            }
+            .Burrow => if e.b == 2.0 { a.smoke(3, e.x, e.y - 4.0, 5.0, 0x8f86a0) } else {
+                a.burst(.Rubble, 5, e.x, e.y, 2.0, 90.0, 0xffffff, 1.0)
+                a.smoke(6, e.x, e.y, e.a * 0.6, 0x8a7360)
+                a.show(Show { what: .Wave, x: e.x, y: e.y, a: e.a, life: 0.3, tint: 0x9a7a55 })
+                a.hear_at("grave", e.x, e.y, 0.8, 0.8)
+                a.quake(e.x, e.y, 2.5, 3.0)
+            }
+        }
+    }
+}
+priv fn omen(k: game.Kind) -> str {
+    match k {
+        .Digger => "has a hole ready for you"
+        .Choir => "will not stop singing"
+        _ => "Slay her, and the sun will rise"
+    }
+}
+
+priv fn App.on_hit(mut a: App, e: game.Event) needs { Page } {
+    if !a.brush.sees(e.x, e.y, 20.0) { return }
+    let many = a.shows.count { s => s.what is .Number }
+    let crit = e.b == 1.0
+    // Large is what is much more than usual: late in the night everything is critical.
+    a.usual += (e.a - a.usual) * 0.02
+    let great = crit && e.a > a.usual * 3.0 + 12.0
+    if many < 28 || (great && many < 40) {
+        let tint: u32 = if crit { 0xffd34d } else if e.b == 2.0 { 0xc98a5e } else { 0xf6efe6 }
+        a.show(Show { what: .Number, x: e.x + a.dice.between(-5.0, 5.0), y: e.y - 9.0, a: std.f64.max(e.a, 1.0), life: if great { 0.75 } else { 0.5 }, tint, size: if great { 2.0 } else { 1.0 } })
+    }
+    if e.b == 2.0 { return }
+    a.show(Show { what: .Spark, x: e.x + a.dice.between(-3.0, 3.0), y: e.y - 3.0, life: 0.14, seed: a.dice.below(4).to_i64() })
+    a.burst(.Drop, if crit { 4 } else { 1 }, e.x, e.y + 5.0, 8.0, 55.0, 0xffffff, 1.0)
+    a.hear_at("hit", e.x, e.y, if crit { 0.42 } else { 0.24 }, a.dice.between(0.85, 1.2))
+}
+
+priv fn App.on_death(mut a: App, e: game.Event) needs { Page } {
+    if e.b == 2.0 { return a.confetti(e.x, e.y) }
+    let k = game.Kind.values()[std.num.min(e.a.to_u64(), game.Kind.count() - 1)]
+    let tint = gore(k)
+    let size = k.breed().size
+    if !(k is .Wraith) { a.stain(e.x + a.dice.between(-3.0, 3.0), e.y + a.dice.between(-2.0, 2.0), tint) }
+    if k is .Wraith { a.smoke(4, e.x, e.y - 8.0, 6.0, 0xaab4e8) } else if k is .Bloater | .Spitter { a.burst(.Spit, 4, e.x, e.y, 8.0, 70.0, 0xffffff, 1.0) } else { a.burst(.Drop, 5 + (size / 3.0).to_i64(), e.x, e.y, 9.0, 75.0, 0xffffff, 1.0) }
+    a.burst(.Splinter, 2, e.x, e.y, 8.0, 80.0, 0xffffff, 1.0)
+    if e.b == 1.0 {
+        // Somebody of rank.
+        a.show(Show { what: .Blast, x: e.x, y: e.y - size, life: 0.55, size: 1.0 + size / 16.0, tint: 0xff5a5a })
+        a.burst(.Drop, 22, e.x, e.y, 14.0, 150.0, 0xffffff, 1.0)
+        for _ in 0..5 { a.stain(e.x + a.dice.between(-24.0, 24.0), e.y + a.dice.between(-14.0, 14.0), tint) }
+        a.quake(e.x, e.y, if k.breed().boss { 5.0 } else { 2.0 }, if k.breed().boss { 5.0 } else { 2.0 })
+        a.hear_at("blast", e.x, e.y, 0.7, 0.7)
+    }
+    a.hear_at("die", e.x, e.y, 0.3, a.dice.between(0.8, 1.25))
+}
+
+priv fn App.on_blast(mut a: App, e: game.Event) needs { Page } {
+    let r = e.a
+    if r > 300.0 {
+        // The moonstone.
+        a.show(Show { what: .Wave, x: e.x, y: e.y, a: r, life: 0.8, tint: 0xffe2e2 })
+        a.show(Show { what: .Wave, x: e.x, y: e.y, a: r * 0.8, life: 0.9, tint: 0xd8202c })
+        a.shake = 5.0
+        a.hear_at("moon", e.x, e.y, 1.0, 1.0)
+        return
+    }
+    if e.b == 3.0 {
+        a.show(Show { what: .Shatter, x: e.x, y: e.y - 4.0, life: 0.23, size: std.f64.max(r / 15.0, 0.8) })
+        a.burst(.Splinter, 3, e.x, e.y, 6.0, 90.0, 0x9fe0ff, 0.0)
+        a.hear_at("shatter", e.x, e.y, 0.4, a.dice.between(0.9, 1.15))
+        return
+    }
+    let tint: u32 = if e.b == 1.0 { 0xe8f4ff } else if e.b == 2.0 { 0xa8e84a } else if e.b == 4.0 { 0xe03040 } else { 0xffffff }
+    a.show(Show { what: .Blast, x: e.x, y: e.y - 4.0, life: 0.45, size: std.f64.max(r / 24.0, 0.6), tint })
+    if e.b == 1.0 || e.b == 2.0 { a.smoke(4, e.x, e.y, r * 0.6, tint) }
+    if e.b == 4.0 { a.burst(.Drop, 6, e.x, e.y, 5.0, 100.0, 0xffffff, 1.0) }
+    a.quake(e.x, e.y, r / 40.0, std.f64.min(r / 60.0, 1.0))
+    a.hear_at("blast", e.x, e.y, 0.4, a.dice.between(0.85, 1.1) * if r > 40.0 { 0.85 } else { 1.1 })
+}
+
+priv fn App.on_fire(mut a: App, e: game.Event, own: bool) needs { Page } {
+    let w = game.Weapon.values()[std.num.min(e.a.to_u64(), game.Weapon.count() - 1)]
+    let (name, loud): (str, f64) = match w {
+        .Fang => ("fang", 0.34)
+        .Stake => ("stake", 0.5)
+        .Reaper => ("reap", 0.5)
+        .Pyre => ("flask", 0.4)
+        .Rime => ("rime", 0.45)
+        .Storm => ("storm", 0.55)
+        .Skulls => ("skull", 0.18)
+        .Ravens => ("raven", 0.3)
+        .Ray => ("ray", 0.5)
+        .Bell => return
+        .Miasma => ("miasma", 0.16)
+        .Graves => ("grave", 0.35)
+    }
+    a.hear_at(name, e.x, e.y, if own { loud } else { loud * 0.35 }, a.dice.between(0.93, 1.07))
+}
+
+priv fn App.on_pick(mut a: App, e: game.Event, own: bool) needs { Page } {
+    if e.b == 0.0 {
+        if own {
+            // A run of gems climbs a scale.
+            a.streak = if a.since - a.last_gem < 0.5 { std.f64.min(a.streak + 1.0, 14.0) } else { 0.0 }
+            a.last_gem = a.since
+            a.say("gem", 0.24, 0.0, 0.9 + a.streak * 0.05)
+        }
+        return
+    }
+    let kind = std.num.max(e.b.to_u64(), 0)
+    let (name, tint): (str, u32) = if e.b == 1.0 { ("heal", 0xff8a8a) } else if e.b == 2.0 { ("magnet", 0x8fb8ff) } else if e.b == 3.0 { ("moon", 0xffb0b0) } else { ("chest", 0xf7b23e) }
+    a.show(Show { what: .Wave, x: e.x, y: e.y - 6.0, a: 34.0, life: 0.4, tint })
+    a.hear_at(name, e.x, e.y, if own { 0.8 } else { 0.3 }, 1.0)
+    if own && kind > 8 {
+        let found = wire.thing((kind / 8 - 1).to_u8())
+        a.tell(.Small, "<div class=\'note small gold'>${a.icon_of(found)}<div><b>${found.title()}, level ${a.build.level(found)}</b><span>It lay in the coffin</span></div></div>", 4.0)
+    }
+}
+
+/// How far the own hunter is ahead of the pictures: added to all that hangs on them.
+pub fn App.slip(a: App) -> (f64, f64) {
+    if !a.playing || a.shelf.len() == 0 { return (0.0, 0.0) }
+    let (x, y) = a.here()
+    let k = a.between()
+    let from = a.shelf[0].own
+    if !a.shelf[0].playing { return (0.0, 0.0) }
+    let to = if a.shelf.len() > 1 { a.shelf[1].own } else { from }
+    (x - (from.x + (to.x - from.x) * k), y - (from.y + (to.y - from.y) * k))
+}
+
+/// Time passes for all that is only show.
+pub fn App.age(mut a: App, dt: f64) {
+    for i in 0..a.shows.len() { a.shows[i].age += dt }
+    a.shows.retain { s => s.age < s.life }
+    for i in 0..a.bits.len() {
+        a.bits[i].age += dt
+        a.bits[i].x += a.bits[i].vx * dt
+        a.bits[i].y += a.bits[i].vy * dt
+        a.bits[i].z += a.bits[i].vz * dt
+        a.bits[i].vz -= a.bits[i].fall * dt
+        a.bits[i].turn += a.bits[i].spin * dt
+        if a.bits[i].z < 0.0 {
+            a.bits[i].z = 0.0
+            a.bits[i].vz = 0.0
+            a.bits[i].spin = 0.0
+            a.bits[i].vx *= 0.7
+            a.bits[i].vy *= 0.7
+        }
+    }
+    a.bits.retain { b => b.age < b.life }
+    a.shake = std.f64.max(a.shake - dt * 14.0 - a.shake * dt * 4.0, 0.0)
+    a.hurt = std.f64.max(a.hurt - dt * 1.6, 0.0)
+}

@@ -1,0 +1,278 @@
+/// The page's side: what `picture.blood` has written, as things with names.
+namespace wire
+
+/// The visitor's own hero.
+@derive(Copy)
+pub struct Own {
+    slot: u64 = 0
+    walked: u16 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    stride: f64 = 1.0
+    life: f64 = 100.0
+    most: f64 = 100.0
+    level: i64 = 1
+    /// 0..1 of the way to the next level.
+    blood: f64 = 0.0
+    owed: i64 = 0
+    /// Seconds in which nothing can harm them, by a ward or because they are choosing.
+    ward: f64 = 0.0
+    /// Seconds on the ground, below 0 standing.
+    fallen: f64 = -1.0
+    raised: f64 = 0.0
+    slain: u32 = 0
+    paused: bool = false
+}
+@derive(Copy)
+pub struct SeenHero { slot: u64, x: f64, y: f64, turn: f64, walking: bool, ward: bool, fallen: bool, paused: bool, choosing: bool, dancing: bool, life: f64, raised: f64 }
+@derive(Copy)
+pub struct SeenFoe {
+    id: u16
+    kind: game.Kind
+    x: f64
+    y: f64
+    left: bool
+    elite: bool
+    boss: bool
+    burning: bool
+    envenomed: bool
+    chilled: bool
+    frozen: bool
+    marked: bool
+    struck: bool
+    hasted: bool
+    buried: bool
+    life: f64
+}
+/// `age` is 0..1 of its life; of a raven 1 while it dives on the staked, else 0.
+@derive(Copy)
+pub struct SeenShot { id: u16, form: game.Form, by: u64, x: f64, y: f64, turn: f64, size: f64, age: f64, reach: f64 }
+@derive(Copy)
+pub struct SeenFind { id: u16, kind: game.Loot, grand: u64, flying: bool, x: f64, y: f64 }
+/// The ball: steps since it began, its number, its middle, who begins; and of the own hunter how many figures were right, how many in a row, and the last of them counted from one.
+@derive(Copy)
+pub struct SeenBall { since: f64, number: u64, x: f64, y: f64, lead: u16, right: u64, row: u64, hit: u64 }
+pub struct Name { slot: u64, level: i64, slain: u32, fallen: bool, x: f64, y: f64, name: str }
+
+pub struct Picture {
+    beat: u32
+    phase: game.Phase
+    /// Seconds until the next night, if someone has asked for it.
+    next: Option<i64>
+    clock: f64
+    night: u64
+    visitors: u64
+    present: u64
+    /// The middle of the view, whole pixels.
+    x: f64
+    y: f64
+    playing: bool
+    asleep: bool
+    over: bool
+    again: bool
+    own: Own
+    /// `build` and `offer` are new with this picture.
+    news: bool
+    build: game.Build
+    offer_number: u8
+    offer: Vec<game.Thing>
+    heroes: Vec<SeenHero>
+    foes: Vec<SeenFoe>
+    shots: Vec<SeenShot>
+    finds: Vec<SeenFind>
+    events: Vec<game.Event>
+    names: Vec<Name>
+    deeds: Vec<f64>
+    bosses: u64
+    /// Seconds from the own hunter's coming to the end of the night.
+    held: f64
+    /// What the own hunter has done this night (game/tally.blood); empty when it was not told.
+    tally: Vec<u64>
+    ball: Option<SeenBall>
+}
+
+pub fn Picture.new() -> Picture {
+    Picture { beat: 0, phase: .Night, next: .None, clock: 0.0, night: 1, visitors: 1, present: 0, x: 0.0, y: 0.0, playing: false, asleep: true, over: false, again: false, own: Own {}, news: false, build: game.Build.new(), offer_number: 0, offer: [], heroes: [], foes: [], shots: [], finds: [], events: [], names: [], deeds: [], bosses: 0, held: 0.0, tally: [], ball: .None }
+}
+
+priv fn r8(b: [u8], mut at: u64) -> u8 {
+    at += 1
+    b[at - 1]
+}
+priv fn r16(b: [u8], mut at: u64) -> u16 {
+    at += 2
+    u16_at(b, at - 2)
+}
+priv fn r32(b: [u8], mut at: u64) -> u32 {
+    let lo = r16(b, mut at).to_u32()
+    lo | r16(b, mut at).to_u32() << 16
+}
+priv fn r_real(b: [u8], mut at: u64) -> f64 {
+    let lo = r32(b, mut at).to_u64()
+    std.f64.from_bits(lo | r32(b, mut at).to_u64() << 32)
+}
+priv fn r_place(b: [u8], mut at: u64) -> f64 { r16(b, mut at).to_i16().to_f64() / 16.0 }
+priv fn r_part(b: [u8], mut at: u64) -> f64 { r8(b, mut at).to_f64() / 255.0 }
+priv fn r_angle(b: [u8], mut at: u64) -> f64 { r8(b, mut at).to_f64() / 256.0 * std.f64.TAU }
+priv fn has(flags: u8, bit: u32) -> bool { flags.to_u32() >> bit & 1 == 1 }
+
+pub fn thing(code: u8) -> game.Thing {
+    let n = code.to_u64()
+    if n < game.Weapon.count() { .Weapon(game.Weapon.values()[n]) } else { .Gift(game.Gift.values()[n - game.Weapon.count()]) }
+}
+
+pub fn read(b: [u8], mut p: Picture) {
+    let at: u64 = 1
+    let flags = r8(b, mut at)
+    p.playing = has(flags, 0)
+    p.news = has(flags, 1)
+    p.asleep = has(flags, 3)
+    p.over = has(flags, 4)
+    p.again = has(flags, 5)
+    p.beat = r32(b, mut at)
+    p.phase = match r8(b, mut at) {
+        0 => .Night
+        1 => .Dawn
+        _ => .Lost
+    }
+    let next = r8(b, mut at)
+    p.next = if next == 255 { .None } else { .Some(next.to_i64()) }
+    p.clock = r32(b, mut at).to_f64() / 30.0
+    p.night = r16(b, mut at).to_u64()
+    p.visitors = r16(b, mut at).to_u64()
+    p.present = r16(b, mut at).to_u64()
+    p.x = r32(b, mut at).to_i32().to_f64()
+    p.y = r32(b, mut at).to_i32().to_f64()
+    if p.playing {
+        p.own = read_own(b, mut at)
+        if p.news { read_build(b, mut at, mut p) }
+    }
+    p.heroes.clear()
+    for _ in 0..r16(b, mut at) {
+        let slot = r16(b, mut at).to_u64()
+        let x = p.x + r_place(b, mut at)
+        let y = p.y + r_place(b, mut at)
+        let turn = r_angle(b, mut at)
+        let f = r8(b, mut at)
+        let life = r_part(b, mut at)
+        p.heroes.push(SeenHero { slot, x, y, turn, walking: has(f, 0), ward: has(f, 1), fallen: has(f, 2), paused: has(f, 3), choosing: has(f, 4), dancing: has(f, 5), life, raised: r_part(b, mut at) })
+    }
+    p.foes.clear()
+    for _ in 0..r16(b, mut at) {
+        let id = r16(b, mut at)
+        let what = r8(b, mut at)
+        let x = p.x + r_place(b, mut at)
+        let y = p.y + r_place(b, mut at)
+        let f = r8(b, mut at)
+        let kind = game.Kind.values()[(what.to_u32() & 31).to_u64()]
+        p.foes.push(SeenFoe { id, kind, x, y, left: has(what, 5), elite: has(what, 6), boss: kind.breed().boss, burning: has(f, 0), envenomed: has(f, 1), chilled: has(f, 2), frozen: has(f, 3), marked: has(f, 4), struck: has(f, 5), hasted: has(f, 6), buried: has(f, 7), life: if has(what, 7) { r_part(b, mut at) } else { 1.0 } })
+    }
+    p.shots.clear()
+    for _ in 0..r16(b, mut at) {
+        let id = r16(b, mut at)
+        let form = game.Form.values()[r8(b, mut at).to_u64()]
+        let by = r16(b, mut at).to_u64()
+        let x = p.x + r_place(b, mut at)
+        let y = p.y + r_place(b, mut at)
+        let turn = r_angle(b, mut at)
+        let size = r8(b, mut at).to_f64()
+        let age = r_part(b, mut at)
+        p.shots.push(SeenShot { id, form, by, x, y, turn, size, age, reach: if form is .Ray { r16(b, mut at).to_f64() } else { 0.0 } })
+    }
+    p.finds.clear()
+    for _ in 0..r16(b, mut at) {
+        let id = r16(b, mut at)
+        let what = r8(b, mut at)
+        let x = p.x + r_place(b, mut at)
+        let kind: game.Loot = match what.to_u32() & 15 {
+            0 => .Gem
+            1 => .Heart
+            2 => .Magnet
+            3 => .Moonstone
+            _ => .Chest
+        }
+        p.finds.push(SeenFind { id, kind, grand: (what.to_u32() >> 4 & 3).to_u64(), flying: has(what, 7), x, y: p.y + r_place(b, mut at) })
+    }
+    p.events.clear()
+    for _ in 0..r16(b, mut at) {
+        let what = game.Sign.values()[r8(b, mut at).to_u64()]
+        let x = p.x + r_place(b, mut at)
+        let y = p.y + r_place(b, mut at)
+        let a: f64 = 0.0
+        let c: f64 = 0.0
+        if what is .Arc | .Beam {
+            a = p.x + r_place(b, mut at)
+            c = p.y + r_place(b, mut at)
+        } else if what is .Sweep {
+            a = r_place(b, mut at)
+            c = r_place(b, mut at)
+        } else {
+            a = r16(b, mut at).to_f64()
+            c = r16(b, mut at).to_f64()
+        }
+        p.events.push(game.Event { what, x, y, a, b: c })
+    }
+    if has(flags, 2) {
+        p.names.clear()
+        for _ in 0..r16(b, mut at) {
+            let slot = r16(b, mut at).to_u64()
+            let level = r16(b, mut at).to_i64()
+            let slain = r32(b, mut at)
+            let fallen = r8(b, mut at) == 1
+            let x = p.x + r16(b, mut at).to_i16().to_f64()
+            let y = p.y + r16(b, mut at).to_i16().to_f64()
+            let long = r8(b, mut at).to_u64()
+            at += long
+            p.names.push(Name { slot, level, slain, fallen, x, y, name: std.bytes.to_str(b[at - long..at]) ?? "" })
+        }
+    }
+    p.deeds.clear()
+    if p.over {
+        for _ in 0..game.Weapon.count() { p.deeds.push(r32(b, mut at).to_f64()) }
+        p.bosses = r8(b, mut at).to_u64()
+        p.held = r16(b, mut at).to_f64()
+    }
+    p.tally.clear()
+    if has(flags, 6) { for _ in 0..r8(b, mut at) { p.tally.push(r32(b, mut at).to_u64()) } }
+    p.ball = .None
+    if has(flags, 7) {
+        let since = r16(b, mut at).to_f64()
+        let number = r8(b, mut at).to_u64()
+        let x = p.x + r_place(b, mut at)
+        let y = p.y + r_place(b, mut at)
+        let lead = r16(b, mut at)
+        let right = r8(b, mut at).to_u64()
+        let row = r8(b, mut at).to_u64()
+        p.ball = .Some(SeenBall { since, number, x, y, lead, right, row, hit: r8(b, mut at).to_u64() })
+    }
+}
+
+priv fn read_own(b: [u8], mut at: u64) -> Own {
+    let o = Own {}
+    o.slot = r16(b, mut at).to_u64()
+    o.walked = r16(b, mut at)
+    o.x = r_real(b, mut at)
+    o.y = r_real(b, mut at)
+    o.stride = r16(b, mut at).to_f64() / 1000.0
+    o.life = r16(b, mut at).to_f64()
+    o.most = r16(b, mut at).to_f64()
+    o.level = r16(b, mut at).to_i64()
+    o.blood = r_part(b, mut at)
+    o.owed = r16(b, mut at).to_i64()
+    o.ward = r8(b, mut at).to_f64() / 20.0
+    let fallen = r8(b, mut at)
+    o.fallen = if fallen == 255 { -1.0 } else { fallen.to_f64() }
+    o.raised = r_part(b, mut at)
+    o.slain = r32(b, mut at)
+    o.paused = has(r8(b, mut at), 0)
+    o
+}
+
+priv fn read_build(b: [u8], mut at: u64, mut p: Picture) {
+    for k in 0..game.Weapon.count() { p.build.weapons[k] = r8(b, mut at).to_i64() }
+    for k in 0..game.Gift.count() { p.build.gifts[k] = r8(b, mut at).to_i64() }
+    p.build.surges = r16(b, mut at).to_i64()
+    p.offer_number = r8(b, mut at)
+    p.offer.clear()
+    for _ in 0..r8(b, mut at) { p.offer.push(thing(r8(b, mut at))) }
+}
