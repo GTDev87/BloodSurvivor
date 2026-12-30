@@ -88,6 +88,36 @@ pub enum Art {
     Moonstone
     /// A coffin as a chest: shut, open.
     Chest
+    // ---- odd.blood: like things.blood; what stands has its anchor at the foot
+    /// The head of the grave drill, 3 pictures of a turn, about 24 by 13.
+    Drill
+    /// The coffin that runs away, from above, about 28 by 14.
+    Casket
+    /// The piano, about 32 by 27: whole, and what is left of it.
+    Piano
+    /// Wind-up teeth, about 17 by 18: shut, open.
+    Teeth
+    /// A goose, 4 pictures of its walk, about 26 by 22.
+    Goose
+    /// A garlic bread, about 23 by 9.
+    Bread
+    /// A candelabra, about 23 by 28, 2 pictures that flicker.
+    Candelabra
+    /// The pocket moon, about 17 by 17. Upright: not to be turned.
+    Moon
+    /// Hands out of the ground, about 27 by 20: coming, reaching, holding.
+    Hands
+    /// Music, 2 kinds, about 12 by 13. Upright.
+    Note
+    /// The safe house, about 74 by 74, 2 pictures that flicker.
+    House
+    /// The table before it, about 30 by 18, and the anvil beside that, about 28 by 24.
+    Table
+    Anvil
+    /// The banner of whoever calls the others, 4 pictures that wave, about 26 by 40.
+    Banner
+    /// The orders in the order of game.Order, 24 by 24, anchor 0,0.
+    Order
     // ---- effects.blood: anchor in the middle unless it says otherwise. Use the glowing letters for light.
     /// The arc of a scythe that sweeps from up to down on the right side: 5 pictures, about 44 by 60, anchor at the middle of the left edge.
     Slash

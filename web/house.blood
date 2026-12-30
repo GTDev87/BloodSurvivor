@@ -1,0 +1,92 @@
+/// The safe house as it is seen: a circle of light, a house, a table and an anvil before it (game/house.blood).
+namespace web
+
+/// Behind the middle of the light, so that there is room before its door.
+priv const YARD: f64 = 22.0
+
+/// The houses of the picture that is shown.
+pub fn App.houses(a: App) -> u64 { if a.shelf.len() == 0 { 0 } else { a.shelf[0].houses.len() } }
+
+/// The light on the ground, and its edge.
+pub fn App.house_light(mut a: App, n: u64) {
+    let (x, y, left, age) = (a.shelf[0].houses[n].x, a.shelf[0].houses[n].y, a.shelf[0].houses[n].left, a.shelf[0].houses[n].age)
+    if !a.brush.sees(x, y, game.LIGHT + 90.0) { return }
+    let grown = std.f64.min(age / 0.5, 1.0)
+    // While nobody has come it breathes; when it is about to go out it trembles.
+    let last = left >= 0.0 && left < 5.0
+    let power = if last { 0.6 + 0.4 * std.f64.abs(std.f64.sin(a.now / 90.0)) } else if left < 0.0 { 0.85 + 0.15 * std.f64.sin(a.now / 300.0) } else { 1.0 }
+    let tint: u32 = if last { 0xff7a5a } else { 0xffd890 }
+    a.brush.light(x, y, game.LIGHT * 1.9 * grown, 0xffc070, 0.75 * power * grown)
+    a.brush.light(x, y - 10.0, game.LIGHT * 1.1 * grown, 0xffe0a8, 0.3 * power * grown)
+    a.brush.ring(x, y, game.LIGHT * grown, 2.0, 6.0, tint, 0.9 * power, a.now / 4000.0)
+    a.brush.ring(x, y, (game.LIGHT - 5.0) * grown, 1.0, 9.0, 0xfff3c8, 0.5 * power, -a.now / 3000.0)
+    // What is left of its time runs round the edge.
+    if left > 0.0 {
+        let all: i64 = 60
+        for i in 0..all {
+            if i.to_f64() / all.to_f64() > left / game.STAY { break }
+            let w = -std.f64.PI / 2.0 + std.f64.TAU * i.to_f64() / all.to_f64()
+            a.brush.bar(x + std.f64.cos(w) * (game.LIGHT + 4.0) - 1.0, y + std.f64.sin(w) * (game.LIGHT + 4.0) - 1.0, 3.0, 3.0, tint, 1.0)
+        }
+    }
+}
+
+/// Where the feet of house, table and anvil are, for those who stand before or behind them.
+pub fn App.house_feet(a: App, n: u64, part: u64) -> f64 { a.shelf[0].houses[n].y + if part == 0 { -YARD } else { 14.0 } }
+
+pub fn App.house_part(mut a: App, n: u64, part: u64) {
+    let (x, y, age) = (a.shelf[0].houses[n].x, a.shelf[0].houses[n].y, a.shelf[0].houses[n].age)
+    let alpha = std.f64.min(age / 0.35, 1.0)
+    let foot = a.house_feet(n, part)
+    if part == 1 {
+        a.shadow(x - 42.0, foot, 14.0)
+        a.brush.put(.Table, 0, x - 42.0, foot, Look { alpha })
+        // What lies on it, as small pictures.
+        let on = std.num.min(a.shelf[0].houses[n].lots.len(), 3)
+        for i in 0..on {
+            let t = a.shelf[0].houses[n].lots[i].things[0].0
+            a.brush.put(.Icon, t.number(), x - 55.0 + i.to_f64() * 9.0, foot - 21.0, Look { scale: 0.5, lit: 0.3 })
+        }
+        return
+    }
+    if part == 2 {
+        a.shadow(x + 42.0, foot, 14.0)
+        a.brush.put(.Anvil, 0, x + 42.0, foot, Look { alpha })
+        a.brush.light(x + 42.0, foot - 18.0, 40.0, 0xa0ff60, 0.6 + 0.3 * std.f64.sin(a.now / 180.0))
+        return
+    }
+    // Whoever walks behind the house is seen through it.
+    let (hx, hy) = a.here()
+    if a.playing && std.f64.abs(hx - x) < 36.0 && hy < foot && hy > foot - 72.0 { alpha *= 0.45 }
+    a.shadow(x, foot, 30.0)
+    a.brush.put(.House, a.beat(260.0, n), x, foot, Look { alpha })
+    a.brush.light(x, foot - 24.0, 74.0, 0xffb050, 0.45 * a.flicker(n.to_i64() + 5))
+    if a.dice.chance(0.05) { a.show(Show { what: .Smoke, x: x + 17.0, y: foot - 72.0, life: 1.1, tint: 0xb8b0c0 }) }
+}
+
+/// A lamp is lit, somebody has come, it is about to go out, it is out.
+pub fn App.on_house(mut a: App, e: game.Event) needs { Page } {
+    let far = std.f64.hypot(e.x - (a.brush.left + a.brush.wide / 2.0), e.y - (a.brush.top + a.brush.high / 2.0))
+    if e.a == 0.0 {
+        a.smoke(8, e.x, e.y - 20.0, 26.0, 0xffe0a8)
+        if !a.playing || far > 700.0 { return }
+        a.tell(.Big, "<div class='note bond'>${a.icon(.Icon, game.Weapon.count() + game.Gift.Kin.tag())}<div><b>A safe house</b><span>Follow the lamp. It lasts ${game.STAY.to_i64()} seconds from the first step inside: time to fuse things and to share them.</span></div></div>", 6.0)
+        a.say("door", 0.9, 0.0, 1.0)
+        return
+    }
+    if e.a == 1.0 {
+        a.hear_at("door", e.x, e.y, 0.8, 0.8)
+        return
+    }
+    if e.a == 2.0 {
+        a.hear_at("warn", e.x, e.y, 0.5, 1.6)
+        return
+    }
+    a.show(Show { what: .Wave, x: e.x, y: e.y, a: 170.0, life: 0.7, tint: 0xffd890 })
+    a.smoke(16, e.x, e.y - 24.0, 30.0, 0xc8b8a0)
+    if far < 420.0 {
+        a.shake = std.f64.max(a.shake, 2.5)
+        if a.playing { a.tell(.Small, "<div class='note small'>The lamp goes out</div>", 3.0) }
+    }
+    a.hear_at("moon", e.x, e.y, 0.6, 0.7)
+}

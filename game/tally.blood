@@ -46,6 +46,15 @@ pub enum Deed {
     Prone
     /// Balls danced well (ball.blood).
     Danced
+    /// Things fused in safe houses, and the most links in one chain (fuse.blood).
+    Fused
+    Chain
+    /// Safe houses entered; lots that somebody else took from the table.
+    Sheltered
+    Given
+    /// Orders called out, and the most hunters in one tower.
+    Orders
+    Tower
 }
 
 /// Nobody earns a dawn by coming shortly before it, nor a boss.

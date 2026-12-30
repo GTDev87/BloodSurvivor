@@ -1,7 +1,7 @@
 /// The one world and all who look at it. The server hands in what it hears and carries out what is said.
 namespace wire
 
-pub const VERSION: u8 = 1
+pub const VERSION: u8 = 2
 /// Every this many steps of the world a visitor gets a picture of it.
 priv const BEAT: u64 = 2
 /// Seconds from the first who wants another night until it begins.
@@ -225,6 +225,15 @@ pub fn Hall.hear(mut h: Hall, visitor: u32, message: [u8]) -> bool {
                 h.world.heroes[slot].paused = message[1] != 0
                 h.world.heroes[slot].idle = 0.0
             }
+        }
+        // At the bench and the table of a safe house.
+        7 => {
+            if n != 6 || message[1].to_u64() >= game.Work.values().len() { return false }
+            if h.visitors[v].hero is .Some(slot) { if h.world.phase is .Night { h.world.work(slot, game.Work.values()[message[1].to_u64()], u16_at(message, 2).to_u64(), u16_at(message, 4).to_u64()) } }
+        }
+        9 => {
+            if n != 2 || message[1].to_u64() >= game.Order.values().len() { return false }
+            if h.visitors[v].hero is .Some(slot) { if h.world.phase is .Night { h.world.order(slot, game.Order.values()[message[1].to_u64()]) } }
         }
         8 => {
             if n != 5 { return false }

@@ -69,8 +69,8 @@ test "every weapon teaches the others, every gift changes the pool" {
         b.raise(t)
         b.raise(t)
         let some = b.traits()
-        let changed = some.might != none.might || some.haste != none.haste || some.more != none.more || some.size != none.size || some.pierce != none.pierce || some.bounce != none.bounce || some.split != none.split || some.homing != none.homing || some.chain != none.chain || some.echo != none.echo || some.burn != none.burn || some.chill != none.chill || some.venom != none.venom || some.bleed != none.bleed || some.mark != none.mark || some.blast != none.blast || some.crit != none.crit || some.leech != none.leech || some.life != none.life || some.stride != none.stride || some.reach != none.reach
-        assert changed
+        let changed = some.might != none.might || some.haste != none.haste || some.more != none.more || some.size != none.size || some.pierce != none.pierce || some.bounce != none.bounce || some.split != none.split || some.homing != none.homing || some.chain != none.chain || some.echo != none.echo || some.burn != none.burn || some.chill != none.chill || some.venom != none.venom || some.bleed != none.bleed || some.mark != none.mark || some.blast != none.blast || some.crit != none.crit || some.leech != none.leech || some.life != none.life || some.stride != none.stride || some.reach != none.reach || some.might != none.might || some.push != none.push || some.bore != none.bore || some.hold != none.hold || some.thorns != none.thorns || some.spite != none.spite || some.rage != none.rage || some.spiral != none.spiral || some.luck != none.luck || some.screw != none.screw || some.stop != none.stop || some.lives != none.lives || some.crit_power != none.crit_power
+        must(changed, t.title())
     }
 }
 priv fn all_things() -> Vec<Thing> {
@@ -869,7 +869,7 @@ test "nobody is hurt at the ball, and no cards are dealt before it is over" {
 test "whoever dances along sees them burst, however late the network is" {
     for late in [0u64, 8, 16] {
         let w = at_the_ball(30)
-        let old = w.foes.len()
+        let old = w.foes.len() + w.heroes[0].slain
         dance(mut w, FIGURES, late)
         must(w.heroes[0].right >= FIGURES - 1, "${w.heroes[0].right} right, $late late")
         must(w.foes.len() == 0, "${w.foes.len()} left of $old")

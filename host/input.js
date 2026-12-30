@@ -1,7 +1,7 @@
 // Keys, thumbs, pads and clicks. Whatever walks ends in g_steer, whatever is chosen in g_do.
 import { call } from './wasm.js'; import { wake } from './sound.js';
 const WALK = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
-const DO = { Digit1: '1', Digit2: '2', Digit3: '3', Numpad1: '1', Numpad2: '2', Numpad3: '3', Enter: 'enter', NumpadEnter: 'enter', Space: 'enter', Escape: 'escape', KeyM: 'm', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+const DO = { Digit1: '1', Digit2: '2', Digit3: '3', Numpad1: '1', Numpad2: '2', Numpad3: '3', Enter: 'enter', NumpadEnter: 'enter', Space: 'enter', Escape: 'escape', KeyM: 'm', KeyB: 'bench', KeyQ: 'order-0', KeyE: 'order-1', KeyR: 'order-2', KeyF: 'order-3', KeyT: 'order-4', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
 const act = (what) => call('do', what), down = new Set();
 const field = (el) => el instanceof HTMLInputElement, button = (el) => (el instanceof Element ? el.closest('[data-do]') : null);
 
@@ -63,7 +63,7 @@ let pads = 0, held = []; addEventListener('gamepadconnected', () => pads++); add
 function pad() {
   const p = pads > 0 && [...navigator.getGamepads()].find((g) => g?.connected && g.axes.length > 1); if (!p) return null;
   const on = (i) => !!p.buttons[i]?.pressed, [sx, sy] = p.axes, d = Math.hypot(sx, sy), much = Math.max(0, Math.min(1, (d - 0.2) / 0.7)), x = d ? (sx / d) * much : 0, y = d ? (sy / d) * much : 0;
-  const now = [on(0), on(9), on(14) || x < -0.5, on(15) || x > 0.5]; now.forEach((v, i) => { if (v && !held[i]) act(['enter', 'escape', 'left', 'right'][i]); }); held = now;
+  const now = [on(0), on(9), on(14) || x < -0.5, on(15) || x > 0.5, on(1), on(2), on(4), on(5), on(6), on(3)]; now.forEach((v, i) => { if (v && !held[i]) act(['enter', 'escape', 'left', 'right', 'bench', 'order-0', 'order-1', 'order-2', 'order-3', 'order-4'][i]); }); held = now;
   return [x + on(15) - on(14), y + on(13) - on(12)];
 }
 

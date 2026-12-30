@@ -31,7 +31,7 @@ pub fn World.land(mut w: World, b: Blow) {
         w.around(b.by, .Rime, f.x, f.y, 20.0 * t.blast_size, harm * 0.3 * t.marks, 0.2, b.gen + 1, 40.0)
         if w.heroes[b.by].build.has(.Rime) == MAX_LEVEL && b.gen < 3 { w.splinter(b, f, .Ice, 5, harm * 0.25) }
     }
-    harm = std.f64.max(harm - f.armour, harm * 0.25)
+    harm = std.f64.max(harm - f.armour * (1.0 - std.f64.min(t.bore, 1.0)), harm * 0.25)
     f.life -= harm
     f.struck = 0.0
     f.owner = b.by
@@ -43,9 +43,12 @@ pub fn World.land(mut w: World, b: Blow) {
         let dx = f.x - b.x
         let dy = f.y - b.y
         let d = std.f64.max(std.f64.hypot(dx, dy), 1.0)
-        f.vx += dx / d * b.push * f.light
-        f.vy += dy / d * b.push * f.light
+        // Those that pull do not pull harder for it.
+        let push = b.push * f.light * if b.push > 0.0 { t.push } else { 1.0 }
+        f.vx += dx / d * push
+        f.vy += dy / d * push
     }
+    if t.hold > 0.0 && w.dice.chance(t.hold * b.proc) { f.held = 0.9 }
     w.mark(mut f, t, harm, b)
     if t.leech > 0.0 && w.heroes[b.by].leeched < 6.0 {
         let life = std.f64.min(harm * t.leech, 2.0)
@@ -54,6 +57,14 @@ pub fn World.land(mut w: World, b: Blow) {
     }
     w.foes[b.foe] = f
     w.pass_on(f, t, b)
+    let turn = std.f64.atan2(f.y - b.y, f.x - b.x)
+    w.follow(b.by, b.weapon, f, turn, b.gen)
+    if t.screw > 0.0 && b.gen == 0 && w.dice.chance(t.screw * b.proc) {
+        // Any weapon there is, not any that is owned. That is the point of it.
+        let any = Weapon.values()[w.dice.below(Weapon.count())]
+        w.tell(.Weld, f.x, f.y, any.tag().to_f64(), b.by.to_f64())
+        w.go_off(b.by, any, f.x, f.y, turn)
+    }
     if f.life <= 0.0 { w.die(b.foe, b.by, b.weapon, b.gen) }
 }
 
@@ -186,7 +197,7 @@ pub fn World.die(mut w: World, i: u64, by: u64, k: Weapon, gen: u8) {
     w.heroes[by].slain += 1
     w.count_slain(by, f)
     w.tell(.Die, f.x, f.y, f.kind.tag().to_f64(), if f.elite || f.boss { 1.0 } else { 0.0 })
-    w.spill(f)
+    w.spill(f, t.luck)
     if f.kind is .Bloater {
         w.tell(.Blast, f.x, f.y, 34.0, 2.0)
         for h in 0..w.heroes.len() { if w.heroes[h].standing() && std.f64.hypot(w.heroes[h].x - f.x, w.heroes[h].y - f.y) < 34.0 { w.hurt(h, f.harm) } }

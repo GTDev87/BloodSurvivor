@@ -2,7 +2,7 @@
 namespace web
 
 @derive(Copy, Eq)
-pub enum Act { Blast, Spark, Smoke, Shatter, Thunder, Slash, Halo, Arc, Beam, Wave, Number, Word }
+pub enum Act { Blast, Spark, Smoke, Shatter, Thunder, Slash, Halo, Arc, Beam, Wave, Number, Word, Wreck, Link, Pull }
 
 @derive(Copy)
 pub struct Show {
@@ -181,6 +181,21 @@ pub fn App.happen(mut a: App) needs { Page } {
                 a.hear_at("grave", e.x, e.y, 0.8, 0.8)
                 a.quake(e.x, e.y, 2.5, 3.0)
             }
+            .Crash => a.on_crash(e)
+            .Honk => {
+                a.show(Show { what: .Word, x: e.x, y: e.y + 22.0, a: -1.0, life: 0.5, tint: 0xf6efe6, seed: -1 })
+                a.hear_at("honk", e.x, e.y, if who == own { 0.5 } else { 0.2 }, a.dice.between(0.88, 1.15))
+            }
+            .Stop => {
+                // Held: a pale ring that grows. Pulled in: a dark one that closes.
+                if e.b == 1.0 { a.show(Show { what: .Pull, x: e.x, y: e.y - 6.0, a: e.a, life: 0.35, tint: 0x8fb8ff }) } else { a.show(Show { what: .Wave, x: e.x, y: e.y, a: e.a, life: 0.4, tint: 0xb8c8ff }) }
+                if e.a > 120.0 { a.hear_at("clock", e.x, e.y, 0.7, 1.0) }
+            }
+            .Weld => a.on_weld(e)
+            .Fused => a.on_fused(e, who == own)
+            .Given => a.on_given(e, who == own)
+            .Order => a.on_order(e)
+            .House => a.on_house(e)
         }
     }
 }
@@ -267,6 +282,19 @@ priv fn App.on_fire(mut a: App, e: game.Event, own: bool) needs { Page } {
         .Bell => return
         .Miasma => ("miasma", 0.16)
         .Graves => ("grave", 0.35)
+        .Drill => ("drill", 0.4)
+        .Coffin => ("coffin", 0.45)
+        .Bats => ("bats", 0.35)
+        .Piano => ("fall", 0.35)
+        .Teeth => ("teeth", 0.4)
+        // It speaks for itself.
+        .Goose => return
+        .Bread => ("reap", 0.3)
+        .Candle => ("flask", 0.35)
+        .Moon => return
+        .Hands => ("grave", 0.35)
+        .Organ => ("organ", 0.45)
+        .Blunder => ("blunder", 0.5)
     }
     a.hear_at(name, e.x, e.y, if own { loud } else { loud * 0.35 }, a.dice.between(0.93, 1.07))
 }

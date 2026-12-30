@@ -1,7 +1,8 @@
 /// What is heard, and how loud.
 namespace web
 
-priv const SOUNDS: [str; 32] = ["fang", "stake", "reap", "flask", "rime", "storm", "skull", "raven", "ray", "bell", "miasma", "grave", "blast", "shatter", "hit", "die", "hurt", "gem", "heal", "magnet", "moon", "chest", "level", "choose", "bond", "awaken", "feat", "boss", "warn", "dead", "step", "pop"]
+priv const SOUNDS: [str; 47] = ["fang", "stake", "reap", "flask", "rime", "storm", "skull", "raven", "ray", "bell", "miasma", "grave", "blast", "shatter", "hit", "die", "hurt", "gem", "heal", "magnet", "moon", "chest", "level", "choose", "bond", "awaken", "feat", "boss", "warn", "dead", "step", "pop"
+    "honk", "piano", "fall", "thud", "coffin", "drill", "bats", "teeth", "organ", "blunder", "door", "fuse", "order", "clock", "click"]
 
 /// A hundred of the same at once are one, a little louder. Milliseconds between two of a kind.
 priv fn rest(name: str) -> f64 {
@@ -15,6 +16,12 @@ priv fn rest(name: str) -> f64 {
         "shatter" => 80.0
         "blast" => 70.0
         "pop" => 28.0
+        "honk" => 130.0
+        "drill" => 220.0
+        "teeth" => 160.0
+        "thud" => 90.0
+        "fall" => 300.0
+        "bats" => 140.0
         _ => 55.0
     }
 }

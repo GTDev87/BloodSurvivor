@@ -19,7 +19,11 @@
 #own { position: absolute; left: calc(3 * var(--px)); top: calc(10 * var(--px)); }
 #own > div { display: flex; gap: var(--px); margin-bottom: calc(2 * var(--px)); }
 #own .icon { --u: calc(var(--px) * .75); } #own .seals .icon { --u: calc(var(--px) * .5); }
-#own span { position: relative; }
+#own .links > span { position: relative; }
+/* What is fused hangs together: the first one large, the others small behind it. The longer the chain, the closer they stand. */
+.links { display: flex; align-items: flex-end; } .links > span { flex: 0 1 auto; min-width: 0; } .links > span:last-child { flex: none; } .links .link { margin-left: calc(-3 * var(--px)); }
+#own .link .icon { --u: calc(var(--px) * .5); } #own .link em { display: none; }
+#own > div { flex-wrap: wrap; max-width: 44vw; } #own .links { max-width: calc(110 * var(--px)); }
 #own em { position: absolute; right: 0; bottom: calc(-1 * var(--px)); font-size: max(12px, calc(var(--small) * .8)); color: var(--bright); text-shadow: 1px 1px 0 var(--ink), -1px 1px 0 var(--ink), 1px -1px 0 var(--ink), -1px -1px 0 var(--ink); }
 #own .full em { color: var(--gold); }
 #bosses { position: absolute; left: 22%; right: 22%; bottom: calc(8 * var(--px)); display: grid; gap: calc(4 * var(--px)); text-align: center; }
@@ -36,6 +40,40 @@
 .calm #halt, .calm #bosses, .calm #clock, .calm #roster { visibility: hidden; }
 /* Beside the cards all that is owned lies in one row above them; the bonds would not fit in on a phone. */
 .calm #own { display: flex; gap: var(--px); } .calm #own .icon { --u: calc(var(--px) * .5); } .calm #own .seals { display: none; }
+
+/* What one can call out to those who are near; behind each its key. It fills up again after each. */
+#orders { position: absolute; right: calc(4 * var(--px)); bottom: calc(8 * var(--px) + max(40px, 14 * var(--px))); display: grid; gap: calc(2 * var(--px)); justify-items: end; }
+#orders button { position: relative; display: flex; flex-direction: row-reverse; align-items: center; gap: calc(3 * var(--px)); min-height: 40px; padding: calc(1 * var(--px)); background: #17111fb0; border: 0; color: var(--pale); font: inherit; line-height: 1; text-shadow: inherit; }
+#orders button:hover { background: #2a2035; } #orders .icon { --u: calc(var(--px) * .5); }
+#orders em { color: var(--gold); padding-left: calc(2 * var(--px)); }
+#orders.hoarse .call { opacity: .55; } #orders.hoarse .call::after { content: ''; position: absolute; left: 0; bottom: 0; height: var(--px); width: calc(var(--part, 1) * 100%); background: var(--gold); }
+#bench-open { display: none; position: absolute; left: 50%; bottom: calc(8 * var(--px)); transform: translateX(-50%); padding: calc(4 * var(--px)) calc(8 * var(--px)); min-height: 40px; background: #2f6b2a; color: var(--bright); border: 0; font: inherit; line-height: 1; } #bench-open.on { display: block; }
+.calm #orders, .housed #orders, .housed #halt { visibility: hidden; }
+
+/* ---- the safe house ---- */
+.bench { position: absolute; left: 50%; bottom: calc(4 * var(--px)); transform: translateX(-50%); width: min(98%, calc(440 * var(--px))); max-height: 62%; overflow-y: auto; scrollbar-width: none; display: grid; gap: calc(4 * var(--px)); padding: calc(5 * var(--px)) calc(6 * var(--px)); background: #17111ff2; box-shadow: 0 0 0 var(--px) var(--gold), 0 0 0 calc(2 * var(--px)) var(--ink); pointer-events: auto; animation: come .18s steps(3); }
+.bench header { display: flex; align-items: center; gap: calc(5 * var(--px)); }
+.bench h3, #screen .bench h3 { color: var(--gold); font-size: inherit; }
+#bench-time { flex: 1; height: calc(3 * var(--px)); background: #33273f; } #bench-time i { display: block; height: 100%; width: calc(var(--part, 0) * 100%); background: linear-gradient(#ffe27a 50%, #d9772b 50%); }
+#bench-left { min-width: calc(16 * var(--px)); text-align: right; } .welds { color: #aaff5a; }
+.bench header .quiet { padding: calc(3 * var(--px)) calc(5 * var(--px)); min-height: 34px; }
+.ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: calc(4 * var(--px)); }
+.idea { position: relative; display: flex; gap: calc(4 * var(--px)); align-items: center; padding: calc(4 * var(--px)); text-align: left; background: #14210f; color: var(--pale); box-shadow: inset 0 0 0 var(--px) #2f6b2a !important; }
+.idea > div { flex: 1; min-width: 0; } #screen .idea b { color: #c8ff8a; } .idea p { margin-top: calc(2 * var(--px)) !important; } .idea em { color: var(--dull); align-self: flex-start; }
+.idea.pick, .idea:hover { background: #1d3315; box-shadow: inset 0 0 0 var(--px) #aaff5a !important; }
+.idea .links { max-width: calc(48 * var(--px)); } .idea .links .icon { --u: calc(var(--px) * .75); }
+.stock { display: grid; grid-template-columns: 1.15fr 1fr auto; gap: calc(6 * var(--px)); align-items: start; }
+.things { display: flex; flex-wrap: wrap; gap: calc(3 * var(--px)); }
+.tile { position: relative; padding: calc(2 * var(--px)); background: #221930; min-height: 40px; } .tile:hover { background: #33273f; }
+.tile .icon { --u: calc(var(--px) * .75); } .tile .link .icon { --u: calc(var(--px) * .5); }
+.tile .links { max-width: calc(96 * var(--px)); } .tile .links > span { position: relative; } .tile em { position: absolute; right: 0; bottom: 0; color: var(--bright); text-shadow: 1px 1px 0 var(--ink), -1px 1px 0 var(--ink), 1px -1px 0 var(--ink), -1px -1px 0 var(--ink); } .tile .link em { display: none; } .tile .full em { color: var(--gold); }
+.tile.chosen { background: #1d3315; box-shadow: 0 0 0 var(--px) #aaff5a; }
+.plan { display: grid; gap: calc(3 * var(--px)); align-content: start; } #screen .plan > b { color: #c8ff8a; } .plan .row { justify-content: flex-start; margin-top: var(--px); } .plan .main { background: #2f7a26; box-shadow: 0 calc(2 * var(--px)) 0 #153a10, inset 0 var(--px) 0 #6bc84a; } .plan .main:hover { background: #3a9430; }
+#screen .gain { color: #aaff5a; }
+.table { display: grid; gap: calc(3 * var(--px)); width: calc(118 * var(--px)); } .lots { display: grid; gap: calc(2 * var(--px)); } .lots p { color: var(--dull); }
+.lot { display: flex; gap: calc(4 * var(--px)); align-items: center; text-align: left; padding: calc(2 * var(--px)) calc(3 * var(--px)); background: #2b2030; color: var(--pale); min-height: 40px; } .lot:hover { background: #3a2c49; } .lot .icon { --u: calc(var(--px) * .5); } .lot span { color: var(--dull); } .lot b, .lot div > span { display: block; } .lot.full { opacity: .55; }
+.chains { display: grid; gap: calc(4 * var(--px)); width: 100%; } .chain { display: grid; justify-items: center; gap: calc(2 * var(--px)); } .chain .icon { --u: calc(var(--px) * .75); } #screen .chain b { color: #c8ff8a; }
+.note.fused { border-color: #6bc84a; } .note.fused b { color: #c8ff8a; } .note .links { display: flex; flex: none; max-width: calc(70 * var(--px)); } .note .links, .note .links span { margin-top: 0; } .note .link .icon { --u: calc(var(--px) * .75); }
 
 /* ---- news ---- */
 #toast { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: calc(3 * var(--px)); padding-top: calc(32 * var(--px)); }
@@ -175,12 +213,16 @@
   .deeds > div { grid-template-columns: auto 40% 1fr auto; }
   #feat { bottom: calc(env(safe-area-inset-bottom) + 34 * var(--px)); }
   .sheet.book { height: 94%; padding: calc(6 * var(--px)); } #leaf { grid-template-columns: 1fr; }
+  .bench { max-height: 66%; } .bench header { flex-wrap: wrap; } .bench h2 { flex: 1; } #bench-time { order: 1; flex: 1 0 100%; } .ideas, .stock { grid-template-columns: 1fr; } .table { width: 100%; }
+  #own > div { max-width: 70vw; }
 }
 /* Low, as a phone on its side. */
 @media (max-height: 460px) and (min-aspect-ratio: 1/1) {
   .calm #own { visibility: hidden; }
   .sheet.book { height: 98%; gap: calc(3 * var(--px)); padding: calc(4 * var(--px)); } .book header { gap: 0 calc(12 * var(--px)); } #screen .book h2 { font-size: calc(var(--title) * .45) !important; } .book nav button { padding: calc(2 * var(--px)) calc(3 * var(--px)); } .book .main { padding: calc(3 * var(--px)) calc(10 * var(--px)); }
+  .bench { max-height: 78%; gap: calc(3 * var(--px)); padding: calc(3 * var(--px)) calc(5 * var(--px)); } .idea p { display: none; }
+  #orders { grid-template-columns: auto auto; } #orders span { display: none; }
   .choice { gap: calc(3 * var(--px)); } .card { min-height: 0; } .choice .keys { display: none; } .front { gap: calc(5 * var(--px)); } .front .keys { display: none; }
 }
-@media (hover: none) { .choice .keys { display: none; } }
+@media (hover: none) { .choice .keys, #orders em, .idea em { display: none; } }
 @media (prefers-reduced-motion: reduce) { .card, .note { animation: none; } }

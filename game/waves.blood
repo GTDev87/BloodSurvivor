@@ -4,7 +4,7 @@ namespace game
 /// The strength of the dead at this minute. After the eighth it grows faster still, because by then a good build compounds.
 priv fn hard(m: f64) -> f64 {
     let late = std.f64.max(m - 8.0, 0.0)
-    1.0 + 0.22 * m + 0.035 * m * m + 0.011 * m * m * m + 1.2 * late * late
+    1.0 + 0.19 * m + 0.032 * m * m + 0.0095 * m * m * m + 1.15 * late * late
 }
 /// The first minutes spare those who stand together, when nobody has a build to share yet: 1 at first, 0 from minute 6.5.
 priv fn tender(m: f64) -> f64 { 1.0 - std.f64.clamp((m - 1.5) / 5.0, 0.0, 1.0) }
@@ -56,7 +56,7 @@ pub fn World.spawn(mut w: World, kind: Kind, x: f64, y: f64, elite: bool) {
     let life = if b.boss {
         // Alone a fight of a minute; every further hunter makes it longer.
         b.life * std.f64.pow(std.num.max(w.standing(), 1).to_f64(), 0.85) * (1.0 + std.f64.max(m - 15.0, 0.0) * 0.1)
-    } else { b.life * hard(m) * (1.0 + 0.6 * std.f64.pow(mates, 0.7)) * if elite { 7.0 } else { 1.0 } * w.dice.between(0.85, 1.15) }
+    } else { b.life * hard(m) * (1.0 + 0.8 * std.f64.pow(mates, 0.7)) * if elite { 7.0 } else { 1.0 } * w.dice.between(0.85, 1.15) }
     // Whoever is alone in the night has nobody to lift them up, and is spared a little. For those who are
     // together the night does not wait while they read their cards, so the first minutes hit them less hard.
     let mild = if w.standing() < 2 && w.present() < 2 { 0.85 } else { 1.0 - 0.4 * tender(m) }
@@ -136,7 +136,7 @@ pub fn World.send_waves(mut w: World) {
         // And there they share one crowd for a while, instead of each drawing a whole one.
         let part = std.f64.pow(1.0 + w.mates(w.heroes[h].x, w.heroes[h].y), -0.7 * tender(m))
         let missing = want * part - w.heroes[h].near.to_f64()
-        let n = if w.heroes[h].sheltered() { 0.0 } else { std.f64.clamp(missing / 4.0, 0.0, 10.0 + m) }
+        let n = if w.heroes[h].hidden() { 0.0 } else { std.f64.clamp(missing / 4.0, 0.0, 10.0 + m) }
         for _ in 0..w.dice.about(n) {
             let (x, y) = w.edge(h)
             if w.seen(x, y) { continue }
@@ -146,7 +146,7 @@ pub fn World.send_waves(mut w: World) {
         }
         // Twice a minute a ring closes in, and every so often one comes that is worth more.
         let beat = turn / 15
-        if m > 1.0 && beat % 60 == 50 {
+        if m > 1.0 && beat % 60 == 50 && !w.heroes[h].hidden() {
             let kind = w.pick_kind()
             let all = std.num.max((std.f64.min(12.0 + m * 2.0, 34.0) * part).to_i64(), 5)
             for j in 0..all {
@@ -161,9 +161,9 @@ pub fn World.send_waves(mut w: World) {
             w.spawn(kind, x, y, true)
         }
     }
-    // The three who own the night. They do not come while there is dancing.
+    // The three who own the night. They do not come while there is dancing, nor while a house stands open.
     let kind = w.next_boss()
-    if w.bosses < 3 && w.clock >= kind.hour() && w.ball.since == 0 {
+    if w.bosses < 3 && w.clock >= kind.hour() && w.ball.since == 0 && w.houses.len() == 0 {
         w.bosses += 1
         let pick = w.dice.below(standing)
         for h in 0..w.heroes.len() {

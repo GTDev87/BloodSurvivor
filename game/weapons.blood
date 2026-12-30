@@ -15,7 +15,7 @@ pub struct Spec {
     speed: f64 = 0.0
     /// Seconds it stays.
     life: f64 = 0.0
-    /// How many more it goes through after the first; for the ravens, how many more they strike in one hunt.
+    /// How many more it goes through after the first; for the ravens and the bats, how many more they strike in one hunt; for the notes, how often they bounce.
     pierce: i64 = 0
     /// How much a hit passes on: marks, leaps, splinters. 1 is a full hit.
     proc: f64
@@ -39,6 +39,18 @@ priv fn Weapon.first(w: Weapon) -> Spec {
         .Bell => Spec { damage: 13.0, reach: 72.0, rest: 2.8, count: 1, size: 0.0, speed: 180.0, proc: 0.35 }
         .Miasma => Spec { damage: 4.4, reach: 42.0, rest: 0.4, count: 1, size: 0.0, proc: 0.12 }
         .Graves => Spec { damage: 25.0, reach: 70.0, rest: 1.8, count: 1, size: 27.0, life: 14.0, proc: 0.5 }
+        .Drill => Spec { damage: 9.0, reach: 170.0, rest: 2.3, count: 1, size: 9.0, speed: 78.0, proc: 0.2 }
+        .Coffin => Spec { damage: 17.0, reach: 200.0, rest: 2.7, count: 1, size: 11.0, speed: 118.0, proc: 0.4 }
+        .Bats => Spec { damage: 14.0, reach: 130.0, rest: 2.3, count: 3, size: 4.0, speed: 135.0, life: 3.0, pierce: 1, proc: 0.5 }
+        .Piano => Spec { damage: 62.0, reach: 120.0, rest: 3.3, count: 1, size: 33.0, proc: 0.9 }
+        .Teeth => Spec { damage: 9.0, reach: 120.0, rest: 3.0, count: 1, size: 7.0, speed: 92.0, life: 5.0, proc: 0.3 }
+        .Goose => Spec { damage: 24.0, reach: 135.0, rest: 1.3, count: 1, size: 9.0, speed: 235.0, proc: 0.7 }
+        .Bread => Spec { damage: 13.0, reach: 105.0, rest: 1.7, count: 1, size: 8.0, speed: 185.0, proc: 0.4 }
+        .Candle => Spec { damage: 17.0, reach: 105.0, rest: 4.2, count: 1, size: 4.0, speed: 165.0, life: 7.0, proc: 0.5 }
+        .Moon => Spec { damage: 24.0, reach: 48.0, rest: 0.4, count: 1, size: 14.0, speed: 1.3, proc: 0.5 }
+        .Hands => Spec { damage: 6.0, reach: 100.0, rest: 2.6, count: 1, size: 23.0, life: 2.8, proc: 0.15 }
+        .Organ => Spec { damage: 17.0, reach: 150.0, rest: 1.4, count: 2, size: 5.0, speed: 135.0, pierce: 2, proc: 0.6 }
+        .Blunder => Spec { damage: 14.0, reach: 78.0, rest: 1.8, count: 6, size: 4.0, speed: 330.0, pierce: 1, proc: 0.4 }
     }
 }
 
@@ -57,6 +69,18 @@ priv fn Weapon.gains(w: Weapon) -> [Gain; 9] {
         .Bell => [Gain { damage: 6.0 }, Gain { reach: 14.0 }, Gain { faster: 0.12 }, Gain { damage: 7.0 }, Gain { reach: 16.0 }, Gain { faster: 0.12 }, Gain { damage: 9.0 }, Gain { reach: 18.0 }, Gain { damage: 9.0, faster: 0.12 }]
         .Miasma => [Gain { damage: 1.2 }, Gain { reach: 6.0 }, Gain { damage: 1.4 }, Gain { faster: 0.12 }, Gain { reach: 8.0 }, Gain { damage: 2.0 }, Gain { faster: 0.12 }, Gain { reach: 9.0 }, Gain { damage: 3.4 }]
         .Graves => [Gain { damage: 9.0 }, Gain { size: 5.0 }, Gain { count: 1 }, Gain { damage: 13.0 }, Gain { reach: 30.0, faster: 0.12 }, Gain { count: 1 }, Gain { size: 6.0, damage: 12.0 }, Gain { faster: 0.15 }, Gain { count: 1, damage: 21.0 }]
+        .Drill => [Gain { damage: 2.2 }, Gain { reach: 35.0 }, Gain { size: 2.0, damage: 1.5 }, Gain { count: 1 }, Gain { damage: 3.0 }, Gain { faster: 0.18 }, Gain { reach: 50.0, size: 2.0 }, Gain { damage: 4.5 }, Gain { count: 1, damage: 3.5 }]
+        .Coffin => [Gain { damage: 6.0 }, Gain { reach: 40.0 }, Gain { faster: 0.14 }, Gain { count: 1 }, Gain { damage: 8.0, size: 2.0 }, Gain { reach: 50.0 }, Gain { damage: 9.0 }, Gain { count: 1, faster: 0.1 }, Gain { damage: 12.0 }]
+        .Bats => [Gain { count: 1 }, Gain { damage: 6.0 }, Gain { pierce: 1, reach: 20.0 }, Gain { count: 2 }, Gain { damage: 7.0 }, Gain { pierce: 1, life: 0.6 }, Gain { count: 2, reach: 25.0 }, Gain { damage: 6.0, faster: 0.12 }, Gain { count: 3, pierce: 1 }]
+        .Piano => [Gain { damage: 24.0 }, Gain { size: 5.0 }, Gain { faster: 0.14 }, Gain { count: 1 }, Gain { damage: 36.0 }, Gain { reach: 30.0, size: 5.0 }, Gain { faster: 0.14 }, Gain { damage: 48.0 }, Gain { count: 1, damage: 30.0 }]
+        .Teeth => [Gain { damage: 3.0 }, Gain { count: 1 }, Gain { reach: 30.0, life: 1.0 }, Gain { damage: 4.0 }, Gain { count: 1 }, Gain { faster: 0.16, life: 1.0 }, Gain { damage: 5.0 }, Gain { count: 1, reach: 25.0 }, Gain { damage: 6.0, size: 2.0 }]
+        .Goose => [Gain { damage: 9.0 }, Gain { faster: 0.2 }, Gain { reach: 30.0 }, Gain { count: 1 }, Gain { damage: 13.0 }, Gain { size: 3.0, reach: 25.0 }, Gain { faster: 0.2 }, Gain { damage: 17.0 }, Gain { count: 1, damage: 8.0 }]
+        .Bread => [Gain { damage: 4.5 }, Gain { reach: 25.0 }, Gain { count: 1 }, Gain { faster: 0.15 }, Gain { damage: 6.0, size: 2.0 }, Gain { reach: 30.0 }, Gain { count: 1 }, Gain { damage: 8.0 }, Gain { faster: 0.15, damage: 5.0 }]
+        .Candle => [Gain { damage: 7.0 }, Gain { reach: 20.0 }, Gain { count: 1 }, Gain { damage: 8.0 }, Gain { life: 2.0, faster: 0.12 }, Gain { reach: 30.0, damage: 6.0 }, Gain { count: 1 }, Gain { damage: 7.0 }, Gain { life: 2.0, damage: 6.0 }]
+        .Moon => [Gain { damage: 8.0 }, Gain { size: 2.0 }, Gain { reach: 8.0, damage: 4.0 }, Gain { damage: 10.0 }, Gain { count: 1 }, Gain { size: 3.0 }, Gain { reach: 12.0, damage: 6.0 }, Gain { damage: 15.0 }, Gain { size: 3.0, damage: 10.0 }]
+        .Hands => [Gain { damage: 2.0 }, Gain { size: 4.0 }, Gain { count: 1 }, Gain { damage: 2.6, life: 0.6 }, Gain { reach: 30.0, faster: 0.14 }, Gain { count: 1 }, Gain { damage: 3.2 }, Gain { size: 5.0, life: 0.6 }, Gain { count: 1, damage: 3.4 }]
+        .Organ => [Gain { damage: 4.0 }, Gain { count: 1 }, Gain { pierce: 1, reach: 20.0 }, Gain { faster: 0.14 }, Gain { damage: 6.0 }, Gain { count: 1 }, Gain { pierce: 1, reach: 30.0 }, Gain { damage: 7.0 }, Gain { count: 1, faster: 0.12 }]
+        .Blunder => [Gain { count: 1 }, Gain { damage: 3.0 }, Gain { reach: 14.0 }, Gain { count: 2 }, Gain { damage: 4.0 }, Gain { faster: 0.16 }, Gain { reach: 16.0, pierce: 1 }, Gain { count: 2, damage: 3.0 }, Gain { damage: 6.0, faster: 0.12 }]
     }
 }
 
@@ -81,4 +105,6 @@ pub fn Weapon.spec(w: Weapon, level: i64) -> Spec {
 }
 
 /// Flies and can go through or bounce. The others turn these gifts into plain strength.
-pub fn Weapon.flies(w: Weapon) -> bool { w is .Fang | .Stake | .Rime }
+pub fn Weapon.flies(w: Weapon) -> bool { w is .Fang | .Stake | .Rime | .Organ | .Blunder }
+/// Always there, instead of going off now and then.
+pub fn Weapon.stays(w: Weapon) -> bool { w is .Skulls | .Ravens | .Miasma | .Goose | .Moon }

@@ -67,6 +67,8 @@ pub struct App {
     dim: f64
     camera_x: f64
     camera_y: f64
+    /// How far the view has moved down, to make room for the bench.
+    lean: f64
     bosses_seen: Vec<(game.Kind, f64)>
     heat: f64
     /// About how much a hit does by now.
@@ -78,6 +80,10 @@ pub struct App {
     // The page around the canvas.
     painted: Vec<(str, str)>
     pick: u64
+    /// At the bench of a safe house (bench.blood): the first ones of what is chosen, is it shut, and what was fused last.
+    chosen: Vec<u64>
+    shut: bool
+    made: u64
     paused: bool
     shown: bool
     quiet: bool
@@ -167,6 +173,7 @@ pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, tok
         dim: 0.0
         camera_x: 0.0
         camera_y: 0.0
+        lean: 0.0
         bosses_seen: []
         heat: 0.0
         usual: 10.0
@@ -175,11 +182,14 @@ pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, tok
         dawn: 0.0
         painted: []
         pick: 0
+        chosen: []
+        shut: false
+        made: 0
         paused: false
         shown: true
         quiet
         toasts: []
-        sounded: Vec.filled(40, -1000.0)
+        sounded: Vec.filled(64, -1000.0)
         since: 0.0
         slain: 0
         ended: false
@@ -291,7 +301,7 @@ priv fn App.save(mut a: App, events: [game.Event]) {
     if !a.shown { return }
     for e in events {
         if a.missed.len() >= 60 { return }
-        if e.what is .Boss | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter || (e.what is .Pick && e.b >= 8.0) { a.missed.push(e) }
+        if e.what is .Boss | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter | .Fused | .Given || (e.what is .Pick && e.b >= 8.0) { a.missed.push(e) }
     }
 }
 /// Puts the first `n` pictures away unseen, but not the news in them; the very first has already been shown. The one that
@@ -315,6 +325,8 @@ priv fn App.correct(mut a: App, own: wire.Own, entered: bool) {
     a.paces = move keep
     let x = own.x
     let y = own.y
+    // Whoever is carried goes where the one below goes.
+    if own.riding { a.paces.clear() }
     for p in a.paces {
         let (nx, ny) = game.walk(x, y, p.x, p.y, own.stride)
         x = nx
@@ -353,11 +365,14 @@ priv fn App.walk(mut a: App, dt: f64) needs { Page } {
         let y = std.f64.round(a.steer_y * 127.0).to_i8()
         if !can || (x == 0 && y == 0) || a.paces.len() > 90 { continue }
         a.number = if a.number == 65535 { 0 } else { a.number + 1 }
-        let p = game.Pace { number: a.number, x: x.to_f64() / 127.0, y: y.to_f64() / 127.0 }
-        a.paces.push(p)
-        let (nx, ny) = game.walk(a.x, a.y, p.x, p.y, a.own.stride)
-        a.x = nx
-        a.y = ny
+        // Up on somebody's shoulders the steps only turn the head.
+        if !a.own.riding {
+            let p = game.Pace { number: a.number, x: x.to_f64() / 127.0, y: y.to_f64() / 127.0 }
+            a.paces.push(p)
+            let (nx, ny) = game.walk(a.x, a.y, p.x, p.y, a.own.stride)
+            a.x = nx
+            a.y = ny
+        }
         if x != 0 { a.left = x < 0 }
         Page.send([3, a.number.to_u8(), (a.number >> 8).to_u8(), x.to_u8(), y.to_u8()])
     }
@@ -367,6 +382,13 @@ priv fn App.walk(mut a: App, dt: f64) needs { Page } {
 }
 /// Where the own hunter is drawn.
 pub fn App.here(a: App) -> (f64, f64) {
+    if a.own.riding && a.shelf.len() > 0 {
+        // Nothing is known in advance: between the first two pictures, as everybody else.
+        let from = a.shelf[0].own
+        let to = if a.shelf.len() > 1 { a.shelf[1].own } else { from }
+        let k = a.between()
+        return (on_grid(from.x + (to.x - from.x) * k), on_grid(from.y + (to.y - from.y) * k))
+    }
     let k = a.walked / game.STEP
     (on_grid(a.was_x + (a.x - a.was_x) * k + a.off_x), on_grid(a.was_y + (a.y - a.was_y) * k + a.off_y))
 }
@@ -461,6 +483,11 @@ pub fn App.act(mut a: App, what: str) needs { Page } {
         }
         return
     }
+    if order_of(what) is .Some(o) {
+        if !a.paused { a.order(o) }
+        return
+    }
+    if !a.paused && !a.over { if a.bench(what) { return } }
     if what is "escape" | "pause" || (a.paused && what is "enter") { a.pause(!a.paused) }
 }
 

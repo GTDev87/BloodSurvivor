@@ -1,0 +1,286 @@
+/// Safe houses, the table in them, orders and towers.
+namespace game
+
+/// `n` hunters side by side, each with a weapon, and no cards.
+priv fn squad(n: u64) -> World {
+    let w = World.new(11)
+    for i in 0..n {
+        let _ = w.join("h$i")
+        w.heroes[i].owed = 0
+        w.heroes[i].offer.clear()
+        for _ in 0..3 { w.learn(i, .Weapon(Weapon.values()[i])) }
+        for _ in 0..2 { w.learn(i, .Weapon(.Bell)) }
+        w.heroes[i].x = 12.0 * i.to_f64()
+        w.heroes[i].y = 0.0
+        w.heroes[i].traits.learning = 0.0
+    }
+    w.ball.next = NIGHT
+    w.events.clear()
+    w
+}
+/// The same in a house that has just been lit.
+priv fn sheltering(n: u64) -> World {
+    let w = squad(n)
+    w.clock = 150.0
+    for _ in 0..20 { if w.houses.len() == 0 { w.step() } }
+    must(w.houses.len() == 1, "${w.houses.len()} houses")
+    for i in 0..n {
+        w.heroes[i].x = w.houses[0].x + 10.0 * i.to_f64()
+        w.heroes[i].y = w.houses[0].y
+    }
+    w.step()
+    w.events.clear()
+    w
+}
+
+/// Time goes by, and nobody is stopped by cards.
+priv fn calm(mut w: World, seconds: f64) -> Vec<Event> {
+    let all: Vec<Event> = []
+    for _ in 0..std.f64.ceil(seconds * 10.0).to_u64() {
+        for e in run(mut w, 0.1) { all.push(e) }
+        for i in 0..w.heroes.len() {
+            w.heroes[i].owed = 0
+            w.heroes[i].offer.clear()
+        }
+    }
+    all
+}
+
+test "a house opens near the hunters, waits for them, and lasts half a minute" {
+    let w = squad(2)
+    w.clock = 150.0
+    let all = calm(mut w, 1.0)
+    must(w.houses.len() == 1 && (all.any { e => e.what is .House && e.a == 0.0 }), "${w.houses.len()} houses")
+    let far = std.f64.hypot(w.houses[0].x - w.heroes[0].x, w.houses[0].y - w.heroes[0].y)
+    must(far > 100.0 && far < 220.0, "$far away")
+    let _ = calm(mut w, 10.0)
+    assert w.houses.len() == 1 && w.houses[0].left < 0.0
+    w.heroes[0].x = w.houses[0].x
+    w.heroes[0].y = w.houses[0].y
+    let _ = calm(mut w, STAY - 1.0)
+    assert w.houses.len() == 1
+    let last = calm(mut w, 2.0)
+    assert w.houses.len() == 0 && (last.any { e => e.what is .House && e.a == 3.0 }) && w.heroes[0].ward > 0.0 && w.heroes[0].house == 0
+    // Nobody comes: it does not wait for ever.
+    let alone = squad(1)
+    alone.clock = 150.0
+    for _ in 0..60 {
+        let _ = calm(mut alone, 1.0)
+        alone.heroes[0].life = alone.heroes[0].traits.life
+    }
+    assert alone.houses.len() == 0
+}
+
+test "several houses open in a night, but none while a boss is about" {
+    let w = squad(1)
+    let opened: u64 = 0
+    for _ in 0..(NIGHT * 30.0).to_u64() + 5000 {
+        w.heroes[0].life = 100.0
+        w.foes.retain { f => f.boss }
+        let boss = w.foes.any { f => f.boss }
+        w.heroes[0].owed = 0
+        w.heroes[0].offer.clear()
+        w.step()
+        for e in w.events { if e.what is .House && e.a == 0.0 {
+            opened += 1
+            must(!boss, "beside a boss at ${w.clock}")
+        } }
+        w.events.clear()
+        // It has been a while: the boss falls.
+        for k in 0..w.foes.len() { if w.foes[k].boss && w.clock > 330.0 && w.clock < 340.0 { w.foes[k].gone = true } }
+        if w.clock > 640.0 { for k in 0..w.foes.len() { if w.clock < 650.0 { w.foes[k].gone = true } } }
+    }
+    assert opened >= 5
+}
+
+test "the dead stay out, nobody is hurt, and the night waits" {
+    let w = sheltering(2)
+    for j in 0..40 { w.spawn(.Runner, w.houses[0].x + 130.0 + j.to_f64(), w.houses[0].y + j.to_f64() * 3.0, false) }
+    w.spit(.Spit, w.houses[0].x + 120.0, w.houses[0].y, std.f64.PI, 90.0, 50.0, 5.0, 5.0)
+    w.heroes[0].life = 40.0
+    let clock = w.clock
+    let slain = w.heroes[0].slain + w.heroes[1].slain
+    let _ = calm(mut w, 8.0)
+    must(w.clock == clock, "the night went on")
+    must(w.heroes[0].life > 60.0, "${w.heroes[0].life} life")
+    assert w.heroes[0].slain + w.heroes[1].slain == slain && w.heroes[0].tally[Deed.Sheltered.place()] == 1
+    for f in w.foes { must(std.f64.hypot(f.x - w.houses[0].x, f.y - w.houses[0].y) >= LIGHT, "one is inside") }
+    assert w.shots.all { s => !(s.form is .Spit) }
+    // One goes out: the night goes on.
+    w.heroes[1].x += 300.0
+    let _ = calm(mut w, 1.0)
+    assert w.clock > clock
+}
+
+test "things are fused only in a house" {
+    let w = squad(1)
+    w.work(0, .Fuse, Weapon.Fang.tag(), Weapon.Bell.tag())
+    assert w.heroes[0].build.longest() == 1
+    let in_house = sheltering(1)
+    in_house.work(0, .Fuse, Weapon.Fang.tag(), Weapon.Bell.tag())
+    assert in_house.heroes[0].build.longest() == 2 && in_house.heroes[0].tally[Deed.Chain.place()] == 2
+    in_house.work(0, .Part, Weapon.Bell.tag(), 0)
+    assert in_house.heroes[0].build.longest() == 1
+    // Nonsense does no harm.
+    for a in [0u64, 11, 47, 48, 255] { for b in [0u64, 9, 48, 255] { for what in Work.values() { in_house.work(0, what, a, b) } } }
+}
+
+test "what one lays on the table another takes, and levels add up" {
+    let w = sheltering(2)
+    let bell = Weapon.Bell.tag()
+    w.work(0, .Lay, bell, 0)
+    assert w.houses[0].lots.len() == 1 && w.heroes[0].build.has(.Bell) == 0 && w.heroes[0].arms[bell].spec.damage == Weapon.Bell.spec(1).damage
+    // Nobody lays down the last one.
+    w.work(0, .Lay, Weapon.Fang.tag(), 0)
+    assert w.houses[0].lots.len() == 1 && w.heroes[0].build.has(.Fang) == 3
+    let id = (w.houses[0].lots[0].id % 65536).to_u64()
+    w.work(1, .Take, id, 0)
+    w.work(0, .Take, id, 0)
+    assert w.houses[0].lots.len() == 0 && w.heroes[1].build.has(.Bell) == 4 && w.heroes[0].build.has(.Bell) == 0
+    assert w.heroes[0].tally[Deed.Given.place()] == 1 && w.heroes[1].tally[Deed.Given.place()] == 0
+}
+
+test "what is fused changes hands as one, and what nobody took goes back" {
+    let w = sheltering(2)
+    w.heroes[0].build.gifts[Gift.Might.tag()] = 9
+    w.heroes[1].build.gifts[Gift.Might.tag()] = 4
+    w.work(0, .Fuse, Weapon.Bell.tag(), Thing.Gift(.Might).number())
+    w.work(0, .Lay, Thing.Gift(.Might).number(), 0)
+    assert w.houses[0].lots[0].things.len() == 2 && w.heroes[0].build.gifts[Gift.Might.tag()] == 0
+    w.work(1, .Take, (w.houses[0].lots[0].id % 65536).to_u64(), 0)
+    assert w.heroes[1].build.gifts[Gift.Might.tag()] == MAX_LEVEL && w.heroes[1].build.surges == 3 && w.heroes[1].build.has(.Bell) == 4
+    w.work(1, .Lay, Weapon.Bell.tag(), 0)
+    let _ = calm(mut w, STAY + 1.0)
+    assert w.houses.len() == 0 && w.heroes[1].build.has(.Bell) == 4
+}
+
+test "whatever is new stays fused when it changes hands" {
+    let b = Build.new()
+    b.put_in([(.Weapon(.Goose), 3), (.Weapon(.Piano), 2), (.Gift(.Volatile), 5)])
+    assert b.places() == (1, 0) && b.longest() == 3
+    let c = Build.new()
+    for k in 0..SLOTS { c.raise(.Weapon(Weapon.values()[k])) }
+    assert !c.fits([(.Weapon(.Goose), 3)]) && c.fits([(.Weapon(.Fang), 3)]) && c.fits([(.Gift(.Might), 3)])
+}
+
+test "orders are for company, and they need a breath" {
+    let alone = squad(1)
+    alone.order(0, .Run)
+    assert alone.calls.len() == 0 && alone.heroes[0].run == 0.0
+    let w = squad(3)
+    w.heroes[2].x = 5000.0
+    w.order(0, .Run)
+    assert w.heroes[0].run > 0.0 && w.heroes[1].run > 0.0 && w.heroes[2].run == 0.0
+    assert w.heroes[1].legs() > w.heroes[1].traits.stride * 1.3 && w.heroes[2].legs() == w.heroes[2].traits.stride
+    w.order(0, .Rally)
+    assert w.calls.len() == 1 && w.calls[0].what is .Run
+    let _ = calm(mut w, BREATHER + 0.1)
+    assert w.heroes[1].run == 0.0 && w.calls.len() == 0
+    w.order(0, .Rally)
+    let _ = calm(mut w, 0.1)
+    assert w.heroes[0].tally[Deed.Orders.place()] == 2 && w.heroes[1].quick > 0.0 && w.heroes[1].bold > 0.0 && w.heroes[2].bold == 0.0
+}
+
+test "that one! is the boss if there is one, and it takes more" {
+    let w = squad(2)
+    w.spawn(.Brute, 100.0, 0.0, false)
+    w.spawn(.Digger, 300.0, 0.0, false)
+    w.grid.fill(w.foes)
+    w.order(0, .Hunt)
+    assert w.calls.len() == 1 && w.calls[0].foe == w.foes[1].id
+    let _ = calm(mut w, 0.1)
+    assert w.foes[1].mark >= 0.35 && w.foes[1].mark_for > 0.0
+}
+
+test "whoever comes when somebody calls for help heals both" {
+    let w = squad(2)
+    w.heroes[1].x = 200.0
+    w.heroes[0].life = 20.0
+    w.heroes[1].life = 50.0
+    w.order(0, .Help)
+    let _ = calm(mut w, 1.0)
+    assert w.calls.len() == 1 && w.heroes[0].life < 25.0
+    w.heroes[1].x = 10.0
+    let _ = calm(mut w, 0.1)
+    assert w.calls.len() == 0 && w.heroes[0].life > 45.0 && w.heroes[1].life > 75.0
+}
+
+test "a tower walks on the legs of the lowest, strikes harder, and falls with them" {
+    let w = squad(3)
+    w.order(1, .Climb)
+    w.order(2, .Climb)
+    must(w.tower(0) == 3 && w.floors(2) == 2 && w.ground(2) == 0, "${w.tower(0)} high")
+    for t in 0..60 { for i in 0..3 { w.pace(i, t.to_u16() + 1, if i == 0 { 1.0 } else { -1.0 }, 0.0) }
+        w.step() }
+    assert w.heroes[0].x > 100.0 && std.f64.abs(w.heroes[2].x - w.heroes[0].x) < 8.0 && w.heroes[2].walked == 60 && w.heroes[1].walked == 60
+    assert w.heroes[2].fury > 1.2 && w.heroes[0].tally[Deed.Tower.place()] == 3
+    // Whoever is above cannot be reached; whoever is below takes it for all of them.
+    let life = w.heroes[1].life
+    w.spawn(.Brute, w.heroes[0].x, w.heroes[0].y, false)
+    w.grid.fill(w.foes)
+    for i in 0..3 { w.touch(i) }
+    assert w.heroes[1].life == life && w.heroes[0].life < 100.0
+    // The one in the middle steps off, and whoever sat there comes along.
+    w.order(1, .Climb)
+    assert w.tower(0) == 1 && w.tower(1) == 2 && w.ground(2) == 1
+    w.heroes[1].ward = 0.0
+    w.heroes[1].spared = 0.0
+    w.hurt(1, 100000.0)
+    let _ = calm(mut w, 0.1)
+    assert w.heroes[2].on == 0 && w.heroes[2].standing()
+}
+test "nobody carries themselves" {
+    let w = squad(2)
+    w.order(0, .Climb)
+    w.order(1, .Climb)
+    assert w.tower(0) == 2 && (w.heroes[0].on == 0 || w.heroes[1].on == 0)
+    w.leave(if w.heroes[0].on == 0 { 0 } else { 1 })
+    let _ = calm(mut w, 0.2)
+    assert w.heroes.all { h => !h.here || h.on == 0 }
+}
+
+test "kin lend their lessons to whoever is near, and only then" {
+    let w = squad(2)
+    for _ in 0..10 { w.learn(0, .Gift(.Kin)) }
+    for _ in 0..10 { w.learn(0, .Gift(.Cruelty)) }
+    let before = w.heroes[1].traits.crit
+    let _ = calm(mut w, 1.0)
+    let near = w.heroes[1].traits.crit
+    must(near > before + 0.1, "$near")
+    w.heroes[1].x = 3000.0
+    let _ = calm(mut w, 1.0)
+    assert w.heroes[1].traits.crit == before
+}
+
+test "whoever has nine lives gets up at once, but not twice in a row" {
+    let w = arena([(.Weapon(.Fang), 1), (.Gift(.Nine), 5)], 0, 1.0)
+    w.heroes[0].traits.life = 100.0
+    w.heroes[0].life = 50.0
+    w.hurt(0, 1000.0)
+    assert w.heroes[0].standing() && w.heroes[0].life > 30.0 && w.heroes[0].ward > 2.0
+    let _ = calm(mut w, 4.0)
+    w.hurt(0, 1000.0)
+    assert !w.heroes[0].standing()
+}
+
+test "thorns, spite, red mist, spirals and a stopped clock do what they say" {
+    let sharp = arena([(.Weapon(.Fang), 1), (.Gift(.Thorns), 5)], 12, 1000.0)
+    let _ = run(mut sharp, 4.0)
+    assert sharp.heroes[0].dealt[Weapon.Blunder.tag()] > 50.0
+    let w = arena([(.Weapon(.Fang), 1), (.Gift(.Spite), 5)], 0, 1.0)
+    let _ = run(mut w, 0.1)
+    let before = w.heroes[0].fury
+    w.heroes[0].life = w.heroes[0].traits.life * 0.1
+    let _ = run(mut w, 0.1)
+    assert before < 1.01 && w.heroes[0].fury > 1.5
+    let mad = arena([(.Weapon(.Miasma), 1), (.Gift(.Rage), 10)], 20, 100000.0)
+    let _ = run(mut mad, 1.5)
+    assert mad.heroes[0].fury > 1.3
+    let round = arena([(.Weapon(.Fang), 1), (.Gift(.Spiral), 10)], 0, 1.0)
+    round.heroes[0].level = 50
+    let _ = run(mut round, 0.1)
+    assert round.heroes[0].fury > 1.7
+    let late = arena([(.Weapon(.Miasma), 1), (.Gift(.Clock), 10)], 10, 100000.0)
+    let stopped = run(mut late, 10.2)
+    assert (stopped.any { e => e.what is .Stop }) && (late.foes.any { f => f.held > 1.0 })
+}

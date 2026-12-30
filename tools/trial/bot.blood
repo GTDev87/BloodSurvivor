@@ -40,11 +40,30 @@ pub fn steer(w: game.World, h: u64) -> (f64, f64) {
     }
     ax += bx * 1.1
     ay += by * 1.1
+    // A light in the night is worth more than all of that.
+    for o in w.houses {
+        let dx = o.x - x
+        let dy = o.y - y
+        let d = std.f64.hypot(dx, dy)
+        if d > 500.0 || d < game.LIGHT * 0.6 { continue }
+        ax += dx / d * 1.6
+        ay += dy / d * 1.6
+    }
     // Never quite still, and not always in the same direction when nothing is there.
     ax += std.f64.cos(w.clock * 0.21 + h.to_f64()) * 0.25
     ay += std.f64.sin(w.clock * 0.21 + h.to_f64()) * 0.25
     let d = std.f64.max(std.f64.hypot(ax, ay), 0.001)
     (ax / d, ay / d)
+}
+
+/// Tries out what the bench suggests.
+pub fn visit(mut w: game.World, h: u64, fusing: u64) {
+    if w.heroes[h].house == 0 || fusing == 0 { return }
+    let house = w.houses[w.heroes[h].house - 1].id.to_u64()
+    if fusing == 1 && w.heroes[h].tally[game.Deed.Fused.place()] >= w.doors { return }
+    let ideas = w.heroes[h].build.ideas(house)
+    if ideas.len() == 0 { return }
+    w.work(h, .Fuse, ideas[0].0.number(), ideas[0].1.number())
 }
 
 /// Prefers what is owned already, as most players do.

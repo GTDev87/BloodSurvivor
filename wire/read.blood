@@ -22,9 +22,16 @@ pub struct Own {
     raised: f64 = 0.0
     slain: u32 = 0
     paused: bool = false
+    /// Under the lamp of a safe house; on somebody's shoulders; is another hunter near enough to hear an order?
+    housed: bool = false
+    riding: bool = false
+    company: bool = false
+    /// Seconds until the next order, and how many times something can still be fused here.
+    hoarse: f64 = 0.0
+    welds: u64 = 0
 }
 @derive(Copy)
-pub struct SeenHero { slot: u64, x: f64, y: f64, turn: f64, walking: bool, ward: bool, fallen: bool, paused: bool, choosing: bool, dancing: bool, life: f64, raised: f64 }
+pub struct SeenHero { slot: u64, x: f64, y: f64, turn: f64, walking: bool, ward: bool, fallen: bool, paused: bool, choosing: bool, dancing: bool, running: bool, bold: bool, floor: u64, life: f64, raised: f64 }
 @derive(Copy)
 pub struct SeenFoe {
     id: u16
@@ -52,6 +59,11 @@ pub struct SeenFind { id: u16, kind: game.Loot, grand: u64, flying: bool, x: f64
 /// The ball: steps since it began, its number, its middle, who begins; and of the own hunter how many figures were right, how many in a row, and the last of them counted from one.
 @derive(Copy)
 pub struct SeenBall { since: f64, number: u64, x: f64, y: f64, lead: u16, right: u64, row: u64, hit: u64 }
+/// A safe house: seconds until it closes, below 0 while nobody has come yet; is the own hunter in it, and then what lies on its table.
+pub struct SeenHouse { id: u32, x: f64, y: f64, left: f64, age: f64, mine: bool, lots: Vec<SeenLot> }
+pub struct SeenLot { id: u16, by: u64, things: Vec<(game.Thing, i64)> }
+@derive(Copy)
+pub struct SeenCall { what: game.Order, by: u64, x: f64, y: f64, left: f64 }
 pub struct Name { slot: u64, level: i64, slain: u32, fallen: bool, x: f64, y: f64, name: str }
 
 pub struct Picture {
@@ -89,10 +101,12 @@ pub struct Picture {
     /// What the own hunter has done this night (game/tally.blood); empty when it was not told.
     tally: Vec<u64>
     ball: Option<SeenBall>
+    houses: Vec<SeenHouse>
+    calls: Vec<SeenCall>
 }
 
 pub fn Picture.new() -> Picture {
-    Picture { beat: 0, phase: .Night, next: .None, clock: 0.0, night: 1, visitors: 1, present: 0, x: 0.0, y: 0.0, playing: false, asleep: true, over: false, again: false, own: Own {}, news: false, build: game.Build.new(), offer_number: 0, offer: [], heroes: [], foes: [], shots: [], finds: [], events: [], names: [], deeds: [], bosses: 0, held: 0.0, tally: [], ball: .None }
+    Picture { beat: 0, phase: .Night, next: .None, clock: 0.0, night: 1, visitors: 1, present: 0, x: 0.0, y: 0.0, playing: false, asleep: true, over: false, again: false, own: Own {}, news: false, build: game.Build.new(), offer_number: 0, offer: [], heroes: [], foes: [], shots: [], finds: [], events: [], names: [], deeds: [], bosses: 0, held: 0.0, tally: [], ball: .None, houses: [], calls: [] }
 }
 
 priv fn r8(b: [u8], mut at: u64) -> u8 {
@@ -112,18 +126,17 @@ priv fn r_real(b: [u8], mut at: u64) -> f64 {
     std.f64.from_bits(lo | r32(b, mut at).to_u64() << 32)
 }
 priv fn r_place(b: [u8], mut at: u64) -> f64 { r16(b, mut at).to_i16().to_f64() / 16.0 }
+priv fn r_far(b: [u8], mut at: u64) -> f64 { r16(b, mut at).to_i16().to_f64() }
 priv fn r_part(b: [u8], mut at: u64) -> f64 { r8(b, mut at).to_f64() / 255.0 }
 priv fn r_angle(b: [u8], mut at: u64) -> f64 { r8(b, mut at).to_f64() / 256.0 * std.f64.TAU }
 priv fn has(flags: u8, bit: u32) -> bool { flags.to_u32() >> bit & 1 == 1 }
 
-pub fn thing(code: u8) -> game.Thing {
-    let n = code.to_u64()
-    if n < game.Weapon.count() { .Weapon(game.Weapon.values()[n]) } else { .Gift(game.Gift.values()[n - game.Weapon.count()]) }
-}
+pub fn thing(code: u8) -> game.Thing { game.thing_of(code.to_u64()) }
 
 pub fn read(b: [u8], mut p: Picture) {
     let at: u64 = 1
     let flags = r8(b, mut at)
+    let more = r8(b, mut at)
     p.playing = has(flags, 0)
     p.news = has(flags, 1)
     p.asleep = has(flags, 3)
@@ -154,8 +167,9 @@ pub fn read(b: [u8], mut p: Picture) {
         let y = p.y + r_place(b, mut at)
         let turn = r_angle(b, mut at)
         let f = r8(b, mut at)
+        let floor = r8(b, mut at).to_u64()
         let life = r_part(b, mut at)
-        p.heroes.push(SeenHero { slot, x, y, turn, walking: has(f, 0), ward: has(f, 1), fallen: has(f, 2), paused: has(f, 3), choosing: has(f, 4), dancing: has(f, 5), life, raised: r_part(b, mut at) })
+        p.heroes.push(SeenHero { slot, x, y, turn, walking: has(f, 0), ward: has(f, 1), fallen: has(f, 2), paused: has(f, 3), choosing: has(f, 4), dancing: has(f, 5), running: has(f, 6), bold: has(f, 7), floor, life, raised: r_part(b, mut at) })
     }
     p.foes.clear()
     for _ in 0..r16(b, mut at) {
@@ -245,6 +259,41 @@ pub fn read(b: [u8], mut p: Picture) {
         let row = r8(b, mut at).to_u64()
         p.ball = .Some(SeenBall { since, number, x, y, lead, right, row, hit: r8(b, mut at).to_u64() })
     }
+    p.houses.clear()
+    if has(more, 0) {
+        for _ in 0..r16(b, mut at) {
+            let x = p.x + r_far(b, mut at)
+            let y = p.y + r_far(b, mut at)
+            let left = r8(b, mut at)
+            let age = r8(b, mut at).to_f64() / 20.0
+            let id = r32(b, mut at)
+            let mine = r8(b, mut at) == 1
+            let lots: Vec<SeenLot> = []
+            if mine {
+                for _ in 0..r8(b, mut at) {
+                    let lot = r16(b, mut at)
+                    let by = r16(b, mut at).to_u64()
+                    let things: Vec<(game.Thing, i64)> = []
+                    for _ in 0..r8(b, mut at) {
+                        let t = thing(r8(b, mut at))
+                        things.push((t, r8(b, mut at).to_i64()))
+                    }
+                    lots.push(SeenLot { id: lot, by, things: move things })
+                }
+            }
+            p.houses.push(SeenHouse { id, x, y, left: if left == 255 { -1.0 } else { left.to_f64() / 8.0 }, age, mine, lots: move lots })
+        }
+    }
+    p.calls.clear()
+    if has(more, 1) {
+        for _ in 0..r16(b, mut at) {
+            let what = game.Order.values()[r8(b, mut at).to_u64()]
+            let by = r16(b, mut at).to_u64()
+            let x = p.x + r_far(b, mut at)
+            let y = p.y + r_far(b, mut at)
+            p.calls.push(SeenCall { what, by, x, y, left: r8(b, mut at).to_f64() / 20.0 })
+        }
+    }
 }
 
 priv fn read_own(b: [u8], mut at: u64) -> Own {
@@ -264,13 +313,20 @@ priv fn read_own(b: [u8], mut at: u64) -> Own {
     o.fallen = if fallen == 255 { -1.0 } else { fallen.to_f64() }
     o.raised = r_part(b, mut at)
     o.slain = r32(b, mut at)
-    o.paused = has(r8(b, mut at), 0)
+    let f = r8(b, mut at)
+    o.paused = has(f, 0)
+    o.housed = has(f, 2)
+    o.riding = has(f, 3)
+    o.company = has(f, 4)
+    o.hoarse = r8(b, mut at).to_f64() / 20.0
+    o.welds = r8(b, mut at).to_u64()
     o
 }
 
 priv fn read_build(b: [u8], mut at: u64, mut p: Picture) {
     for k in 0..game.Weapon.count() { p.build.weapons[k] = r8(b, mut at).to_i64() }
     for k in 0..game.Gift.count() { p.build.gifts[k] = r8(b, mut at).to_i64() }
+    for k in 0..game.THINGS { p.build.next[k] = r8(b, mut at) }
     p.build.surges = r16(b, mut at).to_i64()
     p.offer_number = r8(b, mut at)
     p.offer.clear()

@@ -1,0 +1,160 @@
+/// Orders and towers as they are seen and heard (game/squad.blood).
+namespace web
+
+/// How high one stands on the shoulders of another.
+priv const SHOULDERS: f64 = 15.0
+pub fn lift(floor: u64) -> f64 { floor.to_f64() * SHOULDERS }
+
+pub fn title(o: game.Order) -> str {
+    match o {
+        .Rally => "To me"
+        .Hunt => "That one"
+        .Run => "Run"
+        .Help => "Help"
+        .Climb => "Up"
+    }
+}
+/// What is heard over the crowd.
+priv fn cry(o: game.Order) -> str {
+    match o {
+        .Rally => "TO ME!"
+        .Hunt => "THAT ONE!"
+        .Run => "RUN!"
+        .Help => "HELP!"
+        .Climb => "HUP!"
+    }
+}
+pub fn does(o: game.Order) -> str {
+    match o {
+        .Rally => "A banner: close to it all of you strike faster and are hurt less"
+        .Hunt => "Every blow at the strongest one does more"
+        .Run => "All of you run for a moment"
+        .Help => "Whoever comes to you first heals you both"
+        .Climb => "Up on the shoulders of whoever stands next to you: a tower hits harder"
+    }
+}
+priv fn colour(o: game.Order) -> u32 {
+    match o {
+        .Rally => 0xf7b23e
+        .Hunt => 0xff4a5a
+        .Run => 0x7fc8ff
+        .Help => 0xff8aa0
+        .Climb => 0xa8e84a
+    }
+}
+priv fn letter(o: game.Order) -> str {
+    match o {
+        .Rally => "Q"
+        .Hunt => "E"
+        .Run => "R"
+        .Help => "F"
+        .Climb => "T"
+    }
+}
+
+/// One of their names, or none.
+pub fn order_of(what: str) -> Option<game.Order> {
+    for o in game.Order.values() { if what == "order-${o.tag()}" { return .Some(o) } }
+    .None
+}
+pub fn App.order(mut a: App, o: game.Order) needs { Page } {
+    if !a.own.company || a.own.fallen >= 0.0 || a.over { return }
+    if a.own.hoarse > 0.0 && !(o is .Climb) {
+        a.say("click", 0.6, 0.0, 0.7)
+        return
+    }
+    Page.send([9, o.tag().to_u8()])
+}
+
+/// The buttons for them, only there while somebody is near enough to hear.
+pub fn App.orders(mut a: App) needs { Page } {
+    let near = a.own.company && a.own.fallen < 0.0
+    if !near {
+        a.html("orders", "")
+        return
+    }
+    if a.changed("orders", "${a.own.riding}") {
+        let out = ""
+        for o in game.Order.values() {
+            let name = if o is .Climb && a.own.riding { "Down" } else { title(o) }
+            out.push("<button data-do='order-${o.tag()}' class='${if o is .Climb { "climb" } else { "call" }}' title='${does(o)}' aria-label='$name'>${a.icon(.Order, o.tag())}<span><b>$name</b> <em>${letter(o)}</em></span></button>")
+        }
+        Page.html("orders", out)
+    }
+    a.class("orders", "hoarse", a.own.hoarse > 0.0)
+    a.part("orders", 1.0 - a.own.hoarse / game.BREATHER)
+}
+
+pub fn App.on_order(mut a: App, e: game.Event) needs { Page } {
+    let o = game.Order.values()[std.num.min(e.b.to_u64(), game.Order.count() - 1)]
+    let who = e.a.to_u64()
+    a.show(Show { what: .Word, x: e.x, y: e.y, a: e.a, life: 1.6, tint: colour(o), seed: o.tag().to_i64() })
+    a.show(Show { what: .Wave, x: e.x, y: e.y - 6.0, a: if o is .Climb { 26.0 } else { 90.0 }, life: 0.5, tint: colour(o) })
+    a.hear_at(if o is .Climb { "bond" } else { "order" }, e.x, e.y, 0.8, match o {
+        .Rally => 1.0
+        .Hunt => 1.2
+        .Run => 1.35
+        .Help => 0.85
+        .Climb => 1.4
+    })
+    if a.playing && who != a.own.slot && !(o is .Climb) { a.tell(.Small, "<div class='note small'>${a.icon(.Order, o.tag())}<div><b>${escape(a.called(who))}: ${title(o)}!</b></div></div>", 2.6) }
+}
+/// The words over whoever called them.
+pub fn App.draw_word(mut a: App, s: Show, k: f64) {
+    let (x, y) = (s.x, s.y)
+    for i in 0..a.shelf[0].heroes.len() {
+        if a.shelf[0].heroes[i].slot.to_f64() != s.a { continue }
+        let (hx, hy) = a.hero_place(i, k)
+        x = hx
+        y = hy - lift(a.shelf[0].heroes[i].floor)
+    }
+    let t = s.age / s.life
+    let text = if s.seed < 0 { "HONK!" } else { cry(game.Order.values()[s.seed.to_u64()]) }
+    a.brush.write(text, x, y - 46.0 - std.f64.min(t * 8.0, 1.0) * 4.0, s.tint, if t > 0.75 { 0.5 } else { 1.0 }, if s.seed < 0 { 1.0 } else { 2.0 })
+}
+
+/// Where a call is at this moment.
+priv fn App.call_place(a: App, i: u64, k: f64) -> (f64, f64) {
+    let c = a.shelf[0].calls[i]
+    if a.shelf.len() > 1 { for n in a.shelf[1].calls { if n.by == c.by && n.what == c.what { return (c.x + (n.x - c.x) * k, c.y + (n.y - c.y) * k) } } }
+    (c.x, c.y)
+}
+/// What lies on the ground of them.
+pub fn App.call_ground(mut a: App, k: f64) {
+    for i in 0..a.shelf[0].calls.len() {
+        let c = a.shelf[0].calls[i]
+        let (x, y) = a.call_place(i, k)
+        let end = std.f64.min(c.left * 2.0, 1.0)
+        match c.what {
+            .Rally => {
+                a.brush.ring(x, y, game.BANNER, 2.0, 7.0, 0xf7b23e, 0.8 * end, a.now / 2500.0)
+                a.brush.light(x, y - 20.0, game.BANNER * 1.5, 0xffb060, 0.75 * end)
+            }
+            .Hunt => {
+                let r = 20.0 + 5.0 * std.f64.sin(a.now / 110.0)
+                a.brush.ring(x, y - 10.0, r, 2.0, 4.0, 0xff4a5a, end, a.now / 400.0)
+                for q in 0..4 {
+                    let w = std.f64.PI / 2.0 * q.to_f64()
+                    a.brush.line(x + std.f64.cos(w) * (r - 5.0), y - 10.0 + std.f64.sin(w) * (r - 5.0), x + std.f64.cos(w) * (r + 6.0), y - 10.0 + std.f64.sin(w) * (r + 6.0), 2.0, 0xff4a5a, end, 0.0)
+                }
+                a.brush.light(x, y - 10.0, 60.0, 0xff4050, 0.7 * end)
+            }
+            .Help => {
+                a.brush.ring(x, y, 34.0, 1.0, 5.0, 0xff8aa0, 0.8 * end, a.now / 900.0)
+                a.brush.ring(x, y, 34.0 + std.f64.rem_euclid(a.now / 14.0, 40.0), 1.0, 7.0, 0xff8aa0, 0.45 * end, 0.0)
+            }
+            _ => {}
+        }
+    }
+}
+/// Its pole stands where it was called.
+pub fn App.banner(mut a: App, i: u64) {
+    let c = a.shelf[0].calls[i]
+    a.brush.put(.Banner, a.beat(110.0, i), c.x, c.y, Look { alpha: std.f64.min(c.left * 2.0, 1.0) })
+}
+
+/// The top one of a tower, or one who stands alone: only there is room for a name above the head.
+pub fn App.topmost(a: App, i: u64) -> bool {
+    let h = a.shelf[0].heroes[i]
+    !(a.shelf[0].heroes.any { o => o.floor == h.floor + 1 && std.f64.abs(o.x - h.x) + std.f64.abs(o.y - h.y) < 8.0 })
+}

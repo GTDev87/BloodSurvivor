@@ -13,12 +13,12 @@ pub fn App.changed(mut a: App, key: str, value: str) -> bool {
     true
 }
 pub fn App.html(mut a: App, id: str, markup: str) needs { Page } { if a.changed(id, markup) { Page.html(id, markup) } }
-priv fn App.words(mut a: App, id: str, text: str) needs { Page } { if a.changed(id, text) { Page.text(id, text) } }
-priv fn App.part(mut a: App, id: str, value: f64) needs { Page } {
+pub fn App.words(mut a: App, id: str, text: str) needs { Page } { if a.changed(id, text) { Page.text(id, text) } }
+pub fn App.part(mut a: App, id: str, value: f64) needs { Page } {
     let v = std.f64.round(std.f64.clamp(value, 0.0, 1.0) * 200.0) / 200.0
     if a.changed("$id%", "$v") { Page.set(id, "part", v.to_f32()) }
 }
-priv fn App.class(mut a: App, id: str, name: str, on: bool) needs { Page } { if a.changed("$id.$name", "$on") { Page.class(id, name, if on { 1 } else { 0 }) } }
+pub fn App.class(mut a: App, id: str, name: str, on: bool) needs { Page } { if a.changed("$id.$name", "$on") { Page.class(id, name, if on { 1 } else { 0 }) } }
 
 pub fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
 /// An icon out of the atlas.
@@ -66,7 +66,7 @@ pub fn App.tell(mut a: App, weight: Weight, markup: str, seconds: f64) {
 
 /// Which screen lies over the world.
 @derive(Copy, Eq, std.Name)
-enum Screen { Link, Title, Play, Cards, Pause, Fallen, End }
+enum Screen { Link, Title, Play, House, Cards, Pause, Fallen, End }
 priv fn App.screen(a: App) -> Screen {
     if a.link != 1 || !a.heard { return .Link }
     if a.over && a.playing { return .End }
@@ -74,6 +74,7 @@ priv fn App.screen(a: App) -> Screen {
     if a.own.fallen >= 0.0 { return .Fallen }
     if a.offer.len() > 0 { return .Cards }
     if a.paused { return .Pause }
+    if a.at_bench() { return .House }
     .Play
 }
 
@@ -83,6 +84,8 @@ pub fn App.may_read(a: App) -> bool { a.screen() is .Title | .Pause | .End }
 pub fn App.front(mut a: App, dt: f64) needs { Page } {
     let now = a.screen()
     if !a.may_read() { a.reading = false }
+    a.leave_bench()
+    a.class("", "housed", now is .House)
     a.class("", "playing", a.playing && !(now is .End | .Link))
     a.class("", "calm", now is .Cards | .Pause | .End | .Title | .Link)
     if a.playing { a.hud() }
@@ -91,7 +94,7 @@ pub fn App.front(mut a: App, dt: f64) needs { Page } {
     if a.shelf.len() > 0 { for f in a.shelf[0].foes { if f.boss { a.bosses_seen.push((f.kind, f.life)) } } }
     if a.reading { a.book() } else { a.over_world(now) }
     // News waits behind cards and sheets.
-    if now is .Play {
+    if now is .Play | .House {
         a.notes(dt)
     } else {
         // Who came and who fell is no news any more for whoever lies there.
@@ -106,6 +109,7 @@ priv fn App.over_world(mut a: App, now: Screen) needs { Page } {
         .Link => a.html("screen", if a.link == 2 { "<div class='sheet narrow'><h2>The night has lost you</h2><p>Finding the way back&hellip;</p></div>" } else { "<h1 class='title'>BloodSurvivor</h1><p class='wait'>Lighting the lantern&hellip;</p>" })
         .Title => a.title()
         .Play => a.html("screen", "")
+        .House => a.house_sheet()
         .Cards => a.cards()
         .Pause => a.halt()
         .Fallen => a.down()
@@ -133,21 +137,24 @@ priv fn App.notes(mut a: App, dt: f64) needs { Page } {
 // ---- in the night ----
 
 priv fn App.hud(mut a: App) needs { Page } {
-    if a.changed("hud", "night") { Page.html("hud", "<div id='blood'><i></i></div><div id='level'></div><div id='own'></div><div id='clock'></div><div id='count'></div><div id='bosses'></div><div id='roster'></div><button id='halt' data-do='escape' aria-label='Pause'><i></i></button>") }
+    if a.changed("hud", "night") { Page.html("hud", "<div id='blood'><i></i></div><div id='level'></div><div id='own'></div><div id='clock'></div><div id='count'></div><div id='bosses'></div><div id='roster'></div><div id='orders'></div><button id='bench-open' data-do='bench'>Open the bench</button><button id='halt' data-do='escape' aria-label='Pause'><i></i></button>") }
     a.part("blood", a.own.blood)
     a.words("level", "Level ${a.own.level}")
     a.words("clock", clock(a.clock))
     a.words("count", "${game.grouped(a.own.slain.to_i64())} slain")
     if a.changed("own?", a.things()) {
         let out = "<div>"
-        for w in game.Weapon.values() { if a.build.weapons[w.tag()] > 0 { out.push(a.owned(.Weapon(w))) } }
+        // Every place once: what is fused hangs together.
+        for h in a.build.heads() { if h < game.Weapon.count() { out.push(a.links(a.build.chain(h), true)) } }
         out.push("</div><div>")
-        for g in game.Gift.values() { if a.build.gifts[g.tag()] > 0 { out.push(a.owned(.Gift(g))) } }
+        for h in a.build.heads() { if h >= game.Weapon.count() { out.push(a.links(a.build.chain(h), true)) } }
         out.push("</div><div class='seals'>")
         for b in game.Bond.values() { if a.build.bound(b) { out.push(a.icon(.Seal, b.tag())) } }
         out.push("</div>")
         a.html("own", out)
     }
+    a.orders()
+    a.class("bench-open", "on", a.own.housed && a.shut && a.own.fallen < 0.0)
     let bosses = ""
     for i in 0..std.num.min(a.bosses_seen.len(), 3) {
         let (k, life) = a.bosses_seen[i]
@@ -174,15 +181,12 @@ priv fn css(c: u32) -> str {
     let b = c & 255
     "rgb($r,$g,$b)"
 }
-priv fn App.things(a: App) -> str {
+pub fn App.things(a: App) -> str {
     let out = ""
     for n in a.build.weapons { out.push("$n,") }
     for n in a.build.gifts { out.push("$n,") }
+    for n in a.build.next { out.push("$n,") }
     out
-}
-priv fn App.owned(a: App, t: game.Thing) -> str {
-    let n = a.build.level(t)
-    "<span class='${if n >= game.MAX_LEVEL { "full" } else { "" }}'>${a.icon_of(t)}<em>$n</em></span>"
 }
 /// Ten marks, `level` of them filled; with `fresh` the last of these is the one a card would add.
 priv fn pips(level: i64, fresh: bool) -> str {
@@ -248,7 +252,14 @@ priv fn App.guard(mut a: App) needs { Page } {
 
 /// All that is owned, with its level, and the bonds that are awake.
 priv fn App.owning(a: App) -> str {
-    let out = "<div class='owning'>"
+    let out = ""
+    let fused = ""
+    for h in a.build.heads() {
+        let chain = a.build.chain(h)
+        if chain.len() > 1 { fused.push("<div class='chain'>${a.links(chain, false)}<b>${game.chain_title(chain)}</b>${a.effects_of(chain)}</div>") }
+    }
+    if fused.len() > 0 { out.push("<div class='chains'>$fused</div>") }
+    out.push("<div class='owning'>")
     for w in game.Weapon.values() { if a.build.weapons[w.tag()] > 0 { out.push("<div>${a.icon_of(.Weapon(w))}<div><b>${w.title()}</b>${pips(a.build.weapons[w.tag()], false)}</div></div>") } }
     for g in game.Gift.values() { if a.build.gifts[g.tag()] > 0 { out.push("<div>${a.icon_of(.Gift(g))}<div><b>${g.title()}</b>${pips(a.build.gifts[g.tag()], false)}</div></div>") } }
     out.push("</div>")
@@ -284,7 +295,7 @@ priv fn App.title(mut a: App) needs { Page } {
     a.words("go", if a.again { if a.next is .Some(n) { "The next night begins in $n" } else { "Wait for the next night" } } else if a.over { "Join the next night" } else if a.present > 0 { "Join them" } else { "Enter the night" })
     a.words("feats-go", a.book_name())
 }
-priv fn App.forget(mut a: App, key: str) { a.painted.retain { p => p.0 != key } }
+pub fn App.forget(mut a: App, key: str) { a.painted.retain { p => p.0 != key } }
 
 priv fn App.end(mut a: App) needs { Page } {
     let won = a.phase is .Dawn
@@ -300,11 +311,23 @@ priv fn App.end(mut a: App) needs { Page } {
         out.push("<div>${a.icon_of(.Weapon(w))}<b>${w.title()}</b><span><i style='width:${std.f64.round(-d.to_f64() / most * 100.0).to_i64()}%'></i></span><em>${game.grouped(-d)}</em></div>")
     }
     out.push("</div>")
+    out.push(a.masterpiece())
     out.push(a.honours())
     let book = "<button class='quiet' data-do='feats'>${a.book_name()}</button>"
     out.push(if a.again { "<p class='wait'>The next night begins${if a.next is .Some(n) { " in $n" } else { "" }}&hellip;</p><div class='row'>$book</div>" } else { "<div class='row'><button class='main' data-do='enter'>Into the next night</button>$book${if a.next is .Some(n) { "<span class='soon'>begins in $n</span>" } else { "" }}</div>" })
     out.push("</div>")
     a.html("screen", out)
+}
+
+/// The longest thing that was made.
+priv fn App.masterpiece(a: App) -> str {
+    let best: Vec<u64> = []
+    for h in a.build.heads() {
+        let chain = a.build.chain(h)
+        if chain.len() > 1 && chain.len() > best.len() { best = move chain }
+    }
+    if best.len() == 0 { return "" }
+    "<div class='chain'>${a.links(best, false)}<p>You leave behind the <b>${game.chain_title(best)}</b></p></div>"
 }
 
 /// Remembers the best night of this browser.

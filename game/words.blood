@@ -15,6 +15,18 @@ pub fn Weapon.title(w: Weapon) -> str {
         .Bell => "Grave Bell"
         .Miasma => "Miasma Censer"
         .Graves => "Restless Graves"
+        .Drill => "Grave Drill"
+        .Coffin => "Runaway Coffin"
+        .Bats => "Bag of Bats"
+        .Piano => "Falling Piano"
+        .Teeth => "Wind-Up Teeth"
+        .Goose => "Angry Goose"
+        .Bread => "Garlic Bread"
+        .Candle => "Haunted Candelabra"
+        .Moon => "Pocket Moon"
+        .Hands => "Helping Hands"
+        .Organ => "Church Organ"
+        .Blunder => "Blunderbone"
     }
 }
 pub fn Weapon.does(w: Weapon) -> str {
@@ -31,6 +43,18 @@ pub fn Weapon.does(w: Weapon) -> str {
         .Bell => "Each toll sends out a ring that throws the dead back."
         .Miasma => "A poison cloud surrounds you."
         .Graves => "Graves open under the dead and burst."
+        .Drill => "A drill bores its way slowly through everything in line."
+        .Coffin => "A coffin rolls off and bowls the dead over."
+        .Bats => "Bats flutter out and bite whoever they find."
+        .Piano => "A grand piano falls on somebody's head."
+        .Teeth => "Wind-up teeth run about and chew on ankles."
+        .Goose => "A goose guards you, and charges at whatever it does not like. It likes nothing."
+        .Bread => "A garlic bread flies out and comes back. The dead cannot stand it."
+        .Candle => "A candelabra stands where you leave it and throws flames."
+        .Moon => "A small moon circles you and pulls the dead in."
+        .Hands => "Hands reach out of the ground and hold on to the dead."
+        .Organ => "Notes fly out and bounce from foe to foe."
+        .Blunder => "A shotgun for bones. Close up it is very convincing."
     }
 }
 pub fn Weapon.awakens(w: Weapon) -> str {
@@ -47,6 +71,18 @@ pub fn Weapon.awakens(w: Weapon) -> str {
         .Bell => "The ring returns and draws the dead back in."
         .Miasma => "Some of the poisoned leave clouds when they die."
         .Graves => "Graves open three times."
+        .Drill => "The drill grows with everything it bores through. It will pierce the heavens."
+        .Coffin => "At the end of its way it opens, and bats fly out."
+        .Bats => "Every bite gives you back some life."
+        .Piano => "The strings snap: notes fly out on all sides."
+        .Teeth => "Teeth that have run down explode."
+        .Goose => "The goose has called its family. There are twice as many."
+        .Bread => "It comes back twice the size."
+        .Candle => "It burns at both ends: two flames at a time."
+        .Moon => "Full moon: it swells, and the tide comes with it."
+        .Hands => "Before they let go they clap."
+        .Organ => "Every third chord is played with both feet as well."
+        .Blunder => "The other barrel goes off behind you."
     }
 }
 /// What one more of it is.
@@ -64,6 +100,18 @@ priv fn Weapon.one(w: Weapon, n: i64) -> str {
         .Bell => ("toll", "tolls")
         .Miasma => ("cloud", "clouds")
         .Graves => ("grave", "graves")
+        .Drill => ("drill", "drills")
+        .Coffin => ("coffin", "coffins")
+        .Bats => ("bat", "bats")
+        .Piano => ("piano", "pianos")
+        .Teeth => ("set of teeth", "sets of teeth")
+        .Goose => ("goose", "geese")
+        .Bread => ("bread", "breads")
+        .Candle => ("candelabra", "candelabras")
+        .Moon => ("moon", "moons")
+        .Hands => ("grave of hands", "graves of hands")
+        .Organ => ("note", "notes")
+        .Blunder => ("bone", "bones")
     }
     if n == 1 { one.clone() } else { many.clone() }
 }
@@ -84,6 +132,16 @@ pub fn Gift.title(g: Gift) -> str {
         .Stride => "Swift Boots"
         .Lodestone => "Lodestone"
         .Catalyst => "Catalyst"
+        .Thorns => "Bone Thorns"
+        .Spite => "Spite"
+        .Rage => "Red Mist"
+        .Luck => "Rabbit's Foot"
+        .Kin => "Blood Kin"
+        .Screw => "Loose Screw"
+        .Spiral => "Spiral Power"
+        .Grip => "Iron Grip"
+        .Clock => "Stopped Clock"
+        .Nine => "Nine Lives"
     }
 }
 pub fn Gift.does(g: Gift) -> str {
@@ -102,6 +160,16 @@ pub fn Gift.does(g: Gift) -> str {
         .Stride => "You walk faster and strike faster."
         .Lodestone => "Blood comes from further away and teaches more."
         .Catalyst => "Fire, frost, venom and wounds bite harder and react more strongly."
+        .Thorns => "Whatever touches you regrets it."
+        .Spite => "The less life you have, the harder you hit."
+        .Rage => "The more of them there are, the harder you hit."
+        .Luck => "Better finds, and better odds for everything left to chance."
+        .Kin => "Hunters close to you have a share of all your lessons."
+        .Screw => "Now and then a hit sets off a weapon. Any weapon. Nobody knows why."
+        .Spiral => "You hit harder with every level you have risen, and there is no end to it."
+        .Grip => "Hits hold the dead where they are."
+        .Clock => "Every ten seconds time stands still for the dead around you."
+        .Nine => "A blow that would have been your last is not. It takes a while to grow another life."
     }
 }
 
@@ -187,6 +255,8 @@ pub fn Thing.number(t: Thing) -> u64 {
         .Gift(g) => Weapon.count() + g.tag()
     }
 }
+/// And back.
+pub fn thing_of(number: u64) -> Thing { if number < Weapon.count() { .Weapon(Weapon.values()[number]) } else { .Gift(Gift.values()[number - Weapon.count()]) } }
 pub fn Thing.title(t: Thing) -> str {
     match t {
         .Weapon(w) => w.title()
@@ -230,7 +300,14 @@ pub fn Gain.words(g: Gain, w: Weapon, level: i64) -> Vec<str> {
     if g.size > 0.0 { out.push("${share(g.size / first.size)} wider") }
     if g.faster > 0.0 { out.push("${share(g.faster)} faster") }
     if g.life > 0.0 { out.push("+${number(g.life)} s longer") }
-    if g.pierce > 0 { out.push(if w is .Ravens { "+${g.pierce} ${if g.pierce == 1 { "foe" } else { "foes" }} a hunt, now ${1 + now.pierce}" } else { "pierces ${g.pierce} more" }) }
+    if g.pierce > 0 {
+        out.push(match w {
+            .Ravens => "+${g.pierce} ${if g.pierce == 1 { "foe" } else { "foes" }} a hunt, now ${1 + now.pierce}"
+            .Bats => "+${g.pierce} ${if g.pierce == 1 { "bite" } else { "bites" }} each, now ${1 + now.pierce}"
+            .Organ => "bounces ${g.pierce} more"
+            _ => "pierces ${g.pierce} more"
+        })
+    }
     out
 }
 /// The numbers of a weapon that is new.
@@ -271,6 +348,18 @@ pub fn lessons(a: Traits, b: Traits) -> Vec<str> {
     if b.stride > a.stride { out.push("+${share(b.stride - a.stride)} walking") }
     if b.reach > a.reach { out.push("+${share(b.reach - a.reach)} reach for blood") }
     if b.learning > a.learning { out.push("+${share(b.learning - a.learning)} learning") }
+    if b.push > a.push { out.push("+${share(b.push - a.push)} force") }
+    if b.bore > a.bore { out.push("${share(b.bore - a.bore)} of armour does not count") }
+    if b.hold > a.hold { out.push("+${share(b.hold - a.hold)} to hold a foe") }
+    if b.thorns > a.thorns { out.push("touching you hurts ${number(b.thorns)} times as much") }
+    if b.spite > a.spite { out.push("+${share(b.spite - a.spite)} damage at death's door") }
+    if b.rage > a.rage { out.push("+${share(b.rage - a.rage)} damage for each foe near") }
+    if b.spiral > a.spiral { out.push("+${std.f64.round((b.spiral - a.spiral) * 10000.0).to_i64().to_f64() / 100.0}% damage for every level you have") }
+    if b.luck > a.luck { out.push("+${share(b.luck - a.luck)} luck") }
+    if b.kin > a.kin { out.push("+${share(b.kin - a.kin)} of your lessons for hunters near you") }
+    if b.screw > a.screw { out.push("+${number((b.screw - a.screw) * 100.0)}% to set off any weapon") }
+    if b.stop > a.stop { out.push("time stops for ${number(b.stop)} s") }
+    if b.lives > 0.0 && b.lives != a.lives { out.push("another life every ${number(b.lives)} s") }
     out
 }
 

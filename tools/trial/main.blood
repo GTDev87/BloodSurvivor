@@ -12,21 +12,24 @@ pub fn main() fails { std.sys.IoError } {
         let players = arg(args, 0, 1)
         let nights = arg(args, 1, 100)
         let seed = arg(args, 2, 1)
+        // What they do in safe houses: 0 nothing, 1 fuse one pair in each, 2 fuse whatever they can.
+        let fusing = arg(args, 3, 1)
+        let links: f64 = 0.0
         // By minute: how many nights came so far, and sums over them.
         let reached = Vec.filled<f64>(26, 0.0)
         let level = Vec.filled<f64>(26, 0.0)
         let foes = Vec.filled<f64>(26, 0.0)
         let life = Vec.filled<f64>(26, 0.0)
         // By weapon: nights begun with it and won, nights owned at the end, share of the damage, won with it, its levels.
-        let begun = Vec.filled<f64>(12, 0.0)
-        let begun_won = Vec.filled<f64>(12, 0.0)
-        let begun_time = Vec.filled<f64>(12, 0.0)
-        let owned = Vec.filled<f64>(12, 0.0)
-        let share = Vec.filled<f64>(12, 0.0)
-        let owned_won = Vec.filled<f64>(12, 0.0)
-        let levels = Vec.filled<f64>(12, 0.0)
-        let gift = Vec.filled<f64>(14, 0.0)
-        let gift_won = Vec.filled<f64>(14, 0.0)
+        let begun = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let begun_won = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let begun_time = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let owned = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let share = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let owned_won = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let levels = Vec.filled<f64>(game.Weapon.count(), 0.0)
+        let gift = Vec.filled<f64>(game.Gift.count(), 0.0)
+        let gift_won = Vec.filled<f64>(game.Gift.count(), 0.0)
         let won: f64 = 0.0
         let steps: u64 = 0
         let took: u64 = 0
@@ -44,10 +47,11 @@ pub fn main() fails { std.sys.IoError } {
             while w.phase is .Night && w.clock < 1500.0 {
                 for h in 0..players {
                     pick(mut w, h)
+                    visit(mut w, h, fusing)
                     let (x, y) = steer(w, h)
                     w.pace(h, 0, x, y)
                 }
-                if first is .None { for k in 0..12 { if w.heroes[0].build.weapons[k] > 0 { first = .Some(k) } } }
+                if first is .None { for k in 0..game.Weapon.count() { if w.heroes[0].build.weapons[k] > 0 { first = .Some(k) } } }
                 let t = std.perf.now_ns()
                 w.step()
                 let one = std.perf.now_ns() - t
@@ -85,23 +89,24 @@ pub fn main() fails { std.sys.IoError } {
                 begun_time[k] += w.clock / 60.0
             }
             for h in w.heroes {
+                links += h.build.longest().to_f64() / players.to_f64()
                 let all: f64 = 0.0
                 for d in h.dealt { all += d }
-                for k in 0..12 {
+                for k in 0..game.Weapon.count() {
                     if h.build.weapons[k] == 0 { continue }
                     owned[k] += 1.0
                     share[k] += h.dealt[k] / std.f64.max(all, 1.0) * 100.0
                     owned_won[k] += is_won
                     levels[k] += h.build.weapons[k].to_f64()
                 }
-                for k in 0..14 {
+                for k in 0..game.Gift.count() {
                     if h.build.gifts[k] < 3 { continue }
                     gift[k] += 1.0
                     gift_won[k] += is_won
                 }
             }
         }
-        let out = "$nights nights with $players: won ${mean(won * 100.0, nights.to_f64())}%, falls ${mean(falls, nights.to_f64())} a night, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
+        let out = "$nights nights with $players: won ${mean(won * 100.0, nights.to_f64())}%, falls ${mean(falls, nights.to_f64())} a night, longest chain ${mean(links, nights.to_f64())}, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
         for m in 1..26 { if reached[m] > 0.0 { out.push("  $m\t${reached[m].to_i64()}\t${mean(level[m], reached[m])}\t${mean(foes[m], reached[m])}\t${mean(life[m] * 100.0, reached[m])}\n") } }
         for i in 0..3 {
             fights[i].sort()

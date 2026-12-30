@@ -30,21 +30,25 @@ After every `step` the server calls `speak` for each visitor until nothing is ap
 
 | | |
 |---|---|
-| `1` hello | version u8 = 1, view width u16, view height u16, token u32. First of all, and again whenever the view changes. The token belongs to one tab: whoever comes back with it within 45 seconds, by a reload or on a new line, goes on where they were, and pausing if they were. While nobody at all is connected the world stands still and a place is kept for about 15 minutes, unless somebody else begins a night of their own. Whoever was out there for less than five seconds has nothing to come back to, and there are never more than 150 kept places |
+| `1` hello | version u8 = 2, view width u16, view height u16, token u32. First of all, and again whenever the view changes. The token belongs to one tab: whoever comes back with it within 45 seconds, by a reload or on a new line, goes on where they were, and pausing if they were. While nobody at all is connected the world stands still and a place is kept for about 15 minutes, unless somebody else begins a night of their own. Whoever was out there for less than five seconds has nothing to come back to, and there are never more than 150 kept places |
 | `2` walk in | name, utf-8, at most 16 characters |
 | `3` step | number u16, x i8, y i8 (−127..127): one thirtieth of a second of walking. Sent 30 times a second while walking in the world |
 | `4` choose | offer u8, card u8 |
 | `5` fate | the server chooses all that is owed |
 | `6` pause | on u8 |
+| `7` at the bench | what u8 (`game.Work`: fuse, part, lay, take), a u16, b u16: the numbers of things (weapons first, then gifts), or of the lot that is taken |
 | `8` ping | time u32, sent back as it is |
+| `9` order | which u8, in the order of `game.Order`; the last is to climb up or down |
 
 The server takes binary messages of at most 512 bytes, about 90 a second (900 at once after a stall). After 12 silent seconds it pings, after 40 it hangs up. It closes with 1001 when it is stopped (the page comes back by itself), 1002 and 1009 for broken or overlong frames, 1003 for text, 1008 when `hear` said false or somebody talks too much. A 65th visitor from the same connection to the internet (`Fly-Client-IP`, set by Fly's proxy) gets a 429 in place of a line. Only lines that have been heard within 15 seconds count.
 
 What happens in the world because of a message, between two pictures, is told with the next picture and only once.
 
-While the dead dance (`game/ball.blood`) and one is close enough to see it, bit 7 of the flags is set and a picture ends with the ball, after everything else: since u16 (steps of the world), number u8 (which figures), the place of its middle, lead u16 (who begins), then of the own hunter right u8, row u8 and hit u8 (the last right figure, from 1). The page works out figures, beat, steps and light from that alone, with the same `figure` as the server. Bit 5 of a hunter's flags: at the ball. `.Die` with b = 2 bursts into paper, `.Burrow` with b = 2 is smoke without a hole.
+A picture begins with two bytes of flags. Bit 0 of the second: safe houses follow after everything seen, bit 1: calls. Both are told within 1100 units, for the arrows at the edge of the view: a house with its place, what is left of its time in eighths of a second (255: nobody has come yet), its age, number and whether one is in it, and only then also the lots on its table; a call with what, who, where and how long yet. What the own hunter has fused is told with their build, one byte for each thing: the number of the one that follows it plus one. No more than 36 links that go off (`.Weld`) are told in one picture.
 
-Once a second, with a hunter's first picture and with every one after the night is over, a picture ends with their tally: how many numbers u8, then each as u32, in the order of `game/tally.blood`. It only grows while the hunter lives and begins with nothing but zeros; by that the page knows a new hunter from one that goes on after a reload.
+While the dead dance (`game/ball.blood`) and one is close enough to see it, bit 7 of the first flags is set and the picture goes on with the ball, before houses and calls: since u16 (steps of the world), number u8 (which figures), the place of its middle, lead u16 (who begins), then of the own hunter right u8, row u8 and hit u8 (the last right figure, from 1). The page works out figures, beat, steps and light from that alone, with the same `figure` as the server. Bit 5 of a hunter's flags: at the ball. `.Die` with b = 2 bursts into paper, `.Burrow` with b = 2 is smoke without a hole.
+
+Once a second, with a hunter's first picture and with every one after the night is over, a picture has their tally after everything seen: how many numbers u8, then each as u32, in the order of `game/tally.blood`. It only grows while the hunter lives and begins with nothing but zeros; by that the page knows a new hunter from one that goes on after a reload.
 
 ## host/ gives web/ (imports, all begin with `js_`)
 
@@ -71,7 +75,7 @@ The frame is 10 numbers: `w h`, the night's own light `r g b`, `hurt` 0..1 (red 
 | `g_start(name: [u8], best: [u8], feats: [u8], quiet: [u8], token: u32, midnight: f64) -> u64` | the handle for all others. The texts are what `js_save` kept under these names; `midnight`: milliseconds from the last midnight on the player's clock to the moment `now` is counted from |
 | `g_frame(h: u64, now: f64, w: u32, height: u32)` | milliseconds; the view in low pixels. Calls `js_draw` once |
 | `g_steer(h: u64, x: f32, y: f32)` | where the keys, the stick or the pad point; length at most 1 |
-| `g_do(h: u64, what: [u8])` | a click on `[data-do="..."]`, or a key: `1` `2` `3`, `enter`, `left`, `right`, `escape`, `m` |
+| `g_do(h: u64, what: [u8])` | a click on `[data-do="..."]`, or a key: `1` `2` `3`, `enter`, `left`, `right`, `escape`, `m`, `bench` (B), `order-0` to `order-4` (Q E R F T) |
 | `g_name(h: u64, name: [u8])` | what is written in the name field |
 | `g_link(h: u64, state: u32)` | 0 connecting, 1 open, 2 lost |
 | `g_receive(h: u64, message: [u8], now: f64)` | from the server; `now`: when it arrived, on the clock of `g_frame` |

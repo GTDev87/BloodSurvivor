@@ -48,6 +48,22 @@ pub enum Sign {
     Howl
     /// Something breaks the earth; a: radius
     Burrow
+    /// Something heavy comes down; a: radius, b: 0 a piano, 1 a coffin
+    Crash
+    /// a: slot of the hero
+    Honk
+    /// The dead stand still; a: radius, b: 1 they are pulled in
+    Stop
+    /// A link of a chain goes off (fuse.blood); a: number of the thing, b: slot of the hero
+    Weld
+    /// a: slot of the hero, b: links of the chain that was made
+    Fused
+    /// Taken from the table; a: slot of whoever has it now, b: number of the thing
+    Given
+    /// a: slot of the hero, b: order
+    Order
+    /// A safe house; a: 0 opens, 1 somebody is in, 2 closes soon, 3 closes, b: seconds
+    House
 }
 @derive(Copy)
 pub struct Event { what: Sign, x: f64, y: f64, a: f64 = 0.0, b: f64 = 0.0 }
@@ -62,6 +78,9 @@ pub struct Arm {
     again: f64 = 0.0
     /// Attacks so far; for the ravens of the old god, hunts that found their prey.
     fired: i64 = 0
+    /// What a chain makes of it (fuse.blood): how much stronger it is, and seconds until it can go off again where another one hits.
+    boost: f64 = 1.0
+    link: f64 = 0.0
 }
 
 @derive(Copy)
@@ -133,6 +152,27 @@ pub struct Hero {
     right: u64 = 0
     row: u64 = 0
     hit: u64 = 0
+    /// One more than the number of the safe house this hunter is in, and the last one they were in (house.blood).
+    house: u64 = 0
+    last_house: u32 = 0
+    /// How many times they can still fuse something there.
+    welds: u64 = 0
+    /// One more than the slot of whoever carries this one (squad.blood).
+    on: u64 = 0
+    /// Seconds until they can call out again, and for which they run, or are hurt less.
+    hoarse: f64 = 0.0
+    run: f64 = 0.0
+    bold: f64 = 0.0
+    /// By how much they hit harder at the moment.
+    fury: f64 = 1.0
+    /// Seconds until each gift that is part of a weapon can go off again; the first ones of chains that have no weapon; hits towards the ninth.
+    pauses: Vec<f64>
+    loose: Vec<u8>
+    ninth: u64 = 0
+    /// Seconds until the clock stops again, until the next life has grown. Has someone lent them lessons?
+    tock: f64 = 10.0
+    regrow: f64 = 0.0
+    lent: bool = false
 }
 
 @derive(Copy)
@@ -174,6 +214,8 @@ pub struct Foe {
     mark: f64 = 0.0
     mark_for: f64 = 0.0
     hasted: f64 = 0.0
+    /// Seconds in which something holds it where it is.
+    held: f64 = 0.0
     /// Rest between two reactions.
     settled: f64 = 0.0
     /// The hero whose marks it wears.
@@ -189,7 +231,10 @@ pub struct Foe {
 
 /// How something moves and strikes.
 @derive(Copy, Eq, std.EnumTag, std.Variants)
-pub enum Form { Fang, Stake, Ice, Shard, Flask, Fire, Skull, Raven, Ray, Ring, Mist, Cloud, Grave, Bone, Spit, Drop }
+pub enum Form {
+    Fang, Stake, Ice, Shard, Flask, Fire, Skull, Raven, Ray, Ring, Mist, Cloud, Grave, Bone, Spit, Drop
+    Drill, Coffin, Bat, Piano, Teeth, Goose, Bread, Candle, Flame, Moon, Hands, Note, Fuse
+}
 
 @derive(Copy)
 pub struct Shot {
@@ -280,6 +325,11 @@ pub struct World {
     ids: u32
     bosses: u64
     ball: Ball
+    /// The safe houses that stand, how many times they have opened, and when the next may.
+    houses: Vec<House>
+    doors: u64
+    next_door: f64
+    calls: Vec<Call>
 }
 
 pub const NIGHT: f64 = 900.0
@@ -310,6 +360,10 @@ pub fn World.new(seed: u32) -> World {
         ids: 1
         bosses: 0
         ball: Ball {}
+        houses: []
+        doors: 0
+        next_door: 0.0
+        calls: []
     }
 }
 
@@ -319,11 +373,11 @@ pub fn World.id(mut w: World) -> u32 {
 }
 pub fn World.tell(mut w: World, what: Sign, x: f64, y: f64, a: f64, b: f64) {
     // However loud the fight: what concerns one hunter is told.
-    if w.events.len() < if what is .Hit | .Die | .Blast | .Arc | .Beam | .Bolt | .Sweep | .Toll | .Fire { 1200 } else { 2000 } { w.events.push(Event { what, x, y, a, b }) }
+    if w.events.len() < if what is .Hit | .Die | .Blast | .Arc | .Beam | .Bolt | .Sweep | .Toll | .Fire | .Crash | .Honk | .Weld { 1200 } else { 2000 } { w.events.push(Event { what, x, y, a, b }) }
 }
 pub fn World.shoot(mut w: World, move s: Shot) {
     // What stays with a hunter for good always finds room.
-    if w.shots.len() >= SHOTS && !(s.form is .Skull | .Raven | .Mist) { return }
+    if w.shots.len() >= SHOTS && !(s.gen == 0 && s.form is .Skull | .Raven | .Mist | .Goose | .Moon) { return }
     s.id = w.id()
     w.shots.push(s)
 }
@@ -355,8 +409,11 @@ pub fn World.step(mut w: World) {
     w.asleep = !awake
     if w.asleep { return }
     w.ticks += 1
-    w.clock += STEP
+    if !w.all_inside() { w.clock += STEP }
     for i in 0..w.heroes.len() { if w.heroes[i].here { w.live(i) } }
+    w.keep_houses()
+    w.keep_calls()
+    w.lend()
     w.hold_ball()
     w.send_waves()
     w.move_foes()
@@ -364,7 +421,7 @@ pub fn World.step(mut w: World) {
     for i in 0..w.heroes.len() {
         if !w.heroes[i].standing() { continue }
         w.touch(i)
-        if !w.invited(i) { w.attack(i) }
+        if !w.invited(i) && !w.resting(i) { w.attack(i) }
     }
     w.move_shots()
     w.smoulder()
@@ -376,6 +433,9 @@ pub fn World.step(mut w: World) {
     w.finds.retain { f => !f.gone }
     w.judge()
 }
+
+/// Seconds in which something moved. Unlike the night's clock it goes on while everybody is in a house.
+pub fn World.time(w: World) -> f64 { w.ticks.to_f64() * STEP }
 
 /// Is the night over?
 pub fn World.judge(mut w: World) {
@@ -399,6 +459,10 @@ pub fn World.next_night(mut w: World) {
     w.shots.clear()
     w.finds.clear()
     w.blows.clear()
+    w.houses.clear()
+    w.calls.clear()
+    w.doors = 0
+    w.next_door = 0.0
     // Nobody from last night is one to begin beside.
     for i in 0..w.heroes.len() { w.heroes[i].fallen = 0.0 }
     for i in 0..w.heroes.len() {

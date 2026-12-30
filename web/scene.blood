@@ -8,6 +8,9 @@ priv const GROUND_SHOT: u64 = 2
 priv const FOE: u64 = 3
 priv const HERO: u64 = 4
 priv const DREAM: u64 = 5
+priv const STANDER: u64 = 6
+priv const HOUSE: u64 = 7
+priv const FLAG: u64 = 8
 
 /// A colour for everyone: names, rings and arrows.
 priv const HUES: [u32; 10] = [0xf7b23e, 0x7fc8ff, 0xa8e84a, 0xff8ad0, 0xb48cff, 0x5fe0c0, 0xff8a5a, 0xe8e070, 0x8aa0ff, 0xf6a0a0]
@@ -20,9 +23,9 @@ priv fn glide(x: f64, y: f64, x2: f64, y2: f64, k: f64) -> (f64, f64) {
     (lerp(x, x2, k), lerp(y, y2, k))
 }
 /// The picture of something that runs in a circle, each one a little out of step.
-priv fn App.beat(a: App, ms: f64, own: u64) -> u64 { (a.now / ms + (own * 7 % 16).to_f64() / 4.0).to_u64() }
+pub fn App.beat(a: App, ms: f64, own: u64) -> u64 { (a.now / ms + (own * 7 % 16).to_f64() / 4.0).to_u64() }
 /// An unsteady flame, 0.8..1.
-priv fn App.flicker(a: App, own: i64) -> f64 { 0.8 + 0.2 * game.place_hash((a.now / 110.0).to_i64() + own * 31, own, 7) }
+pub fn App.flicker(a: App, own: i64) -> f64 { 0.8 + 0.2 * game.place_hash((a.now / 110.0).to_i64() + own * 31, own, 7) }
 
 pub fn App.paint(mut a: App, dt: f64) needs { Page } {
     a.brush.clear()
@@ -53,11 +56,13 @@ priv fn App.look(mut a: App, dt: f64) {
         a.camera_x += (x - a.camera_x) * k
         a.camera_y += (y - a.camera_y) * k
     }
+    // At the bench the lower half of the view is taken, and the hunter stands in the upper one.
+    a.lean += ((if a.at_bench() { 0.17 * a.brush.high } else { 0.0 }) - a.lean) * (1.0 - std.f64.exp(-dt * 7.0))
     // It swings, and does not jump about: that would look like a picture that hangs.
     let sx = a.shake * 0.8 * std.f64.sin(a.now / 15.0)
     let sy = a.shake * 0.8 * std.f64.sin(a.now / 19.0 + 1.0)
     a.brush.left = on_grid(a.camera_x + sx - a.brush.wide / 2.0)
-    a.brush.top = on_grid(a.camera_y + sy - 6.0 - a.brush.high / 2.0)
+    a.brush.top = on_grid(a.camera_y + a.lean + sy - 6.0 - a.brush.high / 2.0)
 }
 
 /// Slow hills of chance over the tiles, 0..1.
@@ -97,6 +102,8 @@ priv fn App.flat(mut a: App) {
     if a.shelf.len() == 0 { return }
     let (sx, sy) = a.slip()
     let k = a.between()
+    for i in 0..a.houses() { a.house_light(i) }
+    a.call_ground(k)
     // Burning ground, clouds and mist.
     for i in 0..a.shelf[0].shots.len() {
         let s = a.shelf[0].shots[i]
@@ -134,6 +141,10 @@ priv fn App.flat(mut a: App) {
             a.brush.put(.Halo, (t * 5.99).to_u64(), x, y, Look { alpha: 1.0 - t * 0.4 })
             a.brush.light(x, y, 90.0, 0xffe6a0, 1.0 - t)
         }
+        if s.what is .Pull {
+            a.brush.ring(x, y, s.a * (1.0 - t), 2.0, 4.0, s.tint, t, a.now / 300.0)
+            a.brush.light(x, y, 50.0, s.tint, 0.6 * (1.0 - t))
+        }
         if s.what is .Wave {
             let r = s.a * (1.0 - (1.0 - t) * (1.0 - t))
             a.brush.ring(x, y - 6.0, r, 2.0, 4.0, s.tint, 1.0 - t, 0.0)
@@ -165,7 +176,7 @@ priv fn App.placed(a: App, i: u64, k: f64) -> (f64, f64) {
     glide(s.x, s.y, n.x, n.y, k)
 }
 
-priv fn App.shadow(mut a: App, x: f64, y: f64, size: f64) { a.brush.put(.Shadow, if size <= 6.0 { 0 } else if size <= 9.0 { 1 } else if size <= 14.0 { 2 } else { 3 }, x, y, Look { alpha: 0.45, lit: 0.0 }) }
+pub fn App.shadow(mut a: App, x: f64, y: f64, size: f64) { a.brush.put(.Shadow, if size <= 6.0 { 0 } else if size <= 9.0 { 1 } else if size <= 14.0 { 2 } else { 3 }, x, y, Look { alpha: 0.45, lit: 0.0 }) }
 
 /// Everything with feet, from the back to the front.
 priv fn App.standing(mut a: App) {
@@ -193,13 +204,15 @@ priv fn App.standing(mut a: App) {
                 // A pool is many small flames, each in its own row.
                 let n = std.num.clamp((s.size / 4.0).to_u64(), 3, 9)
                 for j in 0..n { order.push(key(s.y + a.lick(s, j).1 - top, GROUND_SHOT, i * 16 + j)) }
-            } else if s.form is .Grave { order.push(key(s.y - top, GROUND_SHOT, i * 16)) }
+            } else if s.form is .Grave { order.push(key(s.y - top, GROUND_SHOT, i * 16)) } else if stands(s.form) { order.push(key(a.placed(i, k).1 - top, STANDER, i)) }
         }
         for i in 0..a.shelf[0].foes.len() {
             let (x, y) = a.foe_place(i, k)
             if a.brush.sees(x, y - 16.0, 48.0) { order.push(key(y - top, FOE, i)) }
         }
-        for i in 0..a.shelf[0].heroes.len() { order.push(key(a.hero_place(i, k).1 - top, HERO, i)) }
+        for i in 0..a.shelf[0].heroes.len() { order.push(key(a.hero_place(i, k).1 - top + 0.2 * a.shelf[0].heroes[i].floor.to_f64(), HERO, i)) }
+        for i in 0..a.houses() { for part in 0u64..3 { order.push(key(a.house_feet(i, part) - top, HOUSE, i * 4 + part)) } }
+        for i in 0..a.shelf[0].calls.len() { if a.shelf[0].calls[i].what is .Rally { order.push(key(a.shelf[0].calls[i].y - top, FLAG, i)) } }
         if a.present == 0 { for i in 0u64..18 { order.push(key(a.dream(i).1 - top, DREAM, i)) } }
     }
     order.sort()
@@ -211,6 +224,12 @@ priv fn App.standing(mut a: App) {
             2 => a.ground_shot(n)
             3 => a.foe(n, k)
             4 => a.hero(n, k)
+            6 => {
+                let (x, y) = a.placed(n, k)
+                a.odd_stander(a.shelf[0].shots[n], x, y)
+            }
+            7 => a.house_part(n / 4, n % 4)
+            8 => a.banner(n)
             _ => {
                 let (x, y) = a.dream(n)
                 a.shadow(x, y, 6.0)
@@ -413,9 +432,16 @@ priv fn App.life_bar(mut a: App, x: f64, y: f64, wide: f64, part: f64, tint: u32
     a.brush.bar(left, y, std.f64.max(std.f64.round(wide * std.f64.clamp(part, 0.0, 1.0)), if part > 0.0 { 1.0 } else { 0.0 }), 2.0, tint, 1.0)
 }
 
-priv fn App.hero_place(a: App, i: u64, k: f64) -> (f64, f64) {
+pub fn App.hero_place(a: App, i: u64, k: f64) -> (f64, f64) {
     let h = a.shelf[0].heroes[i]
     if a.playing && h.slot == a.own.slot { return a.here() }
+    // Whoever is carried is where the one is seen who carries them all.
+    if h.floor > 0 {
+        for j in 0..a.shelf[0].heroes.len() {
+            let o = a.shelf[0].heroes[j]
+            if o.floor == 0 && std.f64.abs(o.x - h.x) + std.f64.abs(o.y - h.y) < 8.0 { return a.hero_place(j, k) }
+        }
+    }
     if a.shelf.len() > 1 {
         for n in a.shelf[1].heroes { if n.slot == h.slot { return glide(h.x, h.y, n.x, n.y, k) } }
     }
@@ -426,12 +452,16 @@ priv fn App.hero(mut a: App, i: u64, k: f64) {
     let h = a.shelf[0].heroes[i]
     let own = a.playing && h.slot == a.own.slot
     let (x, y) = a.hero_place(i, k)
-    let walking = if own { a.moving() } else { h.walking }
+    // Whoever is up on somebody's shoulders does not walk.
+    let walking = h.floor == 0 && if own { a.moving() } else { h.walking }
+    y -= lift(h.floor)
     let left = if own { a.left } else { std.f64.cos(h.turn) < -0.01 }
     let n = if walking { a.beat(115.0, h.slot) } else { 1 }
     let fallen = if own { a.own.fallen >= 0.0 } else { h.fallen }
-    a.shadow(x, y, 6.0)
-    if !own { a.brush.ring(x, y, 8.0, 1.0, 4.0, hue(h.slot), 0.55, a.now / 1500.0) }
+    if h.floor == 0 { a.shadow(x, y, 6.0) }
+    if walking && h.running && a.dice.chance(0.4) { a.smoke(1, x, y, 4.0, 0x9a90a8) }
+    if h.bold { a.brush.light(x, y - 8.0, 40.0, 0xffb040, 0.5) }
+    if !own && h.floor == 0 { a.brush.ring(x, y, 8.0, 1.0, 4.0, hue(h.slot), 0.55, a.now / 1500.0) }
     let look = Look { flip: left }
     if own && a.hurt > 0.5 { look.flash = 0.6 }
     if fallen {
@@ -451,7 +481,7 @@ priv fn App.hero(mut a: App, i: u64, k: f64) {
     }
     let life = if own { a.own.life / std.f64.max(a.own.most, 1.0) } else { h.life }
     // The own one is drawn over everything else, in `marks`.
-    if !own && life < 1.0 { a.life_bar(x, y + 5.0, 16.0, life, hue(h.slot)) }
+    if !own && life < 1.0 && h.floor == 0 { a.life_bar(x, y + 5.0, 16.0, life, hue(h.slot)) }
 }
 
 priv fn App.flying(mut a: App) {
@@ -464,7 +494,7 @@ priv fn App.flying(mut a: App) {
         let (x, y) = a.placed(i, k)
         // The own shots begin where the own hunter is seen, and are where the server has them soon after.
         if mine {
-            let hold = if s.form is .Skull | .Ray { 1.0 } else if s.form is .Raven | .Spit | .Drop | .Shard | .Bone { 0.0 } else { std.f64.max(1.0 - s.age * 2.5, 0.0) }
+            let hold = if s.form is .Skull | .Ray | .Moon { 1.0 } else if s.form is .Raven | .Spit | .Drop | .Shard | .Bone | .Goose { 0.0 } else { std.f64.max(1.0 - s.age * 2.5, 0.0) }
             x += sx * hold
             y += sy * hold
         }
@@ -516,6 +546,7 @@ priv fn App.flying(mut a: App) {
                 a.brush.put(.Bloodball, a.beat(90.0, own), x, y - 7.0, Look { lit: 0.0 })
                 a.brush.light(x, y - 7.0, 26.0, 0xff3040, 0.8)
             }
+            .Drill | .Coffin | .Bat | .Goose | .Bread | .Moon | .Note | .Flame => a.odd_shot(s, x, y, alpha)
             _ => {}
         }
     }
@@ -563,6 +594,8 @@ priv fn App.effects(mut a: App) {
                 a.brush.jagged(s.x, s.y, s.a, s.b, s.seed + (s.age * 24.0).to_i64(), 1.0 - t * 0.6)
                 a.brush.light(s.a, s.b, 40.0, 0x90c0ff, 1.0 - t)
             }
+            .Wreck => a.brush.put(.Piano, 1, s.x, s.y, Look { scale: s.size, alpha: std.f64.min((1.0 - t) * 3.0, 1.0) })
+            .Link => a.draw_link(s)
             .Beam => a.ray(s.x, s.y, s.a, s.b, 2.0 * (1.0 - t) + 0.5, 1.0 - t * 0.5)
             _ => {}
         }
@@ -582,9 +615,14 @@ priv fn App.marks(mut a: App) {
             let own = a.playing && h.slot == a.own.slot
             let (x, y) = a.hero_place(i, k)
             if !own {
-                a.brush.write(a.called(h.slot), x, y - 33.0, hue(h.slot), 0.95, 1.0)
+                // In a tower the names stand beside it, or they would be written over the next one.
+                y -= lift(h.floor)
+                if a.topmost(i) { a.brush.write(a.called(h.slot), x, y - 33.0, hue(h.slot), 0.95, 1.0) } else { a.brush.write(a.called(h.slot), x + 12.0 + 2.0 * a.called(h.slot).len().to_f64(), y - 14.0, hue(h.slot), 0.95, 1.0) }
                 if h.paused || h.choosing { a.brush.write("...", x, y - 40.0, 0xf6efe6, 0.9, 1.0) }
             } else {
+                if h.floor > 0 { y -= lift(h.floor) }
+                // Whatever falls, bursts or honks before the own hunter, they shine through it.
+                if !h.fallen && a.own.fallen < 0.0 && a.topmost(i) { a.brush.put(.Hero, if h.floor == 0 && a.moving() { a.beat(115.0, h.slot) } else { 1 }, x, y, Look { flip: a.left, alpha: 0.5 }) }
                 if h.paused { a.brush.write("...", x, y - 33.0, 0xf6efe6, 0.9, 1.0) }
                 if !h.fallen { a.life_bar(x, y + 5.0, 16.0, a.own.life / std.f64.max(a.own.most, 1.0), 0xe03040) }
             }
@@ -594,6 +632,7 @@ priv fn App.marks(mut a: App) {
     }
     for i in 0..a.shows.len() {
         let s = a.shows[i]
+        if s.what is .Word && a.shelf.len() > 0 { a.draw_word(s, k) }
         if !(s.what is .Number) { continue }
         let t = s.age / s.life
         let up = 12.0 * (1.0 - (1.0 - t) * (1.0 - t))
@@ -620,6 +659,16 @@ priv fn App.arrows(mut a: App, k: f64) {
         if !a.shelf[0].foes[i].boss { continue }
         let (x, y) = a.foe_place(i, k)
         a.arrow(x, y, 0xff3a4a, "", 20.0)
+    }
+    // Safe houses, with the seconds they still have, and whoever calls.
+    for i in 0..a.houses() {
+        let (x, y, left) = (a.shelf[0].houses[i].x, a.shelf[0].houses[i].y, a.shelf[0].houses[i].left)
+        a.arrow(x, y, 0xffd890, if left < 0.0 { "SAFE" } else { "${std.f64.ceil(left).to_i64()}" }, 40.0)
+    }
+    for i in 0..a.shelf[0].calls.len() {
+        let c = a.shelf[0].calls[i]
+        if c.by == a.own.slot || !(c.what is .Rally | .Help) { continue }
+        a.arrow(c.x, c.y, if c.what is .Rally { 0xf7b23e } else { 0xff8aa0 }, "!", 10.0)
     }
 }
 priv fn App.arrow(mut a: App, x: f64, y: f64, tint: u32, sign: str, off: f64) {

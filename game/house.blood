@@ -1,0 +1,199 @@
+/// Safe houses. A few times a night a lamp is lit near every group of hunters: a circle of light with a house in it, which nothing dead can enter. From the
+/// moment the first of them steps in it lasts for half a minute. Nobody can be hurt there and nobody hits anybody; there is a bench for fusing things
+/// (fuse.blood) and a table for whatever one has and another needs. While all hunters are inside, the night waits.
+namespace game
+
+/// How far the light reaches.
+pub const LIGHT: f64 = 88.0
+/// Seconds it lasts once somebody has come, and how long it waits for them.
+pub const STAY: f64 = 30.0
+priv const PATIENCE: f64 = 45.0
+/// When they open, in seconds of the night: between the three bosses, and never right before one.
+priv const HOURS: [f64; 6] = [150.0, 225.0, 390.0, 490.0, 690.0, 790.0]
+/// At least so long between two of them, and before the next boss.
+priv const APART: f64 = 45.0
+/// So much may lie on one table, and so many times one hunter can fuse something in one house: then the bench is too hot.
+priv const TABLE: u64 = 12
+pub const WELDS: u64 = 3
+
+/// Something on the table: one thing, or several that are fused.
+pub struct Lot { id: u32, things: Vec<(Thing, i64)>, by: u64, name: str }
+pub struct House {
+    id: u32
+    x: f64
+    y: f64
+    age: f64 = 0.0
+    /// Seconds until it closes; below 0 nobody has come yet.
+    left: f64 = -1.0
+    lots: Vec<Lot>
+}
+
+/// Is this place in the light of a house?
+pub fn World.housed(w: World, x: f64, y: f64) -> bool { w.houses.any { h => std.f64.hypot(h.x - x, h.y - y) < LIGHT } }
+/// Is this hunter in one?
+pub fn World.resting(w: World, i: u64) -> bool { w.heroes[i].house > 0 }
+/// The dead do not see this one: cards, or a roof over the head.
+pub fn Hero.hidden(h: Hero) -> bool { h.sheltered() || h.house > 0 }
+/// All who stand are inside, so the night can wait.
+pub fn World.all_inside(w: World) -> bool {
+    let any = false
+    for h in w.heroes {
+        if !h.standing() || !h.armed() { continue }
+        if h.house == 0 { return false }
+        any = true
+    }
+    any
+}
+
+pub fn World.keep_houses(mut w: World) {
+    if w.doors < HOURS.len() && w.houses.len() == 0 && w.clock >= std.f64.max(HOURS[w.doors], w.next_door) && w.ticks % 15 == 0 { w.open_houses() }
+    for i in 0..w.heroes.len() {
+        w.heroes[i].house = 0
+        if !w.heroes[i].standing() { continue }
+        for k in 0..w.houses.len() {
+            if std.f64.hypot(w.houses[k].x - w.heroes[i].x, w.houses[k].y - w.heroes[i].y) >= LIGHT { continue }
+            w.heroes[i].house = k + 1
+            if w.houses[k].left < 0.0 && w.heroes[i].armed() {
+                w.houses[k].left = STAY
+                w.tell(.House, w.houses[k].x, w.houses[k].y, 1.0, STAY)
+            }
+            if w.heroes[i].last_house != w.houses[k].id {
+                w.heroes[i].last_house = w.houses[k].id
+                w.heroes[i].welds = WELDS
+                w.count(i, .Sheltered)
+            }
+            w.heal(i, w.heroes[i].traits.life * 0.08 * STEP)
+        }
+    }
+    let k: u64 = 0
+    while k < w.houses.len() {
+        w.houses[k].age += STEP
+        if w.houses[k].left >= 0.0 {
+            let before = std.f64.ceil(w.houses[k].left)
+            w.houses[k].left = std.f64.max(w.houses[k].left - STEP, 0.0)
+            let now = std.f64.ceil(w.houses[k].left)
+            if now < before && now > 0.0 && now <= 5.0 { w.tell(.House, w.houses[k].x, w.houses[k].y, 2.0, now) }
+        }
+        if w.houses[k].left == 0.0 || (w.houses[k].left < 0.0 && w.houses[k].age > PATIENCE) { w.close_house(k) } else { k += 1 }
+    }
+}
+
+/// Lights a lamp near everybody who has none nearby. Not while a boss is about, nor shortly before one.
+priv fn World.open_houses(mut w: World) {
+    if w.ball.since > 0 || (w.foes.any { f => f.boss }) { return }
+    if w.bosses < 3 && w.clock + APART > w.next_boss().hour() {
+        // Too late for this one.
+        w.doors += 1
+        return
+    }
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() || !w.heroes[i].armed() { continue }
+        let (hx, hy) = (w.heroes[i].x, w.heroes[i].y)
+        if (w.houses.any { h => std.f64.hypot(h.x - hx, h.y - hy) < 360.0 }) { continue }
+        let (x, y) = (hx, hy)
+        for _ in 0..12 {
+            let a = w.dice.next() * std.f64.TAU
+            let far = w.dice.between(140.0, 180.0)
+            x = hx + std.f64.cos(a) * far
+            y = hy + std.f64.sin(a) * far * 0.8
+            // The house wants ground of its own.
+            if plot(plot_of(x), plot_of(y)) is .None && plot(plot_of(x), plot_of(y - 24.0)) is .None { break }
+        }
+        let id = w.id()
+        w.houses.push(House { id, x: std.f64.round(x), y: std.f64.round(y), lots: [] })
+        w.tell(.House, x, y, 0.0, 0.0)
+        w.shove(x, y, LIGHT + 20.0, 260.0)
+    }
+    if w.houses.len() > 0 { w.doors += 1 }
+}
+
+/// The lamp goes out. Whoever is still there gets a moment, and whatever nobody wanted goes back.
+priv fn World.close_house(mut w: World, k: u64) {
+    let (x, y) = (w.houses[k].x, w.houses[k].y)
+    w.tell(.House, x, y, 3.0, 0.0)
+    w.shove(x, y, LIGHT + 70.0, 430.0)
+    for i in 0..w.heroes.len() { if w.heroes[i].house == k + 1 { w.heroes[i].ward = std.f64.max(w.heroes[i].ward, 2.5) } }
+    let .Some(house) = w.houses.try_remove(k) else { return }
+    for lot in house.lots {
+        let i = lot.by
+        if i < w.heroes.len() && w.heroes[i].here && w.heroes[i].name == lot.name {
+            w.heroes[i].build.put_in(lot.things)
+            w.changed(i)
+        }
+    }
+    // Nobody is in a house that has another number now.
+    for i in 0..w.heroes.len() { w.heroes[i].house = 0 }
+    w.next_door = w.clock + APART
+}
+
+/// Keeps the dead out: at the edge of the light they press against nothing.
+pub fn World.keep_out(w: World, mut f: Foe) {
+    for h in w.houses {
+        let dx = f.x - h.x
+        let dy = f.y - h.y
+        let least = LIGHT + f.size
+        let d = std.f64.hypot(dx, dy)
+        if d >= least { continue }
+        if d < 0.01 {
+            f.x = h.x + least
+            continue
+        }
+        // Not in one leap, or they would jump when it is lit.
+        let to = std.f64.min(d + 9.0, least)
+        f.x = h.x + dx / d * to
+        f.y = h.y + dy / d * to
+    }
+}
+
+/// What can be done at the bench and the table.
+@derive(Copy, Eq, std.EnumTag, std.Variants)
+pub enum Work {
+    /// a and b, by their numbers, become one.
+    Fuse
+    /// The chain that a is in comes apart.
+    Part
+    /// a, and all that is fused to it, goes on the table.
+    Lay
+    /// Lot a is taken from it.
+    Take
+}
+
+pub fn World.work(mut w: World, i: u64, what: Work, a: u64, b: u64) {
+    if !w.heroes[i].standing() || w.heroes[i].house == 0 { return }
+    w.heroes[i].idle = 0.0
+    let k = w.heroes[i].house - 1
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    if !(what is .Take) && (a >= THINGS || b >= THINGS || !w.heroes[i].build.owns(a)) { return }
+    match what {
+        .Fuse => {
+            if w.heroes[i].welds == 0 || !w.heroes[i].build.fuse(thing_of(a), thing_of(b)) { return }
+            w.heroes[i].welds -= 1
+            let links = w.heroes[i].build.chain(a).len()
+            w.count(i, .Fused)
+            w.count_most(i, .Chain, links)
+            w.tell(.Fused, x, y, i.to_f64(), links.to_f64())
+        }
+        .Part => if !w.heroes[i].build.part(thing_of(a)) { return }
+        .Lay => {
+            let (weapons, _) = w.heroes[i].build.places()
+            // Nobody goes back out there with empty hands.
+            if (w.heroes[i].build.head(a) < Weapon.count() && weapons < 2) || w.houses[k].lots.len() >= TABLE { return }
+            let things = w.heroes[i].build.take_out(thing_of(a))
+            let id = w.id()
+            let name = w.heroes[i].name.clone()
+            w.houses[k].lots.push(Lot { id, things: move things, by: i, name: move name })
+        }
+        .Take => {
+            let .Some(n) = w.houses[k].lots.find_index { l => l.id % 65536 == a.to_u32() } else { return }
+            let by = w.houses[k].lots[n].by
+            if by != i && !w.heroes[i].build.fits(w.houses[k].lots[n].things) { return }
+            let .Some(lot) = w.houses[k].lots.try_remove(n) else { return }
+            w.heroes[i].build.put_in(lot.things)
+            if by != i {
+                if by < w.heroes.len() && w.heroes[by].here && w.heroes[by].name == lot.name { w.count(by, .Given) }
+                w.tell(.Given, x, y, i.to_f64(), lot.things[0].0.number().to_f64())
+            }
+        }
+    }
+    w.changed(i)
+}

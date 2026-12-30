@@ -1,0 +1,699 @@
+/// Fusing. Any two things can be made into one, and what comes of it with a third, without end. Each goes on doing what it did; but where the first one
+/// hits the second goes off as well, where that one hits the third, and so on: a goose that drops pianos that burst into bats.
+/// A chain takes one place, however long it is, and every link makes all of it larger and stronger.
+namespace game
+
+/// What every link adds to the strength and the size of all of them, and how many links are counted for the size.
+priv const STRONGER: f64 = 0.03
+priv const LARGER: f64 = 0.06
+priv const LARGEST: u64 = 12
+/// The strength of what goes off where another one hits, as a part of what it does by itself.
+priv const LINK: f64 = 0.45
+
+// ---- who follows whom ----
+
+/// The one behind the last, by its number.
+priv fn Build.after(b: Build, n: u64) -> Option<u64> { if b.next[n] == 0 { .None } else { .Some(b.next[n].to_u64() - 1) } }
+priv fn Build.before(b: Build, n: u64) -> Option<u64> {
+    for k in 0..THINGS { if b.next[k].to_u64() == n + 1 { return .Some(k) } }
+    .None
+}
+pub fn Build.owns(b: Build, n: u64) -> bool { b.level(thing_of(n)) > 0 }
+/// The first of the chain this one is in.
+pub fn Build.head(b: Build, n: u64) -> u64 {
+    let at = n
+    for _ in 0..THINGS {
+        let .Some(k) = b.before(at) else { break }
+        at = k
+    }
+    at
+}
+/// All of the chain this one is in, the first one first.
+pub fn Build.chain(b: Build, n: u64) -> Vec<u64> {
+    let all: Vec<u64> = [b.head(n)]
+    while all.len() < THINGS {
+        let .Some(k) = b.after(all[all.len() - 1]) else { break }
+        all.push(k)
+    }
+    all
+}
+/// The first ones of everything owned: chains, and what stands alone.
+pub fn Build.heads(b: Build) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for n in 0..THINGS { if b.owns(n) && b.before(n) is .None { all.push(n) } }
+    all
+}
+priv fn is_weapon(n: u64) -> bool { n < Weapon.count() }
+/// Places taken by weapons, and by gifts. A chain that has a weapon begins with one, and takes a weapon's place.
+pub fn Build.places(b: Build) -> (u64, u64) {
+    let heads = b.heads()
+    (heads.count { n => is_weapon(n) }, heads.count { n => !is_weapon(n) })
+}
+/// The longest chain there is.
+pub fn Build.longest(b: Build) -> u64 {
+    let most: u64 = 0
+    for n in b.heads() { most = std.num.max(most, b.chain(n).len()) }
+    most
+}
+
+/// Makes one of two, with all that hangs on them. False: they are one already, or not there.
+pub fn Build.fuse(mut b: Build, x: Thing, y: Thing) -> bool {
+    if b.level(x) == 0 || b.level(y) == 0 { return false }
+    let one = b.chain(x.number())
+    let other = b.chain(y.number())
+    if one[0] == other[0] { return false }
+    // A chain begins with a weapon if there is one in it: something has to do the hitting.
+    if is_weapon(one[0]) || !is_weapon(other[0]) { b.next[one[one.len() - 1]] = (other[0] + 1).to_u8() } else { b.next[other[other.len() - 1]] = (one[0] + 1).to_u8() }
+    true
+}
+/// Takes a chain apart from its end, as far as there is room. False: there was none.
+pub fn Build.part(mut b: Build, x: Thing) -> bool {
+    let chain = b.chain(x.number())
+    let any = false
+    let i = chain.len()
+    while i > 1 {
+        i -= 1
+        // The last one steps out; what followed it has gone before.
+        let (weapons, gifts) = b.places()
+        if is_weapon(chain[i]) && weapons >= SLOTS { break }
+        if !is_weapon(chain[i]) && gifts >= SLOTS { break }
+        b.next[chain[i - 1]] = 0
+        any = true
+    }
+    any
+}
+/// Takes a chain out, or one that stands alone: what it was and how far it had been learnt.
+pub fn Build.take_out(mut b: Build, x: Thing) -> Vec<(Thing, i64)> {
+    let out: Vec<(Thing, i64)> = []
+    for n in b.chain(x.number()) {
+        let t = thing_of(n)
+        out.push((t, b.level(t)))
+        b.next[n] = 0
+        match t {
+            .Weapon(w) => b.weapons[w.tag()] = 0
+            .Gift(g) => b.gifts[g.tag()] = 0
+        }
+    }
+    out
+}
+/// Is there a place for these?
+pub fn Build.fits(b: Build, things: Vec<(Thing, i64)>) -> bool {
+    let (weapons, gifts) = b.places()
+    for (t, _) in things {
+        if b.level(t) > 0 { continue }
+        // Whatever is new among them stays one chain, and a chain takes the place of its first.
+        return if t is .Weapon(_) { weapons < SLOTS } else { gifts < SLOTS }
+    }
+    true
+}
+/// Puts them in: levels add up, and what goes beyond the last level is strength. What is new stays fused as it was.
+pub fn Build.put_in(mut b: Build, things: Vec<(Thing, i64)>) {
+    let last: Option<u64> = .None
+    for (t, level) in things {
+        let had = b.level(t)
+        let sum = had + level
+        b.surges += std.num.max(sum - MAX_LEVEL, 0)
+        match t {
+            .Weapon(w) => b.weapons[w.tag()] = std.num.min(sum, MAX_LEVEL)
+            .Gift(g) => b.gifts[g.tag()] = std.num.min(sum, MAX_LEVEL)
+        }
+        if had > 0 { continue }
+        if last is .Some(k) { b.next[k] = (t.number() + 1).to_u8() }
+        last = .Some(t.number())
+    }
+}
+
+/// Up to three pairs worth trying, for whoever does not know where to begin: other ones in every house.
+pub fn Build.ideas(b: Build, house: u64) -> Vec<(Thing, Thing)> {
+    let heads = b.heads()
+    let out: Vec<(Thing, Thing)> = []
+    let used: Vec<u64> = []
+    for round in 0..3 {
+        let best: Option<(u64, u64)> = .None
+        let most: f64 = 0.0
+        for x in heads {
+            for y in heads {
+                if x == y || !is_weapon(x) && is_weapon(y) || (used.any { u => u == x || u == y }) { continue }
+                // Something that hits often in front, something with a bang behind; two gifts only if nothing else is left.
+                let odd = place_hash((x * 64 + y).to_i64(), house.to_i64(), 7)
+                let worth = (b.level(thing_of(x)) + b.level(thing_of(y))).to_f64() / 20.0 + odd * 1.2 + if is_weapon(x) { 1.0 } else { 0.0 } + if is_weapon(y) { 0.5 } else { 0.0 }
+                if worth > most {
+                    most = worth
+                    best = .Some((x, y))
+                }
+            }
+        }
+        let .Some((x, y)) = best else { break }
+        // The same one may be in two ideas once everything else is used up, but not the same pair.
+        used.push(x)
+        used.push(y)
+        out.push((thing_of(x), thing_of(y)))
+        let _ = round
+    }
+    out
+}
+
+// ---- what comes of it ----
+
+/// How strong and how large a chain makes its links.
+pub fn World.weld(mut w: World, i: u64) {
+    let b = w.heroes[i].build.clone()
+    w.heroes[i].loose.clear()
+    for k in 0..Weapon.count() { w.heroes[i].arms[k].boost = 1.0 }
+    for n in b.heads() {
+        let chain = b.chain(n)
+        if !is_weapon(n) && chain.len() > 1 { w.heroes[i].loose.push(n.to_u8()) }
+        let more = (chain.len() - 1).to_f64()
+        let size = 1.0 + LARGER * std.f64.min(more, LARGEST.to_f64())
+        for k in chain {
+            if !is_weapon(k) { continue }
+            w.heroes[i].arms[k].boost = 1.0 + STRONGER * more
+            w.heroes[i].arms[k].spec.size *= size
+            w.heroes[i].arms[k].spec.reach *= 1.0 + (size - 1.0) * 0.4
+        }
+    }
+}
+
+/// By how much weaker a shot of this generation is: what goes off by itself has 0.
+pub fn part_of(gen: u8) -> f64 { if gen > 0 { LINK } else { 1.0 } }
+
+/// Seconds until a link can go off again.
+priv fn Arm.pause(a: Arm, k: Weapon) -> f64 {
+    match k {
+        .Skulls | .Moon => 3.0
+        .Ravens | .Goose => 1.5
+        .Miasma => 2.2
+        _ => a.spec.rest
+    }
+}
+/// The same for a gift that has become part of a weapon.
+priv fn Gift.pause(g: Gift) -> f64 {
+    match g {
+        .Frenzy | .Stride => 2.0
+        .Twins | .Ricochet | .Eye | .Kin | .Clock => 1.8
+        .Thirst | .Cruelty | .Spite | .Might => 1.0
+        .Heart | .Luck => 5.0
+        .Screw => 1.2
+        .Nine => 1.0
+        .Lodestone | .Grip | .Thorns => 2.2
+        .Splinter | .Volatile | .Rage | .Spiral => 1.3
+        .Swell | .Catalyst => 1.8
+    }
+}
+
+/// Something of weapon `k` has hit at this place: whatever hangs on it goes off.
+pub fn World.follow(mut w: World, i: u64, k: Weapon, f: Foe, turn: f64, gen: u8) {
+    w.go_along(i, k, w.heroes[i].build.next[k.tag()], f, turn, 1.0)
+    if gen > 0 { return }
+    // Gifts that hang on each other and on no weapon hang on all of them.
+    for n in w.heroes[i].loose.clone() { w.go_along(i, k, n + 1, f, turn, 1.6) }
+}
+priv fn World.go_along(mut w: World, i: u64, k: Weapon, first: u8, f: Foe, turn: f64, slower: f64) {
+    let at = first
+    while at > 0 {
+        let n = at.to_u64() - 1
+        at = w.heroes[i].build.next[n]
+        match thing_of(n) {
+            .Weapon(l) => {
+                if w.heroes[i].arms[n].link <= 0.0 {
+                    w.heroes[i].arms[n].link = w.heroes[i].arms[n].pause(l)
+                    w.tell(.Weld, f.x, f.y, n.to_f64(), i.to_f64())
+                    w.go_off(i, l, f.x, f.y, turn)
+                }
+                // From here on it is the hits of that one that count.
+                return
+            }
+            .Gift(g) => {
+                if w.heroes[i].pauses[g.tag()] > 0.0 { continue }
+                if g is .Nine {
+                    // Every ninth hit counts for nine.
+                    w.heroes[i].ninth += 1
+                    if w.heroes[i].ninth % 9 != 0 { continue }
+                }
+                w.heroes[i].pauses[g.tag()] = g.pause() * slower
+                w.tell(.Weld, f.x, f.y, n.to_f64(), i.to_f64())
+                w.act_out(i, g, k, f, turn)
+            }
+        }
+    }
+}
+
+/// The way number `j` of `n` goes: all the way round, or side by side.
+priv fn around_of(turn: f64, j: i64, n: i64) -> f64 { turn + std.f64.TAU * j.to_f64() / n.to_f64() }
+pub fn fan_of(turn: f64, j: i64, n: i64, wide: f64) -> f64 { turn + (j.to_f64() - (n - 1).to_f64() / 2.0) * wide }
+
+/// A weapon goes off at a place of its own, wherever that is.
+pub fn World.go_off(mut w: World, i: u64, k: Weapon, x: f64, y: f64, turn: f64) {
+    let spec = w.heroes[i].arms[k.tag()].spec
+    let t = w.heroes[i].traits
+    let n = std.num.min(spec.count + t.more, 24)
+    match k {
+        .Fang => for j in 0..n {
+            let harm = w.power(i, k) * LINK
+            w.bolt_at(i, .Fang, k, x, y, around_of(turn, j, n), harm, 1)
+        }
+        .Stake => {
+            let aim = w.strongest(x, y, far(spec, t), turn)
+            for j in 0..n {
+                let harm = w.power(i, k) * LINK
+                w.bolt_at(i, .Stake, k, x, y, aim + fan_of(turn, j, n, 0.2) - turn, harm, 1)
+            }
+        }
+        .Reaper => {
+            let r = spec.reach * t.size * 0.85
+            w.tell(.Sweep, x, y, turn, -r)
+            let harm = w.power(i, k) * LINK * (1.0 + 0.3 * (n - 1).to_f64())
+            w.around(i, k, x, y, r, harm, spec.proc, 1, 90.0)
+        }
+        .Pyre => for j in 0..std.num.min(n, 5) {
+            let d = if j == 0 { 0.0 } else { spec.size * 1.3 }
+            let harm = w.power(i, k) * LINK
+            w.burn_down(i, x + std.f64.cos(around_of(turn, j, n)) * d, y + std.f64.sin(around_of(turn, j, n)) * d, spec.size * t.size, harm, spec.life * t.lasting * 0.8, 1)
+        }
+        .Rime => for j in 0..n {
+            let harm = w.power(i, k) * LINK
+            w.bolt_at(i, .Ice, k, x, y, around_of(turn, j, n), harm, 1)
+        }
+        .Storm => {
+            let places = w.victims(x, y, 60.0 * t.size, n)
+            for (tx, ty) in places {
+                let harm = w.power(i, k) * LINK
+                w.lightning(i, tx, ty, spec.size * t.size, harm, spec.proc, 1)
+            }
+        }
+        .Skulls => for j in 0..n { w.shoot(Shot { id: 0, form: .Skull, by: i, weapon: k, x, y, vx: x, vy: y, size: spec.size, harm: 0.0, proc: spec.proc, gen: 1, life: 2.4 * t.lasting, seat: j, target: n.to_u32() }) }
+        .Ravens => for j in 0..std.num.min(n, 6) { w.shoot(Shot { id: 0, form: .Raven, by: i, weapon: k, x, y: y - 8.0, size: spec.size, harm: 0.0, proc: spec.proc, gen: 1, life: 6.0, seat: j }) }
+        .Ray => for j in 0..std.num.min(n, 6) {
+            let harm = w.power(i, k) * LINK
+            w.ray(i, x, y, around_of(turn, j, n), far(spec, t) * 0.8, spec.size * t.size, harm, spec.life * t.lasting * 0.7, 1)
+        }
+        .Bell => {
+            let harm = w.power(i, k) * LINK * (1.0 + 0.25 * t.more.to_f64())
+            w.ring(i, k, x, y, spec.reach * t.size * 0.8, spec.speed, harm, spec.proc, 0.0, 1)
+        }
+        .Miasma => {
+            let harm = w.power(i, k) * LINK * (1.0 + 0.15 * t.more.to_f64())
+            w.pool(i, .Cloud, k, x, y, spec.reach * t.size * 0.8, harm, 2.4 * t.lasting, 1)
+        }
+        .Graves => for j in 0..n {
+            let d = if j == 0 { 0.0 } else { spec.size }
+            let harm = w.power(i, k) * LINK
+            w.shoot(Shot { id: 0, form: .Grave, by: i, weapon: k, x: x + std.f64.cos(around_of(turn, j, n)) * d, y: y + std.f64.sin(around_of(turn, j, n)) * d, size: spec.size * t.size, harm, proc: spec.proc, life: spec.life * t.lasting, gen: 1 })
+        }
+        .Drill => for j in 0..std.num.min(n, 6) {
+            let harm = w.power(i, k) * LINK
+            w.drill(i, x, y, fan_of(turn, j, n, 0.6), harm, 1)
+        }
+        .Coffin => for j in 0..std.num.min(n, 6) {
+            let harm = w.power(i, k) * LINK
+            w.coffin(i, x, y, fan_of(turn, j, n, 0.5), harm, 1)
+        }
+        .Bats => for j in 0..n {
+            let harm = w.power(i, k) * LINK
+            w.bat(i, k, x, y, around_of(turn, j, n), harm, 1)
+        }
+        .Piano => {
+            let places = w.victims(x, y, spec.reach * 0.6, n - 1)
+            let harm = w.power(i, k) * LINK
+            w.piano(i, x, y, harm, 0.55, 1)
+            for j in 0..places.len() { w.piano(i, places[j].0, places[j].1, harm, 0.7 + 0.12 * j.to_f64(), 1) }
+        }
+        .Teeth => for j in 0..std.num.min(n, 5) { w.teeth(i, x, y, around_of(turn, j, n), 1) }
+        .Goose => for j in 0..std.num.min(n, 5) {
+            // It comes running from a little way off.
+            let a = fan_of(turn, j, n, 0.7)
+            w.shoot(Shot { id: 0, form: .Goose, by: i, weapon: k, x: x - std.f64.cos(a) * 30.0, y: y - std.f64.sin(a) * 30.0, turn: a, size: spec.size, reach: far(spec, t), harm: 0.0, proc: spec.proc, gen: 1, life: 3.0, target: 1 })
+            w.tell(.Honk, x, y, i.to_f64(), 0.0)
+        }
+        .Bread => for j in 0..std.num.min(n, 6) {
+            let harm = w.power(i, k) * LINK
+            w.bread(i, x, y, around_of(turn, j, n), harm, 1)
+        }
+        .Candle => for j in 0..std.num.min(n, 3) { w.candle(i, x + std.f64.cos(around_of(turn, j, n)) * 12.0 * j.to_f64(), y + std.f64.sin(around_of(turn, j, n)) * 9.0 * j.to_f64(), 0.6, 1) }
+        .Moon => for j in 0..std.num.min(n, 3) { w.shoot(Shot { id: 0, form: .Moon, by: i, weapon: k, x, y, vx: x, vy: y, size: spec.size, harm: 0.0, proc: spec.proc, gen: 1, life: 2.8 * t.lasting, seat: j, target: std.num.min(n, 3).to_u32() }) }
+        .Hands => for j in 0..std.num.min(n, 5) {
+            let d = if j == 0 { 0.0 } else { spec.size * 1.5 }
+            w.hands(i, x + std.f64.cos(around_of(turn, j, n)) * d, y + std.f64.sin(around_of(turn, j, n)) * d, 0.8, 1)
+        }
+        .Organ => for j in 0..n {
+            let harm = w.power(i, k) * LINK
+            w.note(i, x, y, around_of(turn, j, n), harm, 1)
+        }
+        .Blunder => for j in 0..n {
+            let harm = w.power(i, k) * LINK
+            w.bolt_at(i, .Bone, k, x, y, fan_of(turn, j, n, 0.13), harm, 1)
+        }
+    }
+}
+
+/// So much of the dead's own strength lies in what a gift does by itself: about what a middling weapon does.
+priv fn World.plain(w: World, i: u64) -> f64 { (8.0 + 0.75 * w.heroes[i].level.to_f64()) * w.heroes[i].traits.might * w.heroes[i].fury }
+
+/// A gift that has become part of weapon `k`. What it does for all of them it does anyway; this is what it does where that one hits.
+priv fn World.act_out(mut w: World, i: u64, g: Gift, k: Weapon, f: Foe, turn: f64) {
+    let t = w.heroes[i].traits
+    let (x, y) = (f.x, f.y)
+    let n = w.heroes[i].build.gifts[g.tag()].to_f64()
+    let harm = w.plain(i) * (0.7 + 0.08 * n)
+    match g {
+        // A fist of blood from above.
+        .Might => {
+            w.tell(.Blast, x, y, 18.0 * t.size, 4.0)
+            w.around(i, k, x, y, 18.0 * t.size, harm * 1.6, 0.6, 1, 60.0)
+        }
+        // The weapon does not wait any longer.
+        .Frenzy => {
+            w.heroes[i].arms[k.tag()].wait = 0.0
+            w.heroes[i].quick = std.f64.max(w.heroes[i].quick, 0.8)
+        }
+        .Twins => w.go_off(i, k, x, y, turn + std.f64.PI)
+        .Swell => w.ring(i, k, x, y, (34.0 + 3.0 * n) * t.size, 90.0, harm * 0.8, 0.3, 0.0, 1)
+        .Splinter => for j in 0..8 {
+            let a = turn + std.f64.TAU * j.to_f64() / 8.0
+            w.fragment(i, .Shard, k, x, y, a, harm * 0.7, 0.5)
+        }
+        .Ricochet => {
+            let places = w.victims(x, y, 130.0, 1)
+            if places.len() > 0 { w.go_off(i, k, places[0].0, places[0].1, turn) }
+        }
+        .Volatile => w.explode(i, k, x, y, 27.0 * t.blast_size, harm * 1.2, 0)
+        .Thirst => {
+            w.tell(.Blast, x, y, 26.0 * t.size, 4.0)
+            w.around(i, k, x, y, 26.0 * t.size, harm * 0.5, 0.3, 1, -40.0)
+            w.heal(i, 1.0 + 0.2 * n)
+        }
+        // The deeper the wound, the harder the next blow.
+        .Cruelty => w.around(i, k, x, y, 6.0, harm + std.f64.min((f.most - f.life) * 0.08, harm * 8.0), 0.8, 1, 0.0)
+        .Eye => {
+            let most: f64 = 0.0
+            let at = (x, y)
+            w.grid.near(w.foes, w.heroes[i].x, w.heroes[i].y, 190.0, mut w.found)
+            for z in 0..w.found.len() {
+                let o = w.found[z].to_u64()
+                if w.foes[o].life > most {
+                    most = w.foes[o].life
+                    at = (w.foes[o].x, w.foes[o].y)
+                }
+            }
+            w.go_off(i, k, at.0, at.1, turn)
+        }
+        .Heart => w.heroes[i].ward = std.f64.max(w.heroes[i].ward, 0.5 + 0.05 * n)
+        .Stride => w.heroes[i].quick = std.f64.max(w.heroes[i].quick, 1.0 + 0.05 * n)
+        .Lodestone => {
+            w.tell(.Stop, x, y, 80.0, 1.0)
+            w.around(i, k, x, y, 80.0, harm * 0.3, 0.1, 1, -190.0)
+        }
+        .Catalyst => {
+            w.tell(.Blast, x, y, 30.0 * t.blast_size, 1.0)
+            w.grid.near(w.foes, x, y, 30.0 * t.blast_size, mut w.found)
+            for z in 0..w.found.len() {
+                let o = w.found[z].to_u64()
+                w.foes[o].burn = std.f64.max(w.foes[o].burn, harm * 0.15)
+                w.foes[o].burn_for = 3.0
+                w.foes[o].venom = std.f64.max(w.foes[o].venom, harm * 0.15)
+                w.foes[o].venom_for = 4.0
+                w.foes[o].chill += if w.foes[o].boss { 0.03 } else { 0.25 }
+                w.foes[o].owner = i
+            }
+        }
+        // Not from there: from the hunter.
+        .Thorns => for j in 0..10 {
+            let a = std.f64.TAU * j.to_f64() / 10.0
+            w.fragment(i, .Bone, k, w.heroes[i].x, w.heroes[i].y, a, harm * 0.7, 0.6)
+        }
+        .Spite => {
+            let r = 24.0 * t.size
+            w.tell(.Blast, x, y, r, 0.0)
+            w.around(i, k, x, y, r, harm * (0.4 + 4.0 * (1.0 - w.heroes[i].life / t.life)), 0.5, 1, 90.0)
+        }
+        .Rage => for (tx, ty) in w.victims(x, y, 85.0, 5) {
+            w.tell(.Blast, tx, ty, 10.0, 4.0)
+            w.around(i, k, tx, ty, 8.0, harm * 0.7, 0.4, 1, 70.0)
+        }
+        .Luck => {
+            let throw = w.dice.next()
+            w.put(if throw < 0.004 { .Chest } else if throw < 0.03 { .Heart } else { .Gem }, x, y, 1.0 + 0.3 * n)
+        }
+        .Kin => {
+            let any = false
+            for m in 0..w.heroes.len() {
+                if m == i || !w.heroes[m].standing() || std.f64.hypot(w.heroes[m].x - x, w.heroes[m].y - y) > SHARING { continue }
+                any = true
+                w.go_off(i, k, w.heroes[m].x, w.heroes[m].y, turn)
+            }
+            if !any { w.go_off(i, k, w.heroes[i].x, w.heroes[i].y, turn) }
+        }
+        .Screw => {
+            let any = Weapon.values()[w.dice.below(Weapon.count())]
+            w.go_off(i, any, x, y, turn)
+        }
+        .Spiral => w.drill(i, x, y, turn, harm * 0.35, 1)
+        .Grip => {
+            w.tell(.Stop, x, y, 44.0 * t.size, 0.0)
+            w.grid.near(w.foes, x, y, 44.0 * t.size, mut w.found)
+            for z in 0..w.found.len() { w.foes[w.found[z].to_u64()].held = 1.2 + 0.08 * n }
+        }
+        // The same again, a moment later.
+        .Clock => w.shoot(Shot { id: 0, form: .Fuse, by: i, weapon: k, x, y, turn, size: 5.0, harm: 0.0, proc: 0.0, gen: 1, life: 1.0 })
+        .Nine => for j in 0..9 {
+            let a = std.f64.TAU * j.to_f64() / 9.0
+            w.around(i, k, x + std.f64.cos(a) * 26.0, y + std.f64.sin(a) * 26.0, 13.0 * t.size, harm * 0.9, 0.4, 1, 40.0)
+            w.tell(.Blast, x + std.f64.cos(a) * 26.0, y + std.f64.sin(a) * 26.0, 13.0 * t.size, 4.0)
+        }
+    }
+}
+priv fn World.fragment(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, turn: f64, harm: f64, life: f64) {
+    let speed = 185.0 * w.heroes[i].traits.speed
+    w.shoot(Shot { id: 0, form, by: i, weapon: k, x, y, vx: std.f64.cos(turn) * speed, vy: std.f64.sin(turn) * speed, turn, size: 4.0, harm, proc: 0.3, gen: 1, life, pierce: 1 + w.heroes[i].traits.pierce / 2 })
+}
+
+// ---- what it is called ----
+
+priv fn Thing.noun(t: Thing) -> str {
+    match t {
+        .Weapon(w) => match w {
+            .Fang => "Fangs"
+            .Stake => "Stake"
+            .Reaper => "Scythe"
+            .Pyre => "Flask"
+            .Rime => "Nova"
+            .Storm => "Storm"
+            .Skulls => "Skulls"
+            .Ravens => "Ravens"
+            .Ray => "Ray"
+            .Bell => "Bell"
+            .Miasma => "Miasma"
+            .Graves => "Graves"
+            .Drill => "Drill"
+            .Coffin => "Coffin"
+            .Bats => "Bats"
+            .Piano => "Piano"
+            .Teeth => "Teeth"
+            .Goose => "Goose"
+            .Bread => "Garlic Bread"
+            .Candle => "Candelabra"
+            .Moon => "Moon"
+            .Hands => "Hands"
+            .Organ => "Organ"
+            .Blunder => "Blunderbone"
+        }
+        .Gift(g) => match g {
+            .Might => "Blood"
+            .Frenzy => "Frenzy"
+            .Twins => "Twins"
+            .Swell => "Swelling"
+            .Splinter => "Splinters"
+            .Ricochet => "Ricochet"
+            .Volatile => "Explosion"
+            .Thirst => "Thirst"
+            .Cruelty => "Cruelty"
+            .Eye => "Eye"
+            .Heart => "Heart"
+            .Stride => "Boots"
+            .Lodestone => "Lodestone"
+            .Catalyst => "Catalyst"
+            .Thorns => "Thorns"
+            .Spite => "Spite"
+            .Rage => "Mist"
+            .Luck => "Rabbit's Foot"
+            .Kin => "Family"
+            .Screw => "Screw"
+            .Spiral => "Spiral"
+            .Grip => "Grip"
+            .Clock => "Clock"
+            .Nine => "Cat"
+        }
+    }
+}
+priv fn Thing.adjective(t: Thing) -> str {
+    match t {
+        .Weapon(w) => match w {
+            .Fang => "Dagger-Spitting"
+            .Stake => "Stake-Launching"
+            .Reaper => "Scythe-Swinging"
+            .Pyre => "Flaming"
+            .Rime => "Ice-Cold"
+            .Storm => "Thundering"
+            .Skulls => "Skull-Juggling"
+            .Ravens => "Raven-Haunted"
+            .Ray => "Laser-Eyed"
+            .Bell => "Bell-Ringing"
+            .Miasma => "Stinking"
+            .Graves => "Grave-Digging"
+            .Drill => "Drilling"
+            .Coffin => "Coffin-Rolling"
+            .Bats => "Bat-Infested"
+            .Piano => "Piano-Dropping"
+            .Teeth => "Chattering"
+            .Goose => "Honking"
+            .Bread => "Garlic"
+            .Candle => "Candlelit"
+            .Moon => "Lunar"
+            .Hands => "Grabby"
+            .Organ => "Musical"
+            .Blunder => "Shotgun"
+        }
+        .Gift(g) => match g {
+            .Might => "Black-Blooded"
+            .Frenzy => "Frantic"
+            .Twins => "Double"
+            .Swell => "Swollen"
+            .Splinter => "Splintering"
+            .Ricochet => "Bouncing"
+            .Volatile => "Exploding"
+            .Thirst => "Thirsty"
+            .Cruelty => "Cruel"
+            .Eye => "All-Seeing"
+            .Heart => "Iron"
+            .Stride => "Sprinting"
+            .Lodestone => "Magnetic"
+            .Catalyst => "Toxic"
+            .Thorns => "Prickly"
+            .Spite => "Spiteful"
+            .Rage => "Furious"
+            .Luck => "Lucky"
+            .Kin => "Family-Friendly"
+            .Screw => "Unhinged"
+            .Spiral => "Spiralling"
+            .Grip => "Clingy"
+            .Clock => "Belated"
+            .Nine => "Nine-Lived"
+        }
+    }
+}
+/// What the whole thing is called: the first one is what it is, the others what is odd about it.
+pub fn chain_title(chain: [u64]) -> str {
+    if chain.len() == 1 { return thing_of(chain[0]).title() }
+    let out = match chain.len() {
+        2 | 3 => ""
+        4 => "Super "
+        5 => "Mega "
+        6 => "Giga "
+        7 => "Cosmic "
+        8 | 9 => "Heaven-Piercing "
+        _ => "Super Galaxy "
+    }
+    // Three words are enough; which ones are left out is told by the size of the first.
+    let from = if chain.len() > 3 { chain.len() - 2 } else { 1 }
+    let i = chain.len()
+    while i > from {
+        i -= 1
+        out.push(thing_of(chain[i]).adjective())
+        out.push(" ")
+    }
+    out.push(thing_of(chain[0]).noun())
+    out
+}
+
+/// What happens where something hits.
+priv fn Thing.lands(t: Thing) -> str {
+    match t {
+        .Weapon(w) => match w {
+            .Fang => "daggers burst out"
+            .Stake => "a stake flies on at the strongest"
+            .Reaper => "a scythe goes round"
+            .Pyre => "a flask bursts"
+            .Rime => "ice flies out"
+            .Storm => "lightning strikes"
+            .Skulls => "skulls begin to circle"
+            .Ravens => "ravens start to hunt"
+            .Ray => "a ray lights up"
+            .Bell => "a bell tolls"
+            .Miasma => "a cloud of poison settles"
+            .Graves => "graves open"
+            .Drill => "a drill bores on"
+            .Coffin => "a coffin rolls off"
+            .Bats => "bats burst out"
+            .Piano => "a piano falls"
+            .Teeth => "a set of teeth runs off"
+            .Goose => "a goose arrives"
+            .Bread => "a garlic bread sets off"
+            .Candle => "a candelabra stands"
+            .Moon => "a small moon rises"
+            .Hands => "hands come out of the ground"
+            .Organ => "music breaks out"
+            .Blunder => "a shotgun goes off"
+        }
+        .Gift(g) => match g {
+            .Might => "a fist of blood comes down"
+            .Frenzy => "it does not wait: straight again"
+            .Twins => "it goes off a second time"
+            .Swell => "a wave swells"
+            .Splinter => "splinters fly"
+            .Ricochet => "it goes off at somebody else too"
+            .Volatile => "everything explodes"
+            .Thirst => "blood is drawn, and drunk"
+            .Cruelty => "the wound is opened further"
+            .Eye => "it finds the strongest as well"
+            .Heart => "nothing can hurt you for a moment"
+            .Stride => "all your weapons hurry"
+            .Lodestone => "the dead are pulled in"
+            .Catalyst => "they burn, freeze and rot at once"
+            .Thorns => "bones fly out of you"
+            .Spite => "your missing life explodes"
+            .Rage => "five others are hit as well"
+            .Luck => "something drops"
+            .Kin => "it goes off beside every friend"
+            .Screw => "some weapon goes off, any weapon"
+            .Spiral => "a spiral drills on"
+            .Grip => "the dead are held"
+            .Clock => "it all happens again a moment later"
+            .Nine => "every ninth time counts for nine"
+        }
+    }
+}
+/// Is there more than one of it?
+priv fn Weapon.many(w: Weapon) -> bool { w is .Fang | .Skulls | .Ravens | .Graves | .Bats | .Teeth | .Hands }
+/// What a chain does, a sentence for each of its weapons.
+pub fn chain_words(chain: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    // Without a weapon it hangs on all of them.
+    let who = "any weapon hits"
+    let what: Vec<str> = []
+    for n in chain {
+        let t = thing_of(n)
+        if t is .Weapon(w) {
+            if what.len() > 0 || out.len() > 0 { what.push(t.lands()) }
+            if what.len() > 0 { out.push("Where $who, ${listed(what)}.") }
+            what.clear()
+            who = "the ${t.noun().lower()} ${if w.many() { "hit" } else { "hits" }}"
+            if out.len() == 0 { out.push("") }
+        } else { what.push(t.lands()) }
+    }
+    if what.len() > 0 { out.push("Where $who, ${listed(what)}.") }
+    out.retain { x => x.len() > 0 }
+    out
+}
+priv fn listed(all: Vec<str>) -> str {
+    let out = all[0].clone()
+    for i in 1..all.len() {
+        out.push(if i == all.len() - 1 { " and " } else { ", " })
+        out.push(all[i])
+    }
+    out
+}
+/// How much stronger and larger a chain of so many is than its links would be alone.
+pub fn chain_strength(links: u64) -> (i64, i64) {
+    let more = (links - 1).to_f64()
+    (std.f64.round(STRONGER * more * 100.0).to_i64(), std.f64.round(LARGER * std.f64.min(more, LARGEST.to_f64()) * 100.0).to_i64())
+}

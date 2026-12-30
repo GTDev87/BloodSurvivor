@@ -2,7 +2,7 @@ namespace wire
 
 priv fn hello(mut h: Hall) -> u32 {
     let v = h.enter()
-    assert h.hear(v, [1, 1, 224, 1, 14, 1])
+    assert h.hear(v, [1, VERSION, 224, 1, 14, 1])
     v
 }
 priv fn walk_in(mut h: Hall, name: str) -> u32 {
@@ -43,7 +43,7 @@ test "what is told is what is" {
         let q = watch(mut h, v, 1)
         if s % 2 == 0 { continue }
         let slot = h.visitors[0].hero ?? 9
-        assert q.own.x == h.world.heroes[slot].x && q.own.y == h.world.heroes[slot].y && q.own.stride == h.world.heroes[slot].traits.stride
+        assert q.own.x == h.world.heroes[slot].x && q.own.y == h.world.heroes[slot].y && q.own.stride == h.world.heroes[slot].legs()
         assert q.own.level == h.world.heroes[slot].level
         for f in q.foes {
             let near = false
@@ -78,7 +78,7 @@ test "nonsense is refused and does no harm" {
     let h = Hall.new(3)
     let v = walk_in(mut h, "x")
     let dice = game.Dice { state: 4 }
-    let bad: Vec<Vec<u8>> = [[0], [1, 9, 0, 0, 0, 0], [3, 1], [4], [6], [7, 1, 2], [8, 0], [255, 255], []]
+    let bad: Vec<Vec<u8>> = [[0], [1, 9, 0, 0, 0, 0], [3, 1], [4], [6], [7, 1, 2], [7, 4, 0, 0, 0, 0], [9], [9, 5], [8, 0], [255, 255], []]
     for m in bad { assert !h.hear(v, m) }
     for _ in 0..4000 {
         let m: Vec<u8> = []
@@ -128,7 +128,7 @@ test "after a lost night all who want another get one" {
         h.world.hurt(i, 9000.0)
     }
     let p = watch(mut h, a, 4)
-    assert p.phase is .Lost && p.over && p.deeds.len() == 12
+    assert p.phase is .Lost && p.over && p.deeds.len() == game.Weapon.count()
     assert h.hear(a, [2, 97])
     let q = watch(mut h, a, 2)
     assert q.again && q.next is .Some(_)
@@ -151,7 +151,7 @@ test "whoever is alone and leaves makes room for a new night" {
 /// Says hello with a token, as the page does.
 priv fn hello_again(mut h: Hall, token: u8) -> u32 {
     let v = h.enter()
-    assert h.hear(v, [1, 1, 224, 1, 14, 1, token, 0, 0, 0])
+    assert h.hear(v, [1, VERSION, 224, 1, 14, 1, token, 0, 0, 0])
     v
 }
 test "whoever reloads the page goes on where they were" {
@@ -333,7 +333,7 @@ test "places are not kept without end" {
     let friend = play(mut h, 200, 10)
     for i in 0..400u64 {
         let v = h.enter()
-        assert h.hear(v, [1, 1, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
+        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
         h.leave(v)
     }
     // Come and gone at once: nothing to keep.
@@ -341,7 +341,7 @@ test "places are not kept without end" {
     let crowd: Vec<u32> = []
     for i in 0..400u64 {
         let v = h.enter()
-        assert h.hear(v, [1, 1, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
+        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
         crowd.push(v)
     }
     for _ in 0..200 { h.step() }
@@ -463,6 +463,8 @@ test "the deeds are told once a second, and those of a new hunter begin with not
     let told: u64 = 0
     for _ in 0..600 {
         assert h.hear(v, [5])
+        // Whoever falls ends the night, and then every picture has it.
+        h.world.heroes[h.visitors[0].hero ?? 9].ward = 2.0
         let p = watch(mut h, v, 2)
         if p.tally.len() == 0 { continue }
         told += 1
@@ -517,4 +519,83 @@ test "the ball is told to whoever is there, and to nobody else" {
     assert p.heroes.any { x => x.slot == slot && x.dancing }
     while h.world.ball.since > 0 { let _ = watch(mut h, v, 1) }
     assert watch(mut h, v, 2).ball is .None
+}
+
+test "a safe house, its table, and what is done there" {
+    let h = Hall.new(21)
+    let v = walk_in(mut h, "Ada")
+    let far = walk_in(mut h, "Bo")
+    let slot = h.visitors[0].hero ?? 9
+    let other = h.visitors[1].hero ?? 9
+    let _ = watch(mut h, v, 2)
+    for i in [slot, other] {
+        h.world.heroes[i].offer.clear()
+        h.world.heroes[i].owed = 0
+        let things: Vec<game.Thing> = [.Weapon(.Goose), .Weapon(.Piano), .Gift(.Swell)]
+        for t in things { h.world.heroes[i].build.raise(t) }
+    }
+    h.world.heroes[other].x += 5000.0
+    assert watch(mut h, v, 2).houses.len() == 0
+    h.world.houses.push(game.House { id: 70007, x: 200.0, y: 100.0, lots: [] })
+    h.world.heroes[slot].x = 200.0
+    h.world.heroes[slot].y = 120.0
+    let p = watch(mut h, v, 4)
+    assert p.own.housed && p.own.welds == game.WELDS && p.houses.len() == 1
+    assert p.houses[0].mine && p.houses[0].id == 70007 && p.houses[0].x == 200.0 && p.houses[0].y == 100.0 && p.houses[0].lots.len() == 0
+    must(p.houses[0].left > 29.0 && p.houses[0].left <= 30.0, "${p.houses[0].left} s")
+    assert watch(mut h, far, 2).houses.len() == 0
+    // The goose drops pianos.
+    let goose = game.Thing.Weapon(.Goose).number().to_u8()
+    let piano = game.Thing.Weapon(.Piano).number().to_u8()
+    let swell = game.Thing.Gift(.Swell).number().to_u8()
+    assert h.hear(v, [7, 0, goose, 0, piano, 0])
+    p = watch(mut h, v, 2)
+    assert p.news && p.build.chain(piano.to_u64()) == [goose.to_u64(), piano.to_u64()] && p.own.welds == game.WELDS - 1
+    assert p.events.any { e => e.what is .Fused && e.a == slot.to_f64() && e.b == 2.0 }
+    // The gift goes on the table, and back.
+    assert h.hear(v, [7, 2, swell, 0, 0, 0])
+    p = watch(mut h, v, 2)
+    assert p.build.gifts[game.Gift.Swell.tag()] == 0 && p.houses[0].lots.len() == 1
+    let lot = p.houses[0].lots[0]
+    assert lot.by == slot && lot.things.len() == 1 && lot.things[0].0 == .Gift(.Swell) && lot.things[0].1 == 1
+    assert h.hear(v, [7, 3, lot.id.to_u8(), (lot.id >> 8).to_u8(), 0, 0])
+    p = watch(mut h, v, 2)
+    assert p.houses[0].lots.len() == 0 && p.build.gifts[game.Gift.Swell.tag()] == 1
+    // Whatever one does not have, nobody can lay down.
+    assert h.hear(v, [7, 2, 255, 255, 0, 0]) && h.hear(v, [7, 1, 9, 0, 9, 0]) && h.hear(v, [7, 3, 1, 1, 0, 0])
+    assert watch(mut h, v, 2).own.playing_well()
+}
+priv fn Own.playing_well(o: Own) -> bool { o.housed && o.life > 0.0 }
+
+test "orders are heard by those who are near, and a tower is seen" {
+    let h = Hall.new(21)
+    let v = walk_in(mut h, "Ada")
+    let w = walk_in(mut h, "Bo")
+    let slot = h.visitors[0].hero ?? 9
+    let other = h.visitors[1].hero ?? 9
+    let _ = watch(mut h, v, 2)
+    for i in [slot, other] {
+        h.world.heroes[i].offer.clear()
+        h.world.heroes[i].owed = 0
+        h.world.heroes[i].ward = 50.0
+        h.world.heroes[i].build.raise(.Weapon(.Fang))
+    }
+    h.world.heroes[other].x = h.world.heroes[slot].x + 20.0
+    h.world.heroes[other].y = h.world.heroes[slot].y
+    assert watch(mut h, v, 2).own.company
+    assert h.hear(v, [9, game.Order.Run.tag().to_u8()])
+    let p = watch(mut h, w, 2)
+    assert p.calls.len() == 1 && p.calls[0].what is .Run && p.calls[0].by == slot && p.own.stride == h.world.heroes[other].legs()
+    assert p.own.stride > h.world.heroes[other].traits.stride && p.heroes.all { x => x.running }
+    assert p.events.any { e => e.what is .Order && e.a == slot.to_f64() && e.b == game.Order.Run.tag().to_f64() }
+    let q = watch(mut h, v, 2)
+    must(q.own.hoarse > 9.0 && q.own.hoarse <= 10.1 && p.own.hoarse == 0.0, "${q.own.hoarse} s")
+    // Up.
+    assert h.hear(v, [9, game.Order.Climb.tag().to_u8()])
+    p = watch(mut h, v, 4)
+    assert p.own.riding && p.own.x == h.world.heroes[other].x
+    for x in p.heroes { assert x.floor == if x.slot == slot { 1 } else { 0 } }
+    // Steps up there are answered all the same, or the page would wait for ever.
+    assert h.hear(v, [3, 77, 0, 129, 0])
+    assert watch(mut h, v, 2).own.walked == 77
 }

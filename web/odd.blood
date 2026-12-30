@@ -1,0 +1,129 @@
+/// The odd weapons as they are seen, and what comes of chains (game/odd.blood, game/fuse.blood).
+namespace web
+
+/// A shot of an odd form in the air or on its feet. `mine`: the own hunter's; `alpha`: those of others are thinner.
+pub fn App.odd_shot(mut a: App, s: wire.SeenShot, x: f64, y: f64, alpha: f64) {
+    let own = s.id.to_u64()
+    let end = std.f64.min((1.0 - s.age) * 6.0, 1.0)
+    let left = std.f64.cos(s.turn) < 0.0
+    match s.form {
+        .Drill => {
+            let big = std.f64.clamp(s.size / 9.0, 1.0, 2.6)
+            a.brush.put(.Drill, (a.now / 45.0).to_u64() + own, x, y - 7.0, Look { turn: s.turn, alpha, scale: big, lit: 0.6 })
+            a.brush.light(x + std.f64.cos(s.turn) * 9.0 * big, y - 7.0 + std.f64.sin(s.turn) * 9.0 * big, 26.0 * big, 0xffd070, 0.7 * alpha)
+            if a.dice.chance(0.25) { a.burst(.Spark, 1, x + std.f64.cos(s.turn) * 9.0 * big, y + std.f64.sin(s.turn) * 9.0 * big, 7.0, 90.0, 0xffe27a, 0.0) }
+        }
+        .Coffin => {
+            a.shadow(x, y + 3.0, 14.0)
+            a.brush.put(.Casket, 0, x, y - 4.0 + std.f64.round(std.f64.sin(a.now / 28.0 + own.to_f64())), Look { turn: s.turn, alpha, scale: std.f64.clamp(s.size / 11.0, 1.0, 2.2) })
+            if a.dice.chance(0.3) { a.smoke(1, x - std.f64.cos(s.turn) * 12.0, y - std.f64.sin(s.turn) * 12.0, 3.0, 0x8a7360) }
+        }
+        .Bat => {
+            a.brush.put(.Bat, a.beat(70.0, own), x, y - 10.0, Look { alpha, flip: left, scale: std.f64.clamp(std.f64.round(s.size / 3.0) / 2.0, 1.0, 2.5) })
+            if own % 4 == 0 { a.brush.light(x, y - 10.0, 18.0, 0xff4050, 0.45 * alpha) }
+        }
+        .Goose => {
+            // It never stands quite still.
+            a.shadow(x, y, 6.0)
+            a.brush.put(.Goose, a.beat(85.0, own), x, y, Look { alpha, flip: left, scale: std.f64.clamp(std.f64.floor(s.size / 7.0) / 2.0 + 0.5, 1.0, 2.0) })
+        }
+        .Bread => {
+            a.shadow(x, y + 2.0, 9.0)
+            a.brush.put(.Bread, 0, x, y - 8.0, Look { turn: a.now / 70.0 + own.to_f64(), alpha, scale: std.f64.clamp(s.size / 9.0, 1.0, 2.6), lit: 0.6 })
+            a.brush.light(x, y - 8.0, 30.0, 0xffd080, 0.45 * alpha)
+        }
+        .Moon => {
+            let big = std.f64.clamp(std.f64.round(s.size / 7.0) / 2.0, 1.0, 3.0)
+            a.shadow(x, y + 4.0, 9.0 * big)
+            a.brush.put(.Moon, 0, x, y - 10.0, Look { alpha: alpha * end, scale: big, lit: 0.0 })
+            a.brush.light(x, y - 10.0, 60.0 * big, 0xc8d8ff, 0.9 * alpha * end)
+            a.brush.ring(x, y - 8.0, s.size + 16.0 - std.f64.rem_euclid(a.now / 26.0 + own.to_f64() * 7.0, 14.0), 1.0, 9.0, 0xc8d8ff, 0.35 * alpha * end, a.now / 900.0)
+        }
+        .Note => {
+            a.brush.put(.Note, own, x, y - 8.0 + std.f64.sin(a.now / 90.0 + own.to_f64()) * 3.0, Look { alpha, scale: std.f64.clamp(std.f64.round(s.size / 3.0) / 2.0, 1.0, 2.5), lit: 0.0 })
+            if own % 2 == 0 { a.brush.light(x, y - 8.0, 24.0, 0x80e8ff, 0.6 * alpha) }
+        }
+        .Flame => {
+            a.brush.put(.Flame, a.beat(60.0, own), x, y + 1.0, Look { turn: s.turn + std.f64.PI / 2.0 + std.f64.PI, alpha, scale: std.f64.clamp(s.size / 7.0, 1.0, 2.5), lit: 0.0 })
+            a.brush.light(x, y - 4.0, 34.0, 0xff9a4a, 0.75 * alpha)
+        }
+        _ => {}
+    }
+}
+
+/// Those that stand: they take their turn among everything else with feet.
+pub fn stands(f: game.Form) -> bool { f is .Piano | .Teeth | .Candle | .Hands }
+pub fn App.odd_stander(mut a: App, s: wire.SeenShot, x: f64, y: f64) {
+    let own = s.id.to_u64()
+    let alpha = if a.playing && s.by != a.own.slot { 0.6 } else { 1.0 }
+    let end = std.f64.min((1.0 - s.age) * 5.0, 1.0)
+    match s.form {
+        .Piano => {
+            // First its shadow, then all of it.
+            let near = s.age * s.age
+            a.brush.ring(x, y, s.size * (1.6 - 0.6 * s.age), 1.0, 5.0, 0xff5a5a, 0.5 * s.age * alpha, a.now / 500.0)
+            a.brush.put(.Shadow, 3, x, y, Look { alpha: 0.2 + 0.5 * near, lit: 0.0, scale: 0.6 + 0.9 * near })
+            a.brush.put(.Piano, 0, x, y - 210.0 * (1.0 - near), Look { turn: std.f64.sin(s.age * 9.0 + own.to_f64()) * 0.25 * (1.0 - near), alpha, scale: std.f64.clamp(s.size / 26.0, 1.0, 2.0) })
+        }
+        .Teeth => {
+            a.shadow(x, y, 5.0)
+            a.brush.put(.Teeth, a.beat(75.0, own), x, y - std.f64.abs(std.f64.sin(a.now / 60.0 + own.to_f64())) * 3.0, Look { alpha: alpha * end, flip: std.f64.cos(s.turn) < 0.0, scale: std.f64.clamp(s.size / 9.0, 1.0, 2.5) })
+        }
+        .Candle => {
+            a.shadow(x, y, 6.0)
+            a.brush.put(.Candelabra, a.beat(110.0, own), x, y, Look { alpha: alpha * end })
+            a.brush.light(x, y - 22.0, 96.0, 0xffb050, 0.9 * alpha * end * a.flicker(s.id.to_i64()))
+        }
+        .Hands => {
+            // As many as there is room for, each a little out of step.
+            let n = std.num.clamp((s.size / 9.0).to_i64(), 1, 5)
+            for j in 0..n {
+                let way = std.f64.TAU * j.to_f64() / n.to_f64() + own.to_f64()
+                let out = if n == 1 { 0.0 } else { s.size * 0.55 }
+                let pose: u64 = if s.age < 0.12 || s.age > 0.92 { 0 } else { 1 + a.beat(140.0, own + j.to_u64()) % 2 }
+                a.brush.put(.Hands, pose, x + std.f64.cos(way) * out, y + std.f64.sin(way) * out * 0.6 + 3.0, Look { alpha, flip: j % 2 == 1 })
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- what happens ----
+
+/// Something heavy has come down.
+pub fn App.on_crash(mut a: App, e: game.Event) needs { Page } {
+    a.smoke(5, e.x, e.y, e.a * 0.7, 0x8a7360)
+    a.show(Show { what: .Wave, x: e.x, y: e.y, a: e.a * 1.2, life: 0.3, tint: 0xd8c8b0 })
+    if e.b == 1.0 {
+        a.burst(.Splinter, 6, e.x, e.y, 6.0, 110.0, 0x9c7a5c, 1.0)
+        a.quake(e.x, e.y, 1.0, 1.5)
+        a.hear_at("thud", e.x, e.y, 0.5, a.dice.between(0.9, 1.1))
+        return
+    }
+    a.show(Show { what: .Wreck, x: e.x, y: e.y, life: 1.6, size: std.f64.clamp(e.a / 26.0, 1.0, 2.0) })
+    for _ in 0..5 {
+        let way = a.dice.between(0.0, std.f64.TAU)
+        let n = a.dice.below(2)
+        a.bit(Bit { art: .Note, n, x: e.x, y: e.y, z: 14.0, vx: std.f64.cos(way) * 60.0, vy: std.f64.sin(way) * 40.0, vz: a.dice.between(70.0, 150.0), life: 0.8, lit: 0.0, fall: 150.0 })
+    }
+    a.burst(.Splinter, 6, e.x, e.y, 8.0, 120.0, 0x4f4159, 1.0)
+    a.quake(e.x, e.y, 2.2, 3.0)
+    a.hear_at("piano", e.x, e.y, 0.6, a.dice.between(0.85, 1.15))
+}
+
+/// A link of a chain goes off: its little picture jumps up, in the green of the spiral.
+pub fn App.on_weld(mut a: App, e: game.Event) {
+    let own = a.playing && e.b.to_u64() == a.own.slot
+    let there = a.shows.count { s => s.what is .Link }
+    if there >= if own { 16 } else { 6 } { return }
+    a.show(Show { what: .Link, x: e.x + a.dice.between(-6.0, 6.0), y: e.y - 14.0, life: 0.5, seed: e.a.to_i64(), size: if own { 1.0 } else { 0.5 } })
+}
+
+pub fn App.draw_link(mut a: App, s: Show) {
+    let t = s.age / s.life
+    let y = s.y - 16.0 * (1.0 - (1.0 - t) * (1.0 - t))
+    let alpha = s.size * if t > 0.6 { (1.0 - t) * 2.5 } else { 1.0 }
+    a.brush.ring(s.x, y, 9.0 + t * 6.0, 2.0, 5.0, 0xaaff5a, alpha * 0.9, t * 5.0)
+    a.brush.put(.Icon, s.seed.to_u64(), s.x - 6.0, y - 6.0, Look { alpha, lit: 0.0, scale: 0.5 })
+    a.brush.light(s.x, y, 30.0, 0xa0ff60, 0.6 * alpha)
+}

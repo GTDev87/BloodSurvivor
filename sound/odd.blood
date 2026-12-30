@@ -1,0 +1,223 @@
+/// The sounds of the odd weapons, of the safe house and of the orders. Tuned to D like all the others.
+namespace bloodshot.survivor
+
+pub fn odd_names() -> Vec<str> { ["honk", "piano", "fall", "thud", "coffin", "drill", "bats", "teeth", "organ", "blunder", "door", "fuse", "order", "clock"] }
+
+/// LUFS of the loudest 400 ms.
+pub fn odd_loudness(name: str) -> f32 {
+    match name {
+        "fall" => -32.0
+        "bats" => -31.0
+        "teeth" => -30.0
+        "drill" => -29.0
+        "honk" => -26.0
+        "coffin" => -28.0
+        "organ" => -27.0
+        "thud" => -25.0
+        "blunder" => -24.0
+        "piano" => -23.0
+        "clock" => -22.0
+        "order" => -20.0
+        "door" => -19.0
+        _ => -17.0
+    }
+}
+
+pub fn play_odd(name: str) -> audio.Buffer {
+    match name {
+        "honk" => honk()
+        "piano" => piano()
+        "fall" => fall()
+        "thud" => thud()
+        "coffin" => coffin()
+        "drill" => drill()
+        "bats" => bats()
+        "teeth" => teeth()
+        "organ" => organ()
+        "blunder" => blunder()
+        "door" => door()
+        "fuse" => fuse()
+        "order" => order()
+        _ => clock()
+    }
+}
+
+/// A goose that has made up its mind: two reeds that hate each other, through a narrow throat.
+priv fn honk() -> audio.Buffer {
+    let d = Desk.shot(0.34)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let r1 = audio.CytomicSvf.new(980.0, 4.0)
+    let r2 = audio.CytomicSvf.new(2050.0, 5.0)
+    let dice: u64 = 0x6005E
+    let long = ms(230.0)
+    for i in 0..long {
+        let u = i.to_f32() / long.to_f32()
+        // Up over the break, and down again.
+        let bend = if u < 0.18 { 300.0 + 170.0 * u / 0.18 } else { 470.0 - 90.0 * (u - 0.18) }
+        let x = saw(mut a, bend / RATE) + 0.7 * saw(mut b, bend * 1.012 / RATE) + audio.rng_bipolar(mut dice) * 0.12
+        let e = audio.clamp_f32(u * 30.0, 0.0, 1.0) * audio.clamp_f32((1.0 - u) * 6.0, 0.0, 1.0)
+        let y = (r1.step(.BandPass, x) * 0.6 + r2.step(.BandPass, x) * 0.45) * e * 0.3
+        d.add(i, y, y, 0.3, 0.0)
+    }
+    d.mix(NEAR)
+}
+
+/// All its strings at once, and then the wood.
+priv fn piano() -> audio.Buffer {
+    let d = Desk.shot(1.5)
+    let out = Place { hall: 0.3 }
+    let dice: u64 = 0x91A40
+    d.thump(0, Thump { from: 170.0, to: 41.0, fall: 0.03, decay: 0.12, drive: 1.2, gain: 0.5, place: out })
+    d.gust(0, Gust { from: 3600.0, to: 500.0, q: 0.6, attack: 0.001, decay: 0.05, drive: 0.8, gain: 0.7, seed: 301, place: out })
+    strike(mut d, 0, audio.sfx.ModalMaterial.Wood, 150.0, 190.0, 0.4, 0.7, 0.3)
+    strike(mut d, ms(60.0), audio.sfx.ModalMaterial.Wood, 260.0, 120.0, 0.5, 0.45, 0.3)
+    let notes = [38.0f32, 45.0, 50.0, 53.0, 56.0, 62.0, 63.0, 69.0, 74.0, 80.0]
+    for k in 0..10 {
+        let at = ms(26.0 * audio.rng_u01(mut dice))
+        let string = audio.PluckVoice.new()
+        string.trigger(hz(notes[k]), 0.8, 0.0, 0.8, 0.5, 0.6, 0.0, 11 + k)
+        for i in 0..ms(1100.0) {
+            let (l, r) = string.step()
+            d.add(at + i, l, r, 0.11, 0.0)
+        }
+    }
+    for k in 0..5 {
+        let at = ms(180.0 + 420.0 * audio.rng_u01(mut dice))
+        strike(mut d, at, audio.sfx.ModalMaterial.Wood, 380.0 + 500.0 * audio.rng_u01(mut dice).to_f64(), 60.0, 0.6, 0.22, 0.3)
+    }
+    d.mix(YARD)
+}
+
+/// What hangs in the air before that.
+priv fn fall() -> audio.Buffer {
+    let d = Desk.shot(0.75)
+    d.reed(0, ms(640.0), 74.0, 0.8, Reed { env: Env { attack: 0.05, decay: 0.3, sustain: 0.8, release: 0.06 }, width: 0.5, cut: 2200.0, bend: 19.0, slide: 0.62, vibrato: 22.0, wait: 0.0, gain: 0.14 })
+    d.mix(NEAR)
+}
+
+/// Something heavy and hollow.
+priv fn thud() -> audio.Buffer {
+    let d = Desk.shot(0.45)
+    d.thump(0, Thump { from: 160.0, to: 55.0, fall: 0.022, decay: 0.07, drive: 0.9, gain: 0.5 })
+    strike(mut d, 0, audio.sfx.ModalMaterial.Wood, 190.0, 170.0, 0.4, 0.8, 0.3)
+    strike(mut d, ms(46.0), audio.sfx.ModalMaterial.Wood, 310.0, 90.0, 0.5, 0.4, 0.3)
+    d.gust(0, Gust { from: 1200.0, to: 300.0, q: 0.7, decay: 0.03, gain: 0.5, seed: 311 })
+    d.mix(NEAR)
+}
+
+/// A coffin on small wheels sets off.
+priv fn coffin() -> audio.Buffer {
+    let d = Desk.shot(0.62)
+    let dice: u64 = 0xC0FF1
+    d.gust(0, Gust { from: 260.0, to: 520.0, q: 0.8, attack: 0.05, hold: 0.22, decay: 0.12, flutter: 0.7, gain: 0.8, seed: 321 })
+    for k in 0..9 { strike(mut d, ms(58.0 * k.to_f32() + 14.0 * audio.rng_u01(mut dice)), audio.sfx.ModalMaterial.Wood, 240.0 + 120.0 * audio.rng_u01(mut dice).to_f64(), 45.0, 0.5, 0.35, 0.2) }
+    d.mix(NEAR)
+}
+
+/// It turns, and it does not stop.
+priv fn drill() -> audio.Buffer {
+    let d = Desk.shot(0.56)
+    let env = Env { attack: 0.02, decay: 0.1, sustain: 0.9, release: 0.06 }
+    d.reed(0, ms(430.0), 50.0, 1.0, Reed { env, width: 0.12, sway: 0.4, cut: 2600.0, bite: 1.6, cents: 26.0, bend: -14.0, slide: 0.16, gain: 0.14 })
+    d.reed(0, ms(430.0), 57.0, 0.7, Reed { env, width: 0.3, sway: 0.4, cut: 2200.0, bite: 1.0, cents: 30.0, bend: -14.0, slide: 0.16, gain: 0.10 })
+    d.gust(0, Gust { from: 900.0, to: 3200.0, q: 1.6, attack: 0.08, hold: 0.25, decay: 0.06, flutter: 0.9, grain: 3000.0, grain_to: 6000.0, gain: 0.22, seed: 331 })
+    d.mix(NEAR)
+}
+
+/// A handful of leather wings and small complaints.
+priv fn bats() -> audio.Buffer {
+    let d = Desk.shot(0.38)
+    let dice: u64 = 0xBA75
+    for k in 0..7 {
+        let at = ms(32.0 * k.to_f32() + 12.0 * audio.rng_u01(mut dice))
+        d.gust(at, Gust { from: 900.0, to: 380.0, q: 0.9, attack: 0.002, decay: 0.012, gain: 0.4, seed: 341 + k })
+        if (k & 1) == 0 { d.reed(at, ms(18.0), 105.0 + 5.0 * audio.rng_u01(mut dice), 0.6, Reed { bend: -5.0, slide: 0.02, ..blip(7000.0, 0.25, 0.016, 0.06) }) }
+    }
+    d.mix(NEAR)
+}
+
+/// Wound up, and off they go.
+priv fn teeth() -> audio.Buffer {
+    let d = Desk.shot(0.5)
+    for k in 0..4 { d.ring(ms(17.0) * k, 2600.0 + 260.0 * k.to_f32(), 0.03, 0.05, GLASS, Place {}) }
+    for k in 0..6 {
+        let at = ms(90.0 + 56.0 * k.to_f32())
+        strike(mut d, at, audio.sfx.ModalMaterial.Wood, if (k & 1) == 0 { 1180.0 } else { 930.0 }, 32.0, 0.7, 0.8, 0.15)
+    }
+    d.mix(NEAR)
+}
+
+/// One chord out of the crypt.
+priv fn organ() -> audio.Buffer {
+    let d = Desk.shot(0.95)
+    let out = Place { hall: 0.4 }
+    let env = Env { attack: 0.012, decay: 0.2, sustain: 0.8, release: 0.16 }
+    for n in [38.0f32, 50.0, 57.0, 62.0, 65.0, 69.0, 74.0] { d.reed(0, ms(420.0), n, 0.8, Reed { env, width: 0.5, cut: 2600.0, cents: 7.0, gain: 0.075, place: out }) }
+    for n in [74.0f32, 81.0, 86.0] { d.reed(ms(6.0), ms(400.0), n, 0.5, Reed { env, width: 0.25, cut: 4200.0, cents: 5.0, gain: 0.045, place: out }) }
+    d.gust(0, Gust { from: 2200.0, to: 1500.0, q: 0.7, attack: 0.004, decay: 0.02, gain: 0.16, seed: 351, place: out })
+    d.mix(YARD)
+}
+
+/// Nails, bones and too much powder.
+priv fn blunder() -> audio.Buffer {
+    let d = Desk.shot(0.8)
+    let out = Place { hall: 0.3 }
+    let dice: u64 = 0xB1D5
+    d.gust(0, Gust { from: 5200.0, to: 420.0, q: 0.5, attack: 0.0006, hold: 0.008, decay: 0.07, drive: 1.8, gain: 0.95, seed: 361, place: out })
+    d.thump(0, Thump { from: 230.0, to: 48.0, fall: 0.028, decay: 0.09, drive: 1.4, gain: 0.5, place: out })
+    d.gust(ms(8.0), Gust { from: 2600.0, to: 300.0, q: 0.6, hold: 0.01, decay: 0.12, grain: 6000.0, grain_to: 600.0, gain: 0.45, seed: 362, place: out })
+    for k in 0..7 { strike(mut d, ms(20.0 + 150.0 * audio.rng_u01(mut dice)), audio.sfx.ModalMaterial.Wood, 700.0 + 900.0 * audio.rng_u01(mut dice).to_f64(), 35.0, 0.6, 0.2, 0.3) }
+    d.mix(YARD)
+}
+
+/// A door that has been waiting, a bell over it, and it is warm inside.
+priv fn door() -> audio.Buffer {
+    let d = Desk.shot(1.7)
+    let out = Place { hall: 0.35 }
+    strike(mut d, 0, audio.sfx.ModalMaterial.Wood, 170.0, 150.0, 0.35, 0.5, 0.3)
+    let env = Env { attack: 0.03, decay: 0.2, sustain: 0.55, release: 0.45 }
+    for n in [50.0f32, 57.0, 62.0, 66.0] { d.reed(ms(120.0), ms(560.0), n, 0.7, Reed { env, width: 0.5, sway: 0.1, cut: 1300.0, cents: 8.0, gain: 0.10, place: out }) }
+    let notes = [78.0f32, 74.0, 81.0, 86.0]
+    for k in 0..4 { d.ring(ms(40.0 + 120.0 * k.to_f32()), hz(notes[k]), 1.1, 0.13, TINE, out) }
+    d.mix(YARD)
+}
+
+/// Two things are hammered into one, and something in the heavens takes note.
+priv fn fuse() -> audio.Buffer {
+    let d = Desk.shot(1.9)
+    let out = Place { hall: 0.3 }
+    d.ring(0, 1174.0, 0.5, 0.30, [Partial { ratio: 1.0, amp: 0.8, ring: 1.0 }, Partial { ratio: 2.76, amp: 0.6, ring: 0.6 }, Partial { ratio: 5.4, amp: 0.4, ring: 0.3 }], out)
+    d.thump(0, Thump { from: 260.0, to: 73.0, fall: 0.02, decay: 0.07, drive: 1.0, gain: 0.45 })
+    d.ring(ms(170.0), 1318.0, 0.5, 0.28, [Partial { ratio: 1.0, amp: 0.8, ring: 1.0 }, Partial { ratio: 2.76, amp: 0.6, ring: 0.6 }], out)
+    d.gust(ms(180.0), Gust { from: 400.0, to: 5200.0, q: 1.2, attack: 0.30, hold: 0.0, decay: 0.05, gain: 0.28, seed: 371, place: out })
+    let ladder = [50.0f32, 54.0, 57.0, 62.0, 66.0, 69.0, 74.0, 78.0]
+    for k in 0..8 { d.reed(ms(200.0 + 38.0 * k.to_f32()), ms(60.0), ladder[k], 0.7, Reed { place: out, ..blip(3600.0, 0.25, 0.06, 0.14) }) }
+    let env = Env { attack: 0.006, decay: 0.3, sustain: 0.6, release: 0.35 }
+    for n in [38.0f32, 50.0, 57.0, 62.0, 66.0, 69.0, 74.0] { d.reed(ms(510.0), ms(520.0), n, 0.9, Reed { env, width: 0.3, sway: 0.15, cut: 3600.0, bite: 0.8, cents: 9.0, gain: 0.085, place: out }) }
+    d.ring(ms(510.0), hz(74.0), 1.4, 0.12, BELL, out)
+    d.thump(ms(510.0), Thump { from: 150.0, to: 36.7, fall: 0.05, decay: 0.2, drive: 1.2, gain: 0.4 })
+    d.mix(YARD)
+}
+
+/// A horn, short: everybody turns their head.
+priv fn order() -> audio.Buffer {
+    let d = Desk.shot(0.8)
+    let out = Place { hall: 0.35 }
+    let horn = Reed { env: Env { attack: 0.012, decay: 0.12, sustain: 0.75, release: 0.09 }, width: 0.35, sway: 0.05, cut: 2600.0, bite: 0.9, cents: 8.0, vibrato: 10.0, wait: 0.1, under: 0.3, gain: 0.2, place: out }
+    d.reed(0, ms(90.0), 62.0, 0.9, horn)
+    d.reed(ms(110.0), ms(300.0), 69.0, 1.0, horn)
+    d.reed(ms(110.0), ms(300.0), 62.0, 0.6, horn)
+    d.mix(YARD)
+}
+
+/// Tick, tock, and nothing.
+priv fn clock() -> audio.Buffer {
+    let d = Desk.shot(1.0)
+    let out = Place { hall: 0.3 }
+    strike(mut d, 0, audio.sfx.ModalMaterial.Wood, 1500.0, 30.0, 0.7, 0.8, 0.3)
+    strike(mut d, ms(150.0), audio.sfx.ModalMaterial.Wood, 1120.0, 34.0, 0.7, 0.8, 0.3)
+    d.gust(ms(280.0), Gust { from: 5200.0, to: 300.0, q: 1.1, attack: 0.02, hold: 0.02, decay: 0.16, gain: 0.4, seed: 381, place: out })
+    d.ring(ms(290.0), hz(50.0), 1.1, 0.16, BELL, out)
+    d.mix(YARD)
+}

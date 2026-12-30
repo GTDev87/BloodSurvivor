@@ -49,7 +49,7 @@ priv fn loudness(name: str) -> f32 {
     }
 }
 
-pub fn effect(name: str) -> audio.Buffer { finish(play_effect(name), loudness(name)) }
+pub fn effect(name: str) -> audio.Buffer { if (odd_names().any { n => n == name }) { finish(play_odd(name), odd_loudness(name)) } else { finish(play_effect(name), loudness(name)) } }
 
 priv fn play_effect(name: str) -> audio.Buffer {
     match name {
@@ -89,18 +89,18 @@ priv fn play_effect(name: str) -> audio.Buffer {
 }
 
 /// A small dead room, and the open graveyard.
-priv const NEAR: Space = Space { seconds: 0.5, before_ms: 4.0, damp: 0.6, size: 0.7, wet: 0.35 }
-priv const YARD: Space = Space { seconds: 1.6, before_ms: 14.0, damp: 0.5, size: 1.1, wet: 0.45 }
+pub const NEAR: Space = Space { seconds: 0.5, before_ms: 4.0, damp: 0.6, size: 0.7, wet: 0.35 }
+pub const YARD: Space = Space { seconds: 1.6, before_ms: 14.0, damp: 0.5, size: 1.1, wet: 0.45 }
 
-priv fn ms(x: f32) -> u64 { frames(x * 0.001) }
-priv fn hz(m: f32) -> f32 { audio.midi_to_hz(m) }
+pub fn ms(x: f32) -> u64 { frames(x * 0.001) }
+pub fn hz(m: f32) -> f32 { audio.midi_to_hz(m) }
 
 /// A chip note for effects: plucked, soft on top.
-priv fn blip(cut: f32, width: f32, decay: f32, gain: f32) -> Reed {
+pub fn blip(cut: f32, width: f32, decay: f32, gain: f32) -> Reed {
     Reed { env: Env { attack: 0.0012, decay, sustain: 0.0, release: 0.012 }, width, cut, cents: 4.0, gain }
 }
 
-priv fn strike(mut d: Desk, at: u64, what: audio.sfx.ModalMaterial, pitch: f64, long_ms: f64, bright: f64, gain: f32, hall: f32) {
+pub fn strike(mut d: Desk, at: u64, what: audio.sfx.ModalMaterial, pitch: f64, long_ms: f64, bright: f64, gain: f32, hall: f32) {
     let t = audio.sfx.Track.new(audio.ms_to_ns(long_ms + 4.0), audio.SR)
     t.rng = 0x9E37_79B9u64 + at * 77 + 1
     t.strike(0, what, pitch, long_ms, bright, 0.0, 1.0)

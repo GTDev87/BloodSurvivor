@@ -10,10 +10,11 @@ What sets it apart: **nothing you take stands alone.** Weapons and gifts compoun
 2. **Reactions.** Marks on a foe meet: burn on chill bursts into steam, burn on venom explodes, a heavy blow shatters ice.
 3. **Bonds.** Twenty-five pairs awaken by themselves when both halves are at level 3, and change what a weapon *does*. Those that are awake stay in sight below the weapons and gifts, and a card that leads towards one says what it would do.
 4. **Awakening.** At level 10, the last, a weapon turns into its final form.
+5. **Fusing.** Any two things can be made into one in a safe house, and what comes of it with a third, without end. See below.
 
 Hits caused by other hits are weaker and pass less on (`proc`), so chains are long but end.
 
-Six weapons and six gifts fit into a run, ten levels each. When all are full, a level heals instead.
+Six weapons and six gifts fit into a run, ten levels each, and a chain of fused things takes the place of one. When all are full, a level heals instead.
 
 ## Weapons (order of `game.Weapon` and of the icons)
 
@@ -31,10 +32,46 @@ Six weapons and six gifts fit into a run, ten levels each. When all are full, a 
 | Bell | Grave Bell | a ring of sound pushes the dead back | echo: attacks repeat |
 | Miasma | Miasma Censer | poison cloud around you | venom |
 | Graves | Restless Graves | graves that burst under the dead | blasts: the slain explode |
+| Drill | Grave Drill | a drill that bores slowly through all in line | armour counts for less |
+| Coffin | Runaway Coffin | a coffin that bowls the dead over | force and armour |
+| Bats | Bag of Bats | bats that bite whoever they find | leech |
+| Piano | Falling Piano | a grand piano on somebody's head | worse critical hits, larger blasts |
+| Teeth | Wind-Up Teeth | teeth that run about and chew on ankles | critical hits and bleeding |
+| Goose | Angry Goose | a goose that guards you and charges | haste |
+| Bread | Garlic Bread | flies out and comes back | life and healing |
+| Candle | Haunted Candelabra | stands where you leave it and throws flames | duration and burn |
+| Moon | Pocket Moon | circles you and pulls the dead in | size and reach |
+| Hands | Helping Hands | hands that hold on to the dead | to hold a foe |
+| Organ | Church Organ | notes that bounce from foe to foe | echo and bounces |
+| Blunder | Blunderbone | a shotgun for bones | hits split, force |
+
+The second dozen are the odd ones (`game/odd.blood`). They are meant to be silly to look at and in earnest to play: each has its ten steps and its last form like the others.
 
 ## Gifts (order of `game.Gift`, icons follow the weapons)
 
-Might (Black Blood: damage), Frenzy (haste), Twins (Twin Souls: more of everything), Swell (size), Splinter (hits split), Ricochet (bounces), Volatile (Volatile Blood: the slain explode), Thirst (heals from damage), Cruelty (critical), Eye (Hunter's Eye: homing and speed), Heart (Iron Heart: life, armour), Stride (Swift Boots), Lodestone (reach and learning), Catalyst (marks stronger, reactions greater)
+Might (Black Blood: damage), Frenzy (haste), Twins (Twin Souls: more of everything), Swell (size), Splinter (hits split), Ricochet (bounces), Volatile (Volatile Blood: the slain explode), Thirst (heals from damage), Cruelty (critical), Eye (Hunter's Eye: homing and speed), Heart (Iron Heart: life, armour), Stride (Swift Boots), Lodestone (reach and learning), Catalyst (marks stronger, reactions greater), Thorns (Bone Thorns: whoever touches you is hurt), Spite (harder the less life you have), Rage (Red Mist: harder the more of them there are), Luck (Rabbit's Foot: finds and all chances), Kin (Blood Kin: hunters close by have a share of all your lessons), Screw (Loose Screw: a hit sets off a weapon, any weapon), Spiral (Spiral Power: harder with every level risen), Grip (Iron Grip: hits hold), Clock (Stopped Clock: every ten seconds time stands still for the dead), Nine (Nine Lives: the last blow is not the last)
+
+## Fusing
+
+There are 48 things, so 1128 pairs, and chains of any length. No list says what comes of them; four rules do (`game/fuse.blood`):
+
+1. **Everything goes on doing what it did.** Whoever fuses loses nothing.
+2. **Where one hits, the next goes off.** A weapon goes off right there with a bit less than half its strength (`LINK`), and what it hits sets off the one behind it. A gift does what it stands for: Volatile explodes, Twins lets the hit happen again, Clock stops them, every ninth hit counts for nine. A chain of gifts alone hangs on every weapon there is.
+3. **Every link makes all of it stronger and larger**, 3% and 6%.
+4. **A chain takes one place.** What is freed takes something new, which can be fused as well.
+
+Two things keep it from running away: a link needs its rest before it goes off again, and what goes off by itself is weaker. The name is worked out as well: a "Piano-Dropping Goose" is still short, from eight links on it is "Heaven-Piercing", and from ten on "Super Galaxy". The bench has up to three ideas, other ones in every house, for whoever does not know where to begin; the key 1, 2 or 3 is enough. A chain can be taken apart again as far as there is room.
+
+## Safe houses
+
+Six times a night at most (`HOURS` in `game/house.blood`), between the bosses, a lamp is lit near every group of hunters. In its light nothing dead can enter, nobody is hurt and nobody hits; an arrow says where it is.
+
+- **It waits** 45 seconds for the first step inside, and from then on it lasts **thirty seconds**. Whoever is alone, or all inside together, stops the night with it. No boss comes while one is open.
+- **The bench.** Up to three times in one house two things can be fused. Then it is too hot.
+- **The table.** Whatever one has, single or fused, can be laid down, and anybody in the house can take it. Levels add up, and what goes beyond the tenth is strength for good. What nobody wanted goes back to its owner when the lamp goes out. Nobody can give away their last weapon.
+- **It is a rest:** wounds close, and when it is over the dead are thrown back and one has two and a half seconds.
+
+Bots alone in the night, 48 nights each: with nothing fused they won 42% (before there were houses it was 41%), with one pair in every house 65%, with whatever they could 85%. Four of them won all of 16 nights, as they always did.
 
 ## Bonds (order of `game.Bond` and of the seals)
 
@@ -99,6 +136,8 @@ All who have the page open are in the same graveyard on the same night. There ar
 - **Late?** Whoever comes in the middle of a night gets levels to choose at once, or lets fate choose.
 - **Choosing.** The night goes on while you choose. For four seconds, which a bar above the cards counts down, nothing can harm you and the dead do not come for you: they turn to somebody else close by or stray about. It ends with the four seconds or with the last card, whichever comes first. Several cards in a row share the same four seconds, so nobody can hide behind saved levels; the next level begins new ones. For latecomers they begin with the first weapon. If everyone in the world is choosing or has paused, the world waits: alone it plays like a single-player game.
 - **Fallen.** Stand beside a fallen friend for three seconds and they rise; after twenty seconds they rise by themselves beside someone who still stands. The night is lost only when all have fallen.
+- **Calling out.** With others near there are five buttons, or Q E R F and T (`game/squad.blood`). *To me*: a banner, and who stands by it strikes faster and is hurt less. *That one*: the strongest foe about is hurt more by everybody. *Run*: all are faster for three seconds and a half. *Help*: whoever comes first heals both. Ten seconds of breath between two of them. Those far away see an arrow.
+- **The tower.** T climbs on the shoulders of the nearest one, or on top of whoever is there already. The lowest walks, all shoot, and every further hunter makes all of them 12% stronger, up to eight. When one falls, those above stand on the ground again.
 - **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the next night begins, for all, at level one.
 
 ## What nobody expects
@@ -114,7 +153,7 @@ Everything in this game teaches one thing: the dead come for you, and you walk a
 
 ## Achievements
 
-162 of them in nine chapters: the night, the dead, bosses, weapons, abilities, bonds, finds, together, secrets. The book opens from the title, the pause and the end of a night; left and right turn its leaves. What comes during a night is announced at the lower left, one after the other, each with the sound `feat`, and listed again at the end. What comes while the book or the end is open is only heard, once for all.
+199 of them in ten chapters: the night, the dead, bosses, weapons, abilities, bonds, fusions, finds, together, secrets. The book opens from the title, the pause and the end of a night; left and right turn its leaves. What comes during a night is announced at the lower left, one after the other, each with the sound `feat`, and listed again at the end. What comes while the book or the end is open is only heard, once for all.
 
 - **What they ask for** stands in one list (`game/feats.blood`): so much in all nights together, so much in one night, something at its last level, a bond awake. What the book says is worked out from that, so it cannot promise anything else. The numbers were measured with bots: a won night has about 12 000 slain, 60 levels, 3 bonds and 14 coffins.
 - **Who waits further into the night** is hinted at. Until one has seen a boss, the book shows its outline before a red moon and says when something comes, not what, with the time held out so far as the way there (`Goal.omen`, `Feat.road`). After that it counts how much of its life was gone at best, and the end of a lost night says how close one was.

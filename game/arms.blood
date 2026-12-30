@@ -6,7 +6,7 @@ priv const HALF: f64 = std.f64.HALF_PI
 /// Damage of one hit. What cannot fly through, bounce or turn gets strength for it instead.
 pub fn World.power(mut w: World, i: u64, k: Weapon) -> f64 {
     let t = w.heroes[i].traits
-    let harm = w.heroes[i].arms[k.tag()].spec.damage * t.might * w.dice.between(0.92, 1.08)
+    let harm = w.heroes[i].arms[k.tag()].spec.damage * t.might * w.heroes[i].fury * w.heroes[i].arms[k.tag()].boost * w.dice.between(0.92, 1.08)
     if k.flies() { harm } else { harm * (1.0 + 0.08 * t.pierce.to_f64() + 0.06 * t.bounce.to_f64() + 0.05 * t.homing) }
 }
 /// Size works on all distances a little, on rings and clouds in full (there it is multiplied by itself).
@@ -16,7 +16,9 @@ pub fn World.attack(mut w: World, i: u64) {
     let hurry = w.heroes[i].traits.haste * if w.heroes[i].quick > 0.0 { 1.5 } else { 1.0 }
     for k in Weapon.values() {
         let a = k.tag()
-        if w.heroes[i].build.weapons[a] == 0 || k is .Skulls | .Ravens | .Miasma { continue }
+        if w.heroes[i].build.weapons[a] == 0 { continue }
+        w.heroes[i].arms[a].link = std.f64.max(w.heroes[i].arms[a].link - STEP * hurry, 0.0)
+        if k.stays() { continue }
         if w.heroes[i].arms[a].again > 0.0 {
             w.heroes[i].arms[a].again -= STEP
             if w.heroes[i].arms[a].again <= 0.0 { let _ = w.fire(i, k) }
@@ -33,10 +35,12 @@ pub fn World.attack(mut w: World, i: u64) {
         let twice = k is .Storm && w.heroes[i].build.weapons[a] == MAX_LEVEL
         if twice || w.dice.chance(w.heroes[i].traits.echo) { w.heroes[i].arms[a].again = 0.2 }
     }
+    for g in 0..Gift.count() { w.heroes[i].pauses[g] = std.f64.max(w.heroes[i].pauses[g] - STEP * hurry, 0.0) }
 }
 
 /// One dagger, stake or splinter of ice.
-pub fn World.bolt(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, turn: f64, harm: f64) {
+pub fn World.bolt(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, turn: f64, harm: f64) { w.bolt_at(i, form, k, x, y, turn, harm, 0) }
+pub fn World.bolt_at(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, turn: f64, harm: f64, gen: u8) {
     let spec = w.heroes[i].arms[k.tag()].spec
     let t = w.heroes[i].traits
     let speed = spec.speed * t.speed
@@ -56,6 +60,7 @@ pub fn World.bolt(mut w: World, i: u64, form: Form, k: Weapon, x: f64, y: f64, t
         life: spec.reach / spec.speed * (1.0 + (t.lasting - 1.0) * 0.3)
         pierce: spec.pierce + t.pierce
         bounce: t.bounce
+        gen
     })
 }
 
@@ -202,7 +207,8 @@ pub fn World.fire(mut w: World, i: u64, k: Weapon) -> bool {
                 w.shoot(Shot { id: 0, form: .Grave, by: i, weapon: k, x: gx + w.dice.between(-6.0, 6.0), y: gy + w.dice.between(-6.0, 6.0), size: spec.size * t.size, harm, proc: spec.proc, life: spec.life * t.lasting, seat: if last { 2 } else { 0 } })
             }
         }
-        .Skulls | .Ravens | .Miasma => return false
+        .Skulls | .Ravens | .Miasma | .Goose | .Moon => return false
+        .Drill | .Coffin | .Bats | .Piano | .Teeth | .Bread | .Candle | .Hands | .Organ | .Blunder => return w.fire_odd(i, k)
     }
     true
 }
@@ -268,18 +274,19 @@ pub fn World.ring(mut w: World, i: u64, k: Weapon, x: f64, y: f64, r: f64, speed
     w.shoot(Shot { id: 0, form: .Ring, by: i, weapon: k, x, y, vx: speed, size: 0.0, reach: r, harm, proc, age, life: r / speed, gen })
 }
 
-/// Skulls, ravens and mist are always there: brings their number and strength in line with what the hero has learnt.
+/// Skulls, ravens, mist, geese and moons are always there: brings their number and strength in line with what the hero has learnt. Those
+/// that come and go where another weapon hits do not count.
 pub fn World.gather(mut w: World, i: u64) {
     let t = w.heroes[i].traits
-    for (k, form) in [(Weapon.Skulls, Form.Skull), (.Ravens, .Raven), (.Miasma, .Mist)] {
+    for (k, form) in [(Weapon.Skulls, Form.Skull), (.Ravens, .Raven), (.Miasma, .Mist), (.Goose, .Goose), (.Moon, .Moon)] {
         let level = w.heroes[i].build.weapons[k.tag()]
         let spec = w.heroes[i].arms[k.tag()].spec
         let want: i64 = if level == 0 { 0 } else if form is .Mist { 1 } else { spec.count + t.more }
         // Awakened, a second ring of skulls turns against the first.
-        if form is .Skull && level == MAX_LEVEL { want *= 2 }
+        if form is .Skull | .Goose && level == MAX_LEVEL { want *= 2 }
         let have: i64 = 0
         for s in 0..w.shots.len() {
-            if w.shots[s].by != i || w.shots[s].form != form || w.shots[s].gone { continue }
+            if w.shots[s].by != i || w.shots[s].form != form || w.shots[s].gone || w.shots[s].gen > 0 { continue }
             if have >= want { w.shots[s].gone = true }
             have += 1
         }

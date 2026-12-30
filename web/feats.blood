@@ -237,6 +237,12 @@ priv fn App.emblem_of(a: App, d: game.Deed) -> str {
         .Clean => a.icon_of(.Gift(.Stride))
         .Prone => a.cut(.Grave, 0, 2, 3)
         .Danced => a.icon_of(.Gift(.Stride))
+        .Fused => a.icon_of(.Gift(.Spiral))
+        .Chain => a.icon_of(.Weapon(.Drill))
+        .Sheltered => a.cut(.House, 0, 25, 48)
+        .Given => a.icon_of(.Gift(.Kin))
+        .Orders => a.icon(.Order, game.Order.Rally.tag())
+        .Tower => a.icon(.Order, game.Order.Climb.tag())
     }
 }
 /// The heads of the dead.

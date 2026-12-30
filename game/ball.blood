@@ -137,8 +137,8 @@ pub fn World.hold_ball(mut w: World) {
 }
 
 priv fn World.open_ball(mut w: World) {
-    // Not while one of the three is about, nor shortly before.
-    if (w.foes.any { f => f.boss }) || (w.bosses < 3 && w.clock + 28.0 > w.next_boss().hour()) { return }
+    // Not while one of the three is about, nor shortly before, nor while a house stands open.
+    if w.houses.len() > 0 || (w.foes.any { f => f.boss }) || (w.bosses < 3 && w.clock + 28.0 > w.next_boss().hour()) { return }
     let able: Vec<u64> = []
     for i in 0..w.heroes.len() { if w.heroes[i].standing() && w.heroes[i].armed() && !w.heroes[i].paused { able.push(i) } }
     if able.len() == 0 { return }
@@ -369,7 +369,7 @@ priv fn World.pop(mut w: World, k: u64, by: u64) {
     if f.guest { return }
     w.heroes[by].slain += 1
     w.count_slain(by, f)
-    w.spill(f)
+    w.spill(f, w.heroes[by].traits.luck)
 }
 
 priv fn World.last_note(mut w: World) {

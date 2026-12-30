@@ -3,7 +3,7 @@ namespace game
 
 /// The leaves of the book they stand in.
 @derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
-pub enum Chapter { Night, Dead, Bosses, Weapons, Gifts, Bonds, Finds, Together, Secrets }
+pub enum Chapter { Night, Dead, Bosses, Weapons, Gifts, Bonds, Fusions, Finds, Together, Secrets }
 
 @derive(Copy, Eq)
 pub enum Goal {
@@ -60,6 +60,7 @@ pub fn Chapter.title(c: Chapter) -> str {
         .Weapons => "Weapons"
         .Gifts => "Abilities"
         .Bonds => "Bonds"
+        .Fusions => "Fusions"
         .Finds => "Finds"
         .Together => "Together"
         .Secrets => "Secrets"
@@ -113,6 +114,10 @@ priv fn Chapter.list(c: Chapter) -> Vec<(Goal, str)> {
             more(mut all, [(Goal.Bonds(3), "Better Together"), (.Bonds(5), "Tangled Web"), (.Bonds(8), "Everything Is Connected"), (.AllBonds, "Matchmaker")])
             all
         }
+        .Fusions => [
+            (.Ever(.Fused, 1), "Some Assembly Required"), (.Ever(.Fused, 25), "Mad Science"), (.Ever(.Fused, 250), "It's Alive!")
+            (.Once(.Chain, 3), "Third Wheel"), (.Once(.Chain, 5), "This Cannot Be Healthy"), (.Once(.Chain, 8), "Kick Reason to the Kerb"), (.Once(.Chain, 12), "Pierce the Heavens")
+        ]
         .Finds => [
             (.Ever(.Coffins, 1), "It Was Open Anyway"), (.Once(.Coffins, 10), "Grave Robber"), (.Ever(.Coffins, 100), "Coffin Collector")
             (.Ever(.Hearts, 10), "Bottled Up"), (.Ever(.Hearts, 500), "Heart to Heart")
@@ -121,10 +126,14 @@ priv fn Chapter.list(c: Chapter) -> Vec<(Goal, str)> {
             (.Ever(.Steam, 100), "Hot and Cold"), (.Ever(.Steam, 10000), "Steam Engine")
             (.Ever(.Bursts, 100), "Do Not Inhale"), (.Ever(.Bursts, 10000), "Chain Smoker")
             (.Ever(.Shatters, 100), "Ice Breaker"), (.Ever(.Shatters, 10000), "Seven Years' Bad Luck")
+            (.Ever(.Sheltered, 1), "A Light in the Window"), (.Ever(.Sheltered, 50), "Regular Guest")
         ]
         .Together => [
             (.Company(1), "Not Alone"), (.Company(4), "Safety in Numbers"), (.Company(9), "A Lively Graveyard")
             (.Ever(.Raised, 1), "A Helping Hand"), (.Ever(.Raised, 10), "Good Neighbour"), (.Ever(.Raised, 50), "Nobody Stays Down")
+            (.Ever(.Given, 1), "Sharing Is Caring"), (.Ever(.Given, 25), "Santa Claws")
+            (.Ever(.Orders, 1), "Listen Up"), (.Ever(.Orders, 100), "Natural Leader")
+            (.Once(.Tower, 2), "On the Shoulders of Giants"), (.Once(.Tower, 4), "Four Hunters in a Trench Coat")
         ]
         // What they ask for stands nowhere until it is done: `riddle` has something to guess at instead.
         .Secrets => [
@@ -149,6 +158,18 @@ priv fn Weapon.mastery(w: Weapon) -> str {
         .Bell => "For Whom It Tolls"
         .Miasma => "Something in the Air"
         .Graves => "Ground Floor, Going Down"
+        .Drill => "Your Drill Is the Drill"
+        .Coffin => "Strike"
+        .Bats => "Blind Faith"
+        .Piano => "Forte"
+        .Teeth => "A Lot to Chew On"
+        .Goose => "Peace Was Never an Option"
+        .Bread => "Date Night Is Over"
+        .Candle => "Be Our Guest"
+        .Moon => "Tidal Lock"
+        .Hands => "Give Them a Hand"
+        .Organ => "Pulling Out All the Stops"
+        .Blunder => "Both Barrels"
     }
 }
 priv fn Gift.mastery(g: Gift) -> str {
@@ -167,6 +188,16 @@ priv fn Gift.mastery(g: Gift) -> str {
         .Stride => "These Boots Were Made"
         .Lodestone => "Magnetic North"
         .Catalyst => "Chemistry Teacher"
+        .Thorns => "Do Not Hug"
+        .Spite => "Out of Sheer Spite"
+        .Rage => "The More the Merrier"
+        .Luck => "Not Lucky for the Rabbit"
+        .Kin => "Runs in the Family"
+        .Screw => "A Few Screws Loose"
+        .Spiral => "Who Do You Think I Am"
+        .Grip => "Never Let Go"
+        .Clock => "Right Twice a Day"
+        .Nine => "Curiosity Survived"
     }
 }
 
@@ -223,7 +254,7 @@ pub fn Goal.does(g: Goal) -> str {
             .FacedDigger => Kind.Digger.faces(n)
             .FacedChoir => Kind.Choir.faces(n)
             .FacedCountess => Kind.Countess.faces(n)
-            .Still | .Far | .Haul => d.asks(n)
+            .Still | .Far | .Haul | .Chain | .Tower => d.asks(n)
             .Time => "Hold out for ${span(n)}."
             .Unhurt => "Go ${span(n)} without a wound."
             .Blow => "Deal ${grouped(n.to_i64())} damage with a single blow."
@@ -285,6 +316,12 @@ priv fn Deed.asks(d: Deed, n: u64) -> str {
         .Clean => "Bring ${some(n, "a boss", "bosses")} down without a wound since it came."
         .Prone => "Be there when ${some(n, "a boss falls", "bosses fall")}, lying on the ground yourself."
         .Danced => "Dance at least $ADMIRED of the $FIGURES figures with the dead."
+        .Fused => "Fuse ${some(n, "two things in a safe house", "times in safe houses")}."
+        .Chain => "Fuse $n things into a single one."
+        .Sheltered => "Step into ${some(n, "a safe house", "safe houses")}."
+        .Given => "Lay ${some(n, "something", "things")} on the table of a safe house that another hunter takes."
+        .Orders => "Call out ${some(n, "an order", "orders")} to the others."
+        .Tower => "Build a tower of $n hunters."
     }
 }
 priv fn Kind.faces(k: Kind, part: u64) -> str { if part <= 1 { "Be there when ${k.called()} comes." } else { "Bring ${k.called()} down to ${100 - part}% life." } }

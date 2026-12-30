@@ -5,12 +5,18 @@ namespace wire
 /// A little more than the view, so that things are known before they come in.
 priv const EDGE: f64 = 48.0
 priv const MOST: u64 = 900
+/// So far away a safe house and a call are still told, for the arrows at the edge of the view.
+priv const CALLING: f64 = 1100.0
+/// And no more links that go off than these in one picture: a long chain would fill it.
+priv const LINKS: u64 = 36
 
 pub fn u16_at(b: [u8], i: u64) -> u16 { b[i].to_u16() | b[i + 1].to_u16() << 8 }
 
 priv fn place(mut out: std.bytes.Bytes, v: f64) { out.push_u16_le((std.f64.clamp(v * 16.0, -32000.0, 32000.0)).to_i16().to_u16()) }
 priv fn part(mut out: std.bytes.Bytes, v: f64) { out.push_byte((std.f64.clamp(v, 0.0, 1.0) * 255.0).to_u8()) }
 priv fn angle(mut out: std.bytes.Bytes, v: f64) { out.push_byte((std.f64.rem_euclid(v, std.f64.TAU) / std.f64.TAU * 256.0).to_u32().to_u8()) }
+/// Whole pixels, for what lies far beyond the view.
+priv fn far(mut out: std.bytes.Bytes, v: f64) { out.push_u16_le(std.f64.clamp(std.f64.round(v), -32000.0, 32000.0).to_i16().to_u16()) }
 priv fn real(mut out: std.bytes.Bytes, v: f64) { out.push_u64_le(v.to_bits()) }
 priv fn count_at(mut out: std.bytes.Bytes) -> u64 {
     out.push_u16_le(0)
@@ -40,6 +46,9 @@ pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
     let ball = h.world.ball.since > 0 && std.f64.hypot(x - h.world.ball.x, y - h.world.ball.y) < game.FLOOR + 160.0
     h.visitors[v].told = mine
     out.push_byte((flag(hero is .Some(_), 0) | flag(news, 1) | flag(names, 2) | flag(h.world.asleep, 3) | flag(over, 4) | flag(h.visitors[v].again, 5) | flag(tally, 6) | flag(ball, 7)).to_u8())
+    let houses = h.world.houses.any { o => heard(o.x - x, o.y - y) }
+    let calls = h.world.calls.any { c => heard(c.x - x, c.y - y) }
+    out.push_byte((flag(houses, 0) | flag(calls, 1)).to_u8())
     out.push_u32_le(h.beats.to_u32())
     out.push_byte(h.world.phase.tag().to_u8())
     out.push_byte(if h.next < 0.0 { 255 } else { std.f64.ceil(h.next).to_u8() })
@@ -50,7 +59,7 @@ pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
     out.push_u32_le(x.to_i32().to_u32())
     out.push_u32_le(y.to_i32().to_u32())
     if hero is .Some(slot) {
-        tell_self(h.world.heroes[slot], slot, mut out)
+        tell_self(h.world, slot, mut out)
         if news { tell_build(h.world.heroes[slot], mut out) }
     }
     tell_heroes(h.world, h.faded, x, y, rx, ry, mut out)
@@ -62,7 +71,10 @@ pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
     if over { tell_deeds(h.world, hero, mut out) }
     if tally { if hero is .Some(slot) { tell_tally(h.world.heroes[slot], mut out) } }
     if ball { tell_ball(h.world, hero, x, y, mut out) }
+    if houses { tell_houses(h.world, hero, x, y, mut out) }
+    if calls { tell_calls(h.world, x, y, mut out) }
 }
+priv fn heard(x: f64, y: f64) -> bool { std.f64.hypot(x, y) < CALLING }
 
 /// A number that changes with everything `tell_build` tells.
 pub fn Hall.told(h: Hall, v: u64) -> u64 {
@@ -70,16 +82,18 @@ pub fn Hall.told(h: Hall, v: u64) -> u64 {
     let sum: u64 = 2 + slot * 1000003 + h.world.night.to_u64() * 7000003 + h.world.heroes[slot].offer_number.to_u64() * 131 + h.world.heroes[slot].offer.len() * 7
     for n in h.world.heroes[slot].build.weapons { sum = sum % 1000000007 * 31 + n.to_u64() }
     for n in h.world.heroes[slot].build.gifts { sum = sum % 1000000007 * 31 + n.to_u64() }
+    for n in h.world.heroes[slot].build.next { sum = sum % 1000000007 * 31 + n.to_u64() }
     sum + h.world.heroes[slot].build.surges.to_u64()
 }
 
-priv fn tell_self(h: game.Hero, slot: u64, mut out: std.bytes.Bytes) {
+priv fn tell_self(w: game.World, slot: u64, mut out: std.bytes.Bytes) {
+    let h = w.heroes[slot]
     out.push_u16_le(slot.to_u16())
     out.push_u16_le(h.walked)
     // In full, because the page walks on from here with the same numbers.
     real(mut out, h.x)
     real(mut out, h.y)
-    out.push_u16_le((h.traits.stride * 1000.0 + 0.5).to_u16())
+    out.push_u16_le((h.legs() * 1000.0 + 0.5).to_u16())
     out.push_u16_le(std.f64.ceil(h.life).to_u16())
     out.push_u16_le(std.f64.ceil(h.traits.life).to_u16())
     out.push_u16_le(h.level.to_u16())
@@ -89,7 +103,9 @@ priv fn tell_self(h: game.Hero, slot: u64, mut out: std.bytes.Bytes) {
     out.push_byte(if h.fallen < 0.0 { 255 } else { std.f64.min(h.fallen, 254.0).to_u8() })
     part(mut out, h.raised)
     out.push_u32_le(h.slain.to_u32())
-    out.push_byte((flag(h.paused, 0) | flag(h.quick > 0.0, 1)).to_u8())
+    out.push_byte((flag(h.paused, 0) | flag(h.quick > 0.0, 1) | flag(h.house > 0, 2) | flag(h.on > 0, 3) | flag(w.company(slot), 4)).to_u8())
+    out.push_byte(std.f64.ceil(std.f64.min(h.hoarse, 12.0) * 20.0).to_u8())
+    out.push_byte(h.welds.to_u8())
 }
 
 /// Things are told as one number: weapons first, then gifts.
@@ -97,6 +113,7 @@ pub fn code(t: game.Thing) -> u8 { t.number().to_u8() }
 priv fn tell_build(h: game.Hero, mut out: std.bytes.Bytes) {
     for n in h.build.weapons { out.push_byte(n.to_u8()) }
     for n in h.build.gifts { out.push_byte(n.to_u8()) }
+    for n in h.build.next { out.push_byte(n) }
     out.push_u16_le(h.build.surges.to_u16())
     out.push_byte(h.offer_number)
     out.push_byte(h.offer.len().to_u8())
@@ -115,7 +132,8 @@ priv fn tell_heroes(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f6
         place(mut out, w.heroes[i].x - x)
         place(mut out, w.heroes[i].y - y)
         angle(mut out, std.f64.atan2(w.heroes[i].dy, w.heroes[i].dx))
-        out.push_byte((flag(w.heroes[i].walking, 0) | flag(w.heroes[i].ward > 0.0 || w.heroes[i].sheltered(), 1) | flag(w.heroes[i].fallen >= 0.0, 2) | flag(w.heroes[i].paused, 3) | flag(w.heroes[i].choosing(), 4) | flag(w.heroes[i].row > 0 && w.invited(i), 5)).to_u8())
+        out.push_byte((flag(w.heroes[i].walking, 0) | flag(w.heroes[i].ward > 0.0 || w.heroes[i].sheltered(), 1) | flag(w.heroes[i].fallen >= 0.0, 2) | flag(w.heroes[i].paused, 3) | flag(w.heroes[i].choosing(), 4) | flag(w.heroes[i].row > 0 && w.invited(i), 5) | flag(w.heroes[i].run > 0.0, 6) | flag(w.heroes[i].bold > 0.0, 7)).to_u8())
+        out.push_byte(w.floors(i).to_u8())
         part(mut out, w.heroes[i].life / w.heroes[i].traits.life)
         part(mut out, if w.heroes[i].fallen >= 0.0 { std.f64.max(w.heroes[i].raised, w.heroes[i].fallen / game.RISING) } else { 0.0 })
     }
@@ -142,6 +160,8 @@ priv fn tell_foes(w: game.World, x: f64, y: f64, rx: f64, ry: f64, mut out: std.
     set_count(mut out, at, n)
 }
 
+/// What belongs to a hunter for good, and has no age.
+priv fn stays(s: game.Shot) -> bool { s.gen == 0 && s.form is .Skull | .Raven | .Mist | .Goose | .Moon }
 priv fn tell_shots(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
     let at = count_at(mut out)
     let n: u64 = 0
@@ -150,7 +170,9 @@ priv fn tell_shots(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64
         let wide = if form is .Ray { w.shots[i].reach } else { w.shots[i].size }
         if w.shots[i].size < 0.0 || w.shots[i].age < 0.0 || !inside(w.shots[i].x - x, w.shots[i].y - y, rx + wide, ry + wide) || n == MOST { continue }
         // The fallen have neither skulls nor mist.
-        if form is .Skull | .Raven | .Mist && !w.heroes[w.shots[i].by].standing() { continue }
+        if stays(w.shots[i]) && !w.heroes[w.shots[i].by].standing() { continue }
+        // What only waits to happen again is not to be seen.
+        if form is .Fuse { continue }
         // Whoever is not shown does not shoot either.
         if !(form is .Spit | .Drop) && (faded.any { f => f == w.shots[i].by }) { continue }
         n += 1
@@ -162,7 +184,7 @@ priv fn tell_shots(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64
         angle(mut out, w.shots[i].turn)
         out.push_byte(std.f64.min(w.shots[i].size, 255.0).to_u8())
         // These have no age. A raven that dives says so here.
-        part(mut out, if form is .Skull | .Raven | .Mist { if w.shots[i].dives() { 1.0 } else { 0.0 } } else { w.shots[i].age / std.f64.max(w.shots[i].life, 0.01) })
+        part(mut out, if stays(w.shots[i]) || form is .Raven { if w.shots[i].dives() { 1.0 } else { 0.0 } } else { w.shots[i].age / std.f64.max(w.shots[i].life, 0.01) })
         if form is .Ray { out.push_u16_le(w.shots[i].reach.to_u16()) }
     }
     set_count(mut out, at, n)
@@ -184,17 +206,24 @@ priv fn tell_finds(w: game.World, x: f64, y: f64, rx: f64, ry: f64, mut out: std
 }
 
 /// Does `a` name the hero this is about?
-pub fn personal(s: game.Sign) -> bool { s is .Wound | .Pick | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter | .Toll }
+pub fn personal(s: game.Sign) -> bool { s is .Wound | .Pick | .Level | .Bond | .Awaken | .Fall | .Rise | .Enter | .Toll | .Fused | .Given | .Order }
 priv fn tell_events(w: game.World, faded: [u64], ripe: u64, x: f64, y: f64, rx: f64, ry: f64, mut out: std.bytes.Bytes) {
     let at = count_at(mut out)
     let n: u64 = 0
     let hits: u64 = 0
+    let links: u64 = 0
     for i in 0..ripe {
         let e = w.events[i]
         // What concerns one hunter is told in any case.
         if n >= if personal(e.what) { 400 } else { 220 } { continue }
         if personal(e.what) && (faded.any { f => f.to_f64() == e.a }) { continue }
-        if !(e.what is .Boss) && !inside(e.x - x, e.y - y, rx + 40.0, ry + 40.0) { continue }
+        if e.what is .House | .Order {
+            if !heard(e.x - x, e.y - y) { continue }
+        } else if !(e.what is .Boss) && !inside(e.x - x, e.y - y, rx + 40.0, ry + 40.0) { continue }
+        if e.what is .Weld {
+            links += 1
+            if links > LINKS { continue }
+        }
         if e.what is .Hit {
             // More numbers than these nobody can read.
             hits += 1
@@ -262,4 +291,49 @@ priv fn tell_ball(w: game.World, hero: Option<u64>, x: f64, y: f64, mut out: std
     out.push_byte(right.to_u8())
     out.push_byte(row.to_u8())
     out.push_byte(hit.to_u8())
+}
+
+/// The safe houses that are not too far away, and what lies on the table of the one this hunter is in.
+priv fn tell_houses(w: game.World, hero: Option<u64>, x: f64, y: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    let mine = if hero is .Some(slot) { w.heroes[slot].house } else { 0 }
+    for k in 0..w.houses.len() {
+        if !heard(w.houses[k].x - x, w.houses[k].y - y) || n == 32 { continue }
+        n += 1
+        far(mut out, w.houses[k].x - x)
+        far(mut out, w.houses[k].y - y)
+        out.push_byte(if w.houses[k].left < 0.0 { 255 } else { std.f64.ceil(w.houses[k].left * 8.0).to_u8() })
+        out.push_byte(std.f64.min(w.houses[k].age * 20.0, 255.0).to_u8())
+        out.push_u32_le(w.houses[k].id)
+        out.push_byte(flag(mine == k + 1, 0).to_u8())
+        if mine != k + 1 { continue }
+        out.push_byte(w.houses[k].lots.len().to_u8())
+        for lot in w.houses[k].lots {
+            out.push_u16_le((lot.id % 65536).to_u16())
+            out.push_u16_le(lot.by.to_u16())
+            out.push_byte(lot.things.len().to_u8())
+            for (t, level) in lot.things {
+                out.push_byte(code(t))
+                out.push_byte(level.to_u8())
+            }
+        }
+    }
+    set_count(mut out, at, n)
+}
+
+/// What was called out and still counts.
+priv fn tell_calls(w: game.World, x: f64, y: f64, mut out: std.bytes.Bytes) {
+    let at = count_at(mut out)
+    let n: u64 = 0
+    for c in w.calls {
+        if !heard(c.x - x, c.y - y) || n == 32 { continue }
+        n += 1
+        out.push_byte(c.what.tag().to_u8())
+        out.push_u16_le(c.by.to_u16())
+        far(mut out, c.x - x)
+        far(mut out, c.y - y)
+        out.push_byte(std.f64.min(c.left * 20.0, 255.0).to_u8())
+    }
+    set_count(mut out, at, n)
 }

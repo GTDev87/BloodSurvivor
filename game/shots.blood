@@ -6,7 +6,7 @@ pub fn World.move_shots(mut w: World) {
         if w.shots[i].gone { continue }
         w.shots[i].age += STEP
         match w.shots[i].form {
-            .Fang | .Stake | .Ice | .Shard | .Bone => w.fly(i)
+            .Fang | .Stake | .Ice | .Shard | .Bone | .Note | .Flame => w.fly(i)
             .Flask => w.lob(i)
             .Fire | .Cloud => w.linger(i)
             .Skull => w.circle(i)
@@ -16,6 +16,17 @@ pub fn World.move_shots(mut w: World) {
             .Mist => w.reek(i)
             .Grave => w.wait(i)
             .Spit | .Drop => w.rain(i)
+            .Drill => w.bore(i)
+            .Coffin => w.roll(i)
+            .Bat => w.flutter(i)
+            .Piano => w.fall(i)
+            .Teeth => w.chew(i)
+            .Goose => w.guard(i)
+            .Bread => w.fling(i)
+            .Candle => w.keep_watch(i)
+            .Moon => w.wander(i)
+            .Hands => w.grasp(i)
+            .Fuse => w.burn_away(i)
         }
     }
 }
@@ -45,7 +56,7 @@ pub fn World.fly(mut w: World, i: u64) {
         let id = w.foes[f].id
         if met(s.met, id) { continue }
         s.met = [id, s.met[0], s.met[1], s.met[2], s.met[3], s.met[4]]
-        w.strike(Blow { foe: f, id, by: s.by, weapon: s.weapon, harm: s.harm, proc: s.proc, gen: s.gen, x: s.x - s.vx * 0.1, y: s.y - s.vy * 0.1, push: if s.form is .Stake { 130.0 } else { 45.0 } })
+        w.strike(Blow { foe: f, id, by: s.by, weapon: s.weapon, harm: s.harm, proc: s.proc, gen: s.gen, x: s.x - s.vx * 0.1, y: s.y - s.vy * 0.1, push: if s.form is .Stake { 130.0 } else if s.weapon is .Blunder { 85.0 } else { 45.0 } })
         if s.form is .Stake && w.heroes[s.by].bound(.WildHunt) { w.call_ravens(s.by, f) }
         if s.form is .Stake && w.heroes[s.by].bound(.LightningRod) {
             let (x, y) = (w.foes[f].x, w.foes[f].y)
@@ -105,11 +116,14 @@ pub fn World.lob(mut w: World, i: u64) {
     if w.shots[i].age < w.shots[i].life { return }
     let s = w.shots[i]
     w.shots[i].gone = true
-    let spec = w.heroes[s.by].arms[Weapon.Pyre.tag()].spec
-    let life = spec.life * w.heroes[s.by].traits.lasting
-    w.tell(.Blast, s.x, s.y, s.size, 0.0)
-    w.around(s.by, .Pyre, s.x, s.y, s.size, s.harm * 1.5, 0.4, 0, 40.0)
-    w.pool(s.by, .Fire, .Pyre, s.x, s.y, s.size, s.harm, life, 0)
+    let life = w.heroes[s.by].arms[Weapon.Pyre.tag()].spec.life * w.heroes[s.by].traits.lasting
+    w.burn_down(s.by, s.x, s.y, s.size, s.harm, life, 0)
+}
+/// A flask bursts here.
+pub fn World.burn_down(mut w: World, by: u64, x: f64, y: f64, size: f64, harm: f64, life: f64, gen: u8) {
+    w.tell(.Blast, x, y, size, 0.0)
+    w.around(by, .Pyre, x, y, size, harm * 1.5, 0.4, gen, 40.0)
+    w.pool(by, .Fire, .Pyre, x, y, size, harm, life, gen)
 }
 /// Burning ground or a cloud of poison.
 pub fn World.pool(mut w: World, by: u64, form: Form, k: Weapon, x: f64, y: f64, size: f64, harm: f64, life: f64, gen: u8) {
@@ -132,33 +146,40 @@ pub fn World.linger(mut w: World, i: u64) {
     }
 }
 
+/// With `gen` above 0 it circles a place instead of the hunter, the one in (vx, vy), and only for a while; `target` is then how many of them do.
 pub fn World.circle(mut w: World, i: u64) {
     let s = w.shots[i]
     let h = s.by
     let t = w.heroes[h].traits
     let spec = w.heroes[h].arms[Weapon.Skulls.tag()].spec
-    let last = w.heroes[h].build.has(.Skulls) == MAX_LEVEL
-    let all = spec.count + t.more
+    let apart = s.gen > 0
+    let last = w.heroes[h].build.has(.Skulls) == MAX_LEVEL && !apart
+    let all = if apart { std.num.max(s.target.to_i64(), 1) } else { spec.count + t.more }
     let outer = last && s.seat >= all
     let seat = if outer { s.seat - all } else { s.seat }
     let way = if outer { -0.8 } else { 1.0 }
     let r = spec.reach * (1.0 + (t.size - 1.0) * 0.7) * if outer { 1.55 } else { 1.0 }
     // All skulls of a ring share one clock, so they stay evenly spread when one more joins.
-    let a = way * w.clock * spec.speed * (1.0 + (t.speed - 1.0) * 0.5) + std.f64.TAU * seat.to_f64() / all.to_f64()
-    s.x = w.heroes[h].x + std.f64.cos(a) * r
-    s.y = w.heroes[h].y + std.f64.sin(a) * r
+    let a = way * w.time() * spec.speed * (1.0 + (t.speed - 1.0) * 0.5) + std.f64.TAU * seat.to_f64() / all.to_f64()
+    let (cx, cy) = if apart { (s.vx, s.vy) } else { (w.heroes[h].x, w.heroes[h].y) }
+    if apart {
+        r *= 0.6
+        if s.age >= s.life { s.gone = true }
+    }
+    s.x = cx + std.f64.cos(a) * r
+    s.y = cy + std.f64.sin(a) * r
     s.turn = a
     s.size = spec.size * (1.0 + (t.size - 1.0) * 0.6)
     s.tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
-    if s.tick <= 0.0 && w.heroes[h].standing() {
+    if s.tick <= 0.0 && w.heroes[h].standing() && !w.resting(h) {
         w.grid.near(w.foes, s.x, s.y, s.size, mut w.found)
         let hit = w.found.len() > 0
         s.tick = if hit { spec.rest } else { 0.0 }
         for k in 0..w.found.len() {
             let f = w.found[k].to_u64()
-            let harm = w.power(h, .Skulls)
+            let harm = w.power(h, .Skulls) * part_of(s.gen)
             let id = w.foes[f].id
-            w.strike(Blow { foe: f, id, by: h, weapon: .Skulls, harm, proc: spec.proc, x: w.heroes[h].x, y: w.heroes[h].y, push: 60.0 })
+            w.strike(Blow { foe: f, id, by: h, weapon: .Skulls, harm, proc: spec.proc, gen: s.gen, x: cx, y: cy, push: 60.0 })
         }
         if hit && w.heroes[h].bound(.Pinball) {
             let b = w.dice.next() * std.f64.TAU
@@ -226,10 +247,19 @@ pub fn World.hunt(mut w: World, i: u64) {
             s.target = 0
             s.called = 0.0
             // It has struck and finds nobody else: home, to rest.
-            if s.met[0] != 0 { s.tick = spec.rest }
+            if s.met[0] != 0 {
+                s.tick = spec.rest
+                if s.gen > 0 { s.gone = true }
+            }
         }
     }
-    if prey is .None && w.heroes[h].standing() {
+    // One that was called by another weapon hunts where that one struck, and only once.
+    if s.gen > 0 && s.age >= s.life { s.gone = true }
+    if s.gen > 0 && s.target == 0 {
+        hx = s.x
+        hy = s.y
+    }
+    if prey is .None && w.heroes[h].standing() && !w.resting(h) && !s.gone {
         s.tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
         if s.tick <= 0.0 {
             w.grid.near(w.foes, hx, hy, far(spec, t), mut w.found)
@@ -244,7 +274,7 @@ pub fn World.hunt(mut w: World, i: u64) {
         }
     }
     // Without prey they circle above the hero's head.
-    let a = w.clock * 1.7 + s.seat.to_f64() * 2.4
+    let a = w.time() * 1.7 + s.seat.to_f64() * 2.4
     let (tx, ty) = if prey is .Some(f) { (w.foes[f].x, w.foes[f].y) } else { (hx + std.f64.cos(a) * 26.0, hy - 16.0 + std.f64.sin(a) * 11.0) }
     let dx = tx - s.x
     let dy = ty - s.y
@@ -259,15 +289,16 @@ pub fn World.hunt(mut w: World, i: u64) {
     if prey is .Some(f) {
         if d < s.size + w.foes[f].size + 3.0 {
             let id = w.foes[f].id
-            let harm = w.power(h, .Ravens)
+            let harm = w.power(h, .Ravens) * part_of(s.gen)
             let first = s.met[0] == 0
-            w.strike(Blow { foe: f, id, by: h, weapon: .Ravens, harm, proc: spec.proc, x: hx, y: hy, push: 40.0 })
+            w.strike(Blow { foe: f, id, by: h, weapon: .Ravens, harm, proc: spec.proc, gen: s.gen, x: hx, y: hy, push: 40.0 })
             s.met = [id, s.met[0], s.met[1], s.met[2], s.met[3], s.met[4]]
             s.pierce -= 1
             if s.pierce <= 0 {
                 s.target = 0
                 s.called = 0.0
                 s.tick = spec.rest
+                if s.gen > 0 { s.gone = true }
             }
             let (fx, fy) = (w.foes[f].x, w.foes[f].y)
             if w.heroes[h].bound(.Phoenix) {
@@ -416,7 +447,7 @@ pub fn World.reek(mut w: World, i: u64) {
     w.shots[i].x = x
     w.shots[i].y = y
     w.shots[i].size = r
-    if !w.heroes[h].standing() { return }
+    if !w.heroes[h].standing() || w.resting(h) { return }
     w.shots[i].tick -= STEP * t.haste * (1.0 + t.echo) * if w.heroes[h].quick > 0.0 { 1.5 } else { 1.0 }
     if w.shots[i].tick > 0.0 { return }
     w.shots[i].tick += spec.rest
@@ -487,9 +518,10 @@ pub fn World.rain(mut w: World, i: u64) {
     w.shots[i].x += w.shots[i].vx * STEP
     w.shots[i].y += w.shots[i].vy * STEP
     let s = w.shots[i]
-    if s.age >= s.life { w.shots[i].gone = true }
+    // Nothing they throw gets into a house.
+    if s.age >= s.life || w.housed(s.x, s.y) { w.shots[i].gone = true }
     for h in 0..w.heroes.len() {
-        if !w.heroes[h].standing() { continue }
+        if !w.heroes[h].standing() || w.resting(h) || w.heroes[h].on > 0 { continue }
         let dx = w.heroes[h].x - s.x
         let dy = w.heroes[h].y - s.y
         let least = s.size + HERO_SIZE - 1.0

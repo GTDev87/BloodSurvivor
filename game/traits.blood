@@ -42,6 +42,27 @@ pub struct Traits {
     stride: f64 = 1.0
     reach: f64 = 1.0
     learning: f64 = 1.0
+    /// How hard every blow throws back.
+    push: f64 = 1.0
+    /// The share of a foe's armour that does not count.
+    bore: f64 = 0.0
+    /// The chance that a hit holds a foe where it is.
+    hold: f64 = 0.0
+    /// What touches the hero takes so many times its own harm.
+    thorns: f64 = 0.0
+    /// Harder blows: with no life left, for every foe about, for every level risen.
+    spite: f64 = 0.0
+    rage: f64 = 0.0
+    spiral: f64 = 0.0
+    luck: f64 = 0.0
+    /// The share of all this that hunters close by have as well.
+    kin: f64 = 0.0
+    /// The chance that a hit sets off a weapon, no matter whose or which.
+    screw: f64 = 0.0
+    /// Seconds for which the dead around stop, every now and then.
+    stop: f64 = 0.0
+    /// Seconds until a life that was lost has grown again; 0: there is only the one.
+    lives: f64 = 0.0
 }
 
 /// What a weapon of this level gives to all attacks.
@@ -71,6 +92,46 @@ pub fn Weapon.teach(w: Weapon, level: i64, mut t: Traits) {
         .Graves => {
             t.blast += 0.03 * n
             t.blast_size += 0.03 * n
+        }
+        .Drill => {
+            t.bore += 0.07 * n
+            t.might += 0.01 * n
+        }
+        .Coffin => {
+            t.push += 0.09 * n
+            t.armour += 0.2 * n
+        }
+        .Bats => t.leech += 0.0016 * n
+        .Piano => {
+            t.crit_power += 0.05 * n
+            t.blast_size += 0.03 * n
+        }
+        .Teeth => {
+            t.crit += 0.012 * n
+            t.bleed += 0.04 * n
+        }
+        .Goose => t.haste += 0.025 * n
+        .Bread => {
+            t.life += 3.0 * n
+            t.healing += 0.08 * n
+        }
+        .Candle => {
+            t.lasting += 0.05 * n
+            t.burn += 0.04 * n
+        }
+        .Moon => {
+            t.size += 0.02 * n
+            t.reach += 0.08 * n
+        }
+        .Hands => t.hold += 0.02 * n
+        .Organ => {
+            t.bounce += level / 4
+            t.echo += 0.018 * n
+        }
+        .Blunder => {
+            t.split += level / 5
+            t.split_power += 0.02 * n
+            t.push += 0.03 * n
         }
     }
 }
@@ -131,7 +192,64 @@ pub fn Gift.teach(g: Gift, level: i64, mut t: Traits) {
             t.marks += 0.10 * n
             t.burn += 0.03 * n
         }
+        .Thorns => {
+            t.thorns += 0.8 * n
+            t.armour += 0.3 * n
+        }
+        .Spite => t.spite += 0.14 * n
+        .Rage => t.rage += 0.003 * n
+        .Luck => t.luck += 0.09 * n
+        .Kin => {
+            t.kin += 0.04 * n
+            t.might += 0.03 * n
+        }
+        .Screw => t.screw += 0.004 * n
+        .Spiral => t.spiral += 0.0016 * n
+        .Grip => {
+            t.hold += 0.025 * n
+            t.might += 0.02 * n
+        }
+        .Clock => {
+            t.stop += 0.4 + 0.12 * n
+            t.lasting += 0.03 * n
+        }
+        .Nine => {
+            t.lives = 105.0 - 6.0 * n
+            t.life += 3.0 * n
+        }
     }
+}
+
+/// A part of what someone else has learnt. What belongs to the body stays with them: legs, skin, life, and the luck of having nine of them.
+pub fn Traits.borrow(mut t: Traits, from: Traits, part: f64) {
+    t.might += (from.might - 1.0) * part
+    t.haste += (from.haste - 1.0) * part
+    t.more += (from.more.to_f64() * part).to_i64()
+    t.size += (from.size - 1.0) * part
+    t.lasting += (from.lasting - 1.0) * part
+    t.speed += (from.speed - 1.0) * part
+    t.pierce += (from.pierce.to_f64() * part).to_i64()
+    t.bounce += (from.bounce.to_f64() * part).to_i64()
+    t.split += (from.split.to_f64() * part).to_i64()
+    t.split_power += from.split_power * part
+    t.homing += from.homing * part
+    t.chain += from.chain * part
+    t.echo += from.echo * part
+    t.burn += from.burn * part
+    t.chill += from.chill * part
+    t.venom += from.venom * part
+    t.bleed += from.bleed * part
+    t.mark += from.mark * part
+    t.blast += from.blast * part
+    t.blast_size += (from.blast_size - 1.0) * part
+    t.crit += (from.crit - 0.04) * part
+    t.crit_power += (from.crit_power - 1.0) * part
+    t.leech += from.leech * part
+    t.marks += (from.marks - 1.0) * part
+    t.push += (from.push - 1.0) * part
+    t.bore += from.bore * part
+    t.hold += from.hold * part
+    t.luck += from.luck * part
 }
 
 /// Levels of everything owned, by the numbers of the kinds; 0 is not owned.
@@ -140,9 +258,11 @@ pub struct Build {
     gifts: Vec<i64>
     /// Endless rises beyond level ten, each a little might.
     surges: i64 = 0
+    /// What is fused to what (fuse.blood): for the number of every thing one more than the number of the one that follows it, or 0.
+    next: Vec<u8>
 }
 
-pub fn Build.new() -> Build { Build { weapons: Vec.filled(Weapon.count(), 0), gifts: Vec.filled(Gift.count(), 0) } }
+pub fn Build.new() -> Build { Build { weapons: Vec.filled(Weapon.count(), 0), gifts: Vec.filled(Gift.count(), 0), next: Vec.filled(THINGS, 0) } }
 pub fn Build.has(b: Build, w: Weapon) -> i64 { b.weapons[w.tag()] }
 pub fn Build.level(b: Build, t: Thing) -> i64 {
     match t {
@@ -165,5 +285,12 @@ pub fn Build.traits(b: Build) -> Traits {
     for w in Weapon.values() { if b.weapons[w.tag()] > 0 { w.teach(b.weapons[w.tag()], mut t) } }
     for g in Gift.values() { if b.gifts[g.tag()] > 0 { g.teach(b.gifts[g.tag()], mut t) } }
     t.might += 0.03 * b.surges.to_f64()
+    // Luck is with every throw of the dice.
+    let lucky = 1.0 + t.luck * 0.4
+    t.crit *= lucky
+    t.echo *= lucky
+    t.blast *= lucky
+    t.hold *= lucky
+    t.screw *= lucky
     t
 }

@@ -1,0 +1,265 @@
+/// What hunters who stand together can call out to each other, and the tower: one on the other's shoulders, all weapons in one place.
+namespace game
+
+@derive(Copy, Eq, std.Name, std.EnumTag, std.Variants)
+pub enum Order {
+    /// To me! A banner; whoever is close to it strikes faster and is hurt less.
+    Rally
+    /// That one! All blows at it are worse.
+    Hunt
+    /// Run!
+    Run
+    /// Help! Whoever comes first heals both.
+    Help
+    /// Up on the nearest one's shoulders, or down again.
+    Climb
+}
+
+/// Something that was called out and still counts.
+@derive(Copy)
+pub struct Call { what: Order, by: u64, x: f64, y: f64, foe: u32 = 0, left: f64 }
+
+/// Seconds between two orders of one hunter.
+pub const BREATHER: f64 = 10.0
+/// How close one must be to the banner, to a call for help, and to a pair of shoulders.
+pub const BANNER: f64 = 95.0
+priv const HAND: f64 = 34.0
+/// So much faster everybody runs, and for how long.
+priv const RUNNING: f64 = 1.35
+priv const RUNS: f64 = 3.5
+/// What every further one in a tower adds, up to eight.
+priv const TOWER: f64 = 0.12
+
+/// Does anybody else stand near enough to hear it?
+pub fn World.company(w: World, i: u64) -> bool {
+    for k in 0..w.heroes.len() { if k != i && w.heroes[k].standing() && std.f64.hypot(w.heroes[k].x - w.heroes[i].x, w.heroes[k].y - w.heroes[i].y) < SHARING { return true } }
+    false
+}
+
+pub fn World.order(mut w: World, i: u64, what: Order) {
+    w.heroes[i].idle = 0.0
+    if !w.heroes[i].standing() || !w.heroes[i].armed() || w.invited(i) || !w.company(i) { return }
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    if what is .Climb {
+        w.climb(i)
+        return
+    }
+    if w.heroes[i].hoarse > 0.0 { return }
+    let foe: u32 = 0
+    if what is .Hunt {
+        let most: f64 = 0.0
+        for f in w.foes {
+            let d = std.f64.hypot(f.x - x, f.y - y)
+            if f.gone || f.dances || d > if f.boss { 520.0 } else { 260.0 } { continue }
+            let worth = f.life * if f.boss { 1000.0 } else { 1.0 }
+            if worth > most {
+                most = worth
+                foe = f.id
+            }
+        }
+        // Nobody there to point at.
+        if foe == 0 { return }
+    }
+    if what is .Run {
+        for k in 0..w.heroes.len() { if w.heroes[k].standing() && std.f64.hypot(w.heroes[k].x - x, w.heroes[k].y - y) < SHARING { w.heroes[k].run = RUNS } }
+    }
+    // A new one takes the place of the old.
+    w.calls.retain { c => c.by != i }
+    w.calls.push(Call { what, by: i, x, y, foe, left: match what {
+        .Rally => 7.0
+        .Hunt => 9.0
+        .Run => RUNS
+        .Help => 12.0
+        .Climb => 0.0
+    } })
+    w.heroes[i].hoarse = BREATHER
+    w.count(i, .Orders)
+    w.tell(.Order, x, y, i.to_f64(), what.tag().to_f64())
+}
+
+pub fn World.keep_calls(mut w: World) {
+    for n in 0..w.calls.len() {
+        let c = w.calls[n]
+        c.left -= STEP
+        if !w.heroes[c.by].standing() { c.left = 0.0 }
+        match c.what {
+            .Rally => for k in 0..w.heroes.len() {
+                if !w.heroes[k].standing() || std.f64.hypot(w.heroes[k].x - c.x, w.heroes[k].y - c.y) >= BANNER { continue }
+                w.heroes[k].quick = std.f64.max(w.heroes[k].quick, 0.1)
+                w.heroes[k].bold = 0.2
+            }
+            .Hunt => {
+                let there = false
+                for k in 0..w.foes.len() {
+                    if w.foes[k].id != c.foe || w.foes[k].gone { continue }
+                    there = true
+                    c.x = w.foes[k].x
+                    c.y = w.foes[k].y
+                    w.foes[k].mark = std.f64.max(w.foes[k].mark, 0.35)
+                    w.foes[k].mark_for = std.f64.max(w.foes[k].mark_for, 0.5)
+                }
+                if !there { c.left = 0.0 }
+            }
+            .Help => {
+                c.x = w.heroes[c.by].x
+                c.y = w.heroes[c.by].y
+                for k in 0..w.heroes.len() {
+                    if k == c.by || c.left <= 0.0 || !w.heroes[k].standing() || std.f64.hypot(w.heroes[k].x - c.x, w.heroes[k].y - c.y) >= HAND { continue }
+                    for z in [k, c.by] {
+                        w.heal(z, w.heroes[z].traits.life * 0.3)
+                        w.heroes[z].ward = std.f64.max(w.heroes[z].ward, 1.0)
+                        w.tell(.Pick, w.heroes[z].x, w.heroes[z].y, z.to_f64(), Loot.Heart.tag().to_f64())
+                    }
+                    c.left = 0.0
+                }
+            }
+            .Run | .Climb => ()
+        }
+        w.calls[n] = c
+    }
+    w.calls.retain { c => c.left > 0.0 }
+}
+
+/// How fast this one walks. The page walks with this number too, so it must fit into what is sent.
+pub fn Hero.legs(h: Hero) -> f64 { std.f64.round(h.traits.stride * 1000.0 * if h.run > 0.0 { RUNNING } else { 1.0 }) / 1000.0 }
+
+// ---- the tower ----
+
+/// How many are below this one.
+pub fn World.floors(w: World, i: u64) -> u64 {
+    let at = i
+    let n: u64 = 0
+    while w.heroes[at].on > 0 && n < 64 {
+        at = w.heroes[at].on - 1
+        n += 1
+    }
+    n
+}
+/// Whoever stands on the ground, with this one somewhere above.
+pub fn World.ground(w: World, i: u64) -> u64 {
+    let at = i
+    for _ in 0..w.floors(i) { at = w.heroes[at].on - 1 }
+    at
+}
+priv fn World.rider(w: World, i: u64) -> Option<u64> {
+    for k in 0..w.heroes.len() { if w.heroes[k].here && w.heroes[k].on == i + 1 { return .Some(k) } }
+    .None
+}
+/// How many are in the tower this one belongs to; 1: there is none.
+pub fn World.tower(w: World, i: u64) -> u64 {
+    let at = w.ground(i)
+    let n: u64 = 1
+    while n < 64 {
+        let .Some(k) = w.rider(at) else { break }
+        at = k
+        n += 1
+    }
+    n
+}
+pub fn World.tower_strength(w: World, i: u64) -> f64 {
+    if w.heroes[i].on == 0 && w.rider(i) is .None { return 1.0 }
+    1.0 + TOWER * (std.num.min(w.tower(i), 8) - 1).to_f64()
+}
+
+priv fn World.climb(mut w: World, i: u64) {
+    if w.heroes[i].on > 0 {
+        w.get_down(i)
+        return
+    }
+    let best: Option<u64> = .None
+    let near = HAND
+    for k in 0..w.heroes.len() {
+        if k == i || !w.heroes[k].standing() || w.heroes[k].paused || w.ground(k) == i { continue }
+        let d = std.f64.hypot(w.heroes[k].x - w.heroes[i].x, w.heroes[k].y - w.heroes[i].y)
+        if d < near {
+            near = d
+            best = .Some(k)
+        }
+    }
+    let .Some(at) = best else { return }
+    // To the very top. Whoever sits on the one who climbs comes along.
+    while w.rider(at) is .Some(k) { at = k }
+    w.heroes[i].on = at + 1
+    w.count(i, .Orders)
+    let all = w.tower(i)
+    for k in 0..w.heroes.len() { if w.heroes[k].here && w.ground(k) == w.ground(i) { w.count_most(k, .Tower, all) } }
+    w.tell(.Order, w.heroes[at].x, w.heroes[at].y, i.to_f64(), Order.Climb.tag().to_f64())
+}
+pub fn World.get_down(mut w: World, i: u64) {
+    if w.heroes[i].on == 0 { return }
+    w.heroes[i].on = 0
+    let (x, y) = clear_of(w.heroes[i].x + w.heroes[i].dx * 14.0, w.heroes[i].y + 4.0, HERO_SIZE)
+    // Carried there is not walked there.
+    w.heroes[i].x = x
+    w.heroes[i].y = y
+    w.heroes[i].ward = std.f64.max(w.heroes[i].ward, 0.6)
+}
+/// Carried along by whoever is below. False: there is nobody any more.
+pub fn World.ride(mut w: World, i: u64) -> bool {
+    let below = w.heroes[i].on - 1
+    if below >= w.heroes.len() || !w.heroes[below].standing() {
+        w.get_down(i)
+        return false
+    }
+    let waiting = w.heroes[i].paces.len()
+    if waiting > 0 {
+        // The steps are answered, but they lead nowhere up there: they only turn the head.
+        let p = w.heroes[i].paces[waiting - 1]
+        w.heroes[i].walked = p.number
+        let d = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if d > 0.1 {
+            w.heroes[i].dx = p.x / d
+            w.heroes[i].dy = p.y / d
+        }
+        w.heroes[i].paces.clear()
+    }
+    // Carried is not walked.
+    w.heroes[i].from_x += w.heroes[below].x - w.heroes[i].x
+    w.heroes[i].from_y += w.heroes[below].y - w.heroes[i].y
+    w.heroes[i].x = w.heroes[below].x
+    w.heroes[i].y = w.heroes[below].y
+    w.heroes[i].walking = w.heroes[below].walking
+    true
+}
+
+// ---- what the odd gifts do to a hunter ----
+
+/// By how much this one hits harder at the moment than their traits say.
+pub fn World.anger(w: World, i: u64) -> f64 {
+    let t = w.heroes[i].traits
+    let lost = 1.0 - std.f64.clamp(w.heroes[i].life / t.life, 0.0, 1.0)
+    (1.0 + t.spite * lost) * (1.0 + t.rage * std.num.min(w.heroes[i].near, 30).to_f64()) * (1.0 + t.spiral * w.heroes[i].level.to_f64()) * w.tower_strength(i)
+}
+/// Every ten seconds the clock stops, for the dead.
+pub fn World.stop_clock(mut w: World, i: u64) {
+    let long = w.heroes[i].traits.stop
+    if long <= 0.0 || w.resting(i) { return }
+    w.heroes[i].tock -= STEP
+    if w.heroes[i].tock > 0.0 { return }
+    w.heroes[i].tock = 10.0
+    let (x, y) = (w.heroes[i].x, w.heroes[i].y)
+    w.tell(.Stop, x, y, 150.0, 0.0)
+    for k in 0..w.foes.len() {
+        if std.f64.hypot(w.foes[k].x - x, w.foes[k].y - y) < 150.0 { w.foes[k].held = std.f64.max(w.foes[k].held, long * if w.foes[k].boss { 0.3 } else { 1.0 }) }
+    }
+}
+/// Lessons are lent anew twice a second, because people come and go.
+pub fn World.lend(mut w: World) {
+    if w.ticks % 15 != 0 { return }
+    let any = w.heroes.any { h => h.standing() && h.traits.kin > 0.0 }
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].standing() || !(any || w.heroes[i].lent) { continue }
+        let from = w.lenders(i)
+        if from.len() == 0 && !w.heroes[i].lent { continue }
+        w.heroes[i].lent = from.len() > 0
+        w.learnt(i)
+    }
+}
+/// Those who share with this one.
+pub fn World.lenders(w: World, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..w.heroes.len() {
+        if k != i && w.heroes[k].standing() && w.heroes[k].build.gifts[Gift.Kin.tag()] > 0 && std.f64.hypot(w.heroes[k].x - w.heroes[i].x, w.heroes[k].y - w.heroes[i].y) < SHARING { out.push(k) }
+    }
+    out
+}

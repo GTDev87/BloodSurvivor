@@ -1,11 +1,18 @@
 /// What there is to own, to meet and to find. The order of weapons, gifts and bonds is that of their icons (art/icons.blood).
 namespace game
 
+/// The second dozen are the odd ones (odd.blood).
 @derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
-pub enum Weapon { Fang, Stake, Reaper, Pyre, Rime, Storm, Skulls, Ravens, Ray, Bell, Miasma, Graves }
+pub enum Weapon {
+    Fang, Stake, Reaper, Pyre, Rime, Storm, Skulls, Ravens, Ray, Bell, Miasma, Graves
+    Drill, Coffin, Bats, Piano, Teeth, Goose, Bread, Candle, Moon, Hands, Organ, Blunder
+}
 
 @derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
-pub enum Gift { Might, Frenzy, Twins, Swell, Splinter, Ricochet, Volatile, Thirst, Cruelty, Eye, Heart, Stride, Lodestone, Catalyst }
+pub enum Gift {
+    Might, Frenzy, Twins, Swell, Splinter, Ricochet, Volatile, Thirst, Cruelty, Eye, Heart, Stride, Lodestone, Catalyst
+    Thorns, Spite, Rage, Luck, Kin, Screw, Spiral, Grip, Clock, Nine
+}
 
 @derive(Copy, Eq)
 pub enum Thing { Weapon(Weapon), Gift(Gift) }
@@ -21,6 +28,8 @@ pub const MAX_LEVEL: i64 = 10
 /// Both halves of a bond must have reached this.
 pub const BOND_LEVEL: i64 = 3
 pub const SLOTS: u64 = 6
+/// Weapons and gifts together, which is how many can be fused into one.
+pub const THINGS: u64 = 48
 
 pub fn Bond.halves(b: Bond) -> (Thing, Thing) {
     match b {
