@@ -2,6 +2,7 @@
   "name": "bloodsurvivor",
   "version": "1.0.0",
   "description": "BloodSurvivor: a pixel-art survival game for everyone who has the page open at once.",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "scripts": {

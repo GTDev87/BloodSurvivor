@@ -48,3 +48,7 @@ fly deploy --ha=false
 An update ends the night that is running: everybody's page finds the new server by itself, and a new night begins.
 
 The machine sleeps when nobody is there and wakes with the first visitor. Measured on Fly's smallest one (`shared-cpu-1x`), in the first minutes of a night: 60 visitors take 3% of its processor, 150 take 6%, 300 take 12%. Fly lets a machine of this size use [6.25% for as long as it likes](https://fly.io/docs/machines/cpu-performance/), and more only for a while. For bigger evenings set `size = "shared-cpu-4x"` in `fly.toml` (25%) and deploy again. One connection to the internet may bring 64 visitors (`FROM_ONE` in `server/house.blood`), so that nobody can fill the graveyard alone.
+
+## Licence
+
+[MIT](LICENSE): use it, change it, share it. The two fonts in `host/fonts` are not part of that; they come under the SIL Open Font License, whose text lies next to each of them.
