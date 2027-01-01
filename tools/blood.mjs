@@ -14,7 +14,7 @@ export function blood(args, quiet = false) {
 export const written = (...dirs) => { const newest = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((t, e) => { const p = path.join(d, e.name); return Math.max(t, e.isDirectory() ? newest(p) : /\.(blood|js|css)$/.test(e.name) ? fs.statSync(p).mtimeMs : 0); }, 0); return Math.max(...dirs.map((d) => newest(path.join(ROOT, d)))); };
 /** Compiles the package in this folder to build/<its name>.wasm unless it is there already and newer than its sources. */
 export function wasm(pkg, sources, more = []) {
-  const out = path.join(ROOT, `build/${path.basename(pkg)}.wasm`); if (fs.existsSync(out) && fs.statSync(out).mtimeMs > written(...sources)) return out;
+  const out = path.join(ROOT, `build/${path.basename(pkg)}.wasm`); if (fs.existsSync(out) && fs.statSync(out).mtimeMs > Math.max(written(...sources), fs.statSync(path.join(ROOT, 'workspace.blood')).mtimeMs)) return out;
   fs.mkdirSync(path.dirname(out), { recursive: true });
   try { blood(['build', pkg, '--emit', 'cdylib', '--target', 'wasm32-unknown-unknown', ...more, '-o', out], true); return out; }
   catch (e) { throw Error([e.stdout, e.stderr, e.stdout || e.stderr ? '' : e.message].filter(Boolean).join('\n')); }

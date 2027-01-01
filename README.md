@@ -17,7 +17,7 @@ Written in [Blood](https://github.com/anomalyco/blood): the rules, the server, t
 
 ## Make it run
 
-Needs Blood 0.0.26 (`workspace.blood` names the version), Node 22 or newer, and on a Mac `brew install llvm lld`.
+Needs Blood 0.0.30 (`workspace.blood` names the version), Node 22 or newer, and on a Mac `brew install llvm lld`.
 
 ```sh
 npm install
