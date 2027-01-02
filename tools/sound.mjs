@@ -7,7 +7,7 @@ const source = path.join(ROOT, 'sound'), study = path.join(studio, 'src/examples
 const run = (program, args, cwd) => execFileSync(program, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'] });
 
 /** The music and the files it is made of. The effect `boss` is the horn that announces the lord, so his music is called `boss-theme`. */
-const MUSIC = { title: ['title'], battle: ['battle-1', 'battle-2', 'battle-3'], boss: ['boss-theme'], ball: ['ball'] };
+const MUSIC = { title: ['title'], battle: ['battle-1', 'battle-2', 'battle-3'], boss: ['boss-theme'], ball: ['ball'], carnival: ['carnival-1', 'carnival-2', 'carnival-3'], 'carnival-boss': ['carnival-boss'] };
 /** Played once from its first sample to its last, in time with what is seen. */
 const ONCE = ['ball'];
 /** Every music file ends with its own first two seconds again. A loop from second 1 to second 1 + length therefore
@@ -32,7 +32,7 @@ run(path.join(studio, 'target/survivor'), [wavs], studio);
 const apple = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(' aac_at ');
 const names = fs.readdirSync(wavs).filter((f) => f.endsWith('.wav')).map((f) => f.slice(0, -4)), music = Object.values(MUSIC).flat();
 for (const name of names) {
-  const how = !music.includes(name) ? ['-af', 'pan=mono|c0=c0', '-c:a', 'aac', '-b:a', '96k'] : ['-c:a', apple ? 'aac_at' : 'aac', '-b:a', name.startsWith('battle') ? '112k' : '128k'];
+  const how = !music.includes(name) ? ['-af', 'pan=mono|c0=c0', '-c:a', 'aac', '-b:a', '96k'] : ['-c:a', apple ? 'aac_at' : 'aac', '-b:a', /-\d$/.test(name) ? '112k' : '128k'];
   run('ffmpeg', ['-v', 'error', '-y', '-i', path.join(wavs, `${name}.wav`), ...how, '-map_metadata', '-1', '-fflags', '+bitexact', '-movflags', '+faststart', path.join(out, `${name}.m4a`)]);
 }
 

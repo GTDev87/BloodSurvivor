@@ -61,9 +61,16 @@ pub fn Bond.halves(b: Bond) -> (Thing, Thing) {
     }
 }
 
-/// Those who come.
+/// Those who come: ten kinds and three bosses in the graveyard, then eleven and three at the carnival (carnival.blood). Five bits say which one it is (wire/picture.blood).
 @derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
-pub enum Kind { Shambler, Bride, Runner, Crawler, Spitter, Bloater, Knight, Wraith, Howler, Brute, Digger, Choir, Countess }
+pub enum Kind {
+    Shambler, Bride, Runner, Crawler, Spitter, Bloater, Knight, Wraith, Howler, Brute, Digger, Choir, Countess
+    Clown, Acrobat, Balloon, Mime, Jack, Horse, Juggler, Pyramid, FireEater, Stilts, Strongman, ClownCar, BigWheel, Ringmaster
+}
+/// The six who own the night, in the order in which they come.
+pub const BOSSES: [Kind; 6] = [.Digger, .Choir, .Countess, .ClownCar, .BigWheel, .Ringmaster]
+/// Where this kind is at home.
+pub fn Kind.home(k: Kind) -> Place { if k.tag() > Kind.Countess.tag() { .Carnival } else { .Graveyard } }
 
 /// What a kind is made of. Speeds in pixels a second.
 @derive(Copy)
@@ -96,6 +103,21 @@ pub fn Kind.breed(k: Kind) -> Breed {
         .Digger => Breed { life: 2400.0, speed: 32.0, harm: 22.0, size: 17.0, blood: 120, armour: 2.0, light: 0.0, boss: true }
         .Choir => Breed { life: 14000.0, speed: 18.0, harm: 24.0, size: 23.0, blood: 250, armour: 3.0, light: 0.0, boss: true }
         .Countess => Breed { life: 60000.0, speed: 38.0, harm: 26.0, size: 13.0, blood: 600, armour: 4.0, light: 0.0, boss: true }
+        // At the carnival they are quicker, and there is more blood in them.
+        .Clown => Breed { life: 13.0, speed: 36.0, harm: 8.0, size: 6.0, blood: 4 }
+        .Acrobat => Breed { life: 11.0, speed: 66.0, harm: 7.0, size: 6.0, blood: 4 }
+        .Balloon => Breed { life: 8.0, speed: 34.0, harm: 9.0, size: 7.0, blood: 4, light: 1.5 }
+        .Mime => Breed { life: 20.0, speed: 64.0, harm: 9.0, size: 6.0, blood: 5 }
+        .Jack => Breed { life: 28.0, speed: 46.0, harm: 10.0, size: 7.0, blood: 6, light: 0.6 }
+        .Horse => Breed { life: 54.0, speed: 46.0, harm: 14.0, size: 9.0, blood: 9, light: 0.35 }
+        .Juggler => Breed { life: 30.0, speed: 38.0, harm: 7.0, size: 6.0, blood: 8 }
+        .Pyramid => Breed { life: 48.0, speed: 30.0, harm: 12.0, size: 8.0, blood: 6, light: 0.5 }
+        .FireEater => Breed { life: 52.0, speed: 34.0, harm: 9.0, size: 7.0, blood: 10, light: 0.7 }
+        .Stilts => Breed { life: 44.0, speed: 50.0, harm: 13.0, size: 7.0, blood: 10, light: 0.6 }
+        .Strongman => Breed { life: 190.0, speed: 27.0, harm: 20.0, size: 12.0, blood: 18, armour: 2.0, light: 0.15 }
+        .ClownCar => Breed { life: 150000.0, speed: 42.0, harm: 24.0, size: 17.0, blood: 900, armour: 4.0, light: 0.0, boss: true }
+        .BigWheel => Breed { life: 420000.0, speed: 34.0, harm: 26.0, size: 27.0, blood: 1400, armour: 5.0, light: 0.0, boss: true }
+        .Ringmaster => Breed { life: 1300000.0, speed: 42.0, harm: 28.0, size: 13.0, blood: 2400, armour: 6.0, light: 0.0, boss: true }
     }
 }
 
@@ -103,6 +125,9 @@ pub fn Kind.breed(k: Kind) -> Breed {
 @derive(Copy, Eq, std.EnumTag)
 pub enum Loot { Gem, Heart, Magnet, Moonstone, Chest }
 
-/// What stands around.
+/// What stands around, in the graveyard and at the carnival.
 @derive(Copy, Eq, std.EnumTag)
-pub enum Stand { Grave, Cross, Tree, Bush, Lamp, Angel, Bones, Candles, Rubble }
+pub enum Stand {
+    Grave, Cross, Tree, Bush, Lamp, Angel, Bones, Candles, Rubble
+    Tent, Booth, Cart, Pole, Podium, Striker, Cage, Litter, Playbill
+}

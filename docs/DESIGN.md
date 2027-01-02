@@ -111,7 +111,7 @@ The ravens strike more foes in one hunt as they rise: 2 at first, 7 at level 9, 
 
 ## The dead
 
-Thirteen kinds, each with its own **health**, speed, harm and habit (`game/kinds.blood`); later in the night all have more.
+Thirteen kinds in the graveyard and fourteen at the carnival (see there), each with its own **health**, speed, harm and habit (`game/kinds.blood`); later in the night all have more.
 
 | Kind | Health | |
 |---|---|---|
@@ -130,7 +130,7 @@ Now and then one comes as an elite: larger, glowing, seven times the health, and
 
 ## One world for everyone
 
-All who have the page open are in the same graveyard on the same night. There are no rooms and no limit: whoever opens the page watches at once, and walks in with one click.
+All who have the page open and want to go to the same place are there together on the same night. There are no rooms to choose and no limit: whoever opens the page watches at once, and walks in with one click.
 
 - **Together.** Every hunter draws a crowd of their own. Spilt blood (experience) goes to all who stand near, so nobody has to race for it, and those behind the others learn faster. Where hunters stand together, the dead that come are stronger. In the first minutes it is the other way round: there they share one crowd, and the dead hit less hard, because nobody has a build yet and the night does not wait for whoever reads their cards. By minute 6.5 the full rule holds. Whoever is alone is spared a little all night: nobody can lift them up.
 - **Late?** Whoever comes in the middle of a night gets levels to choose at once, or lets fate choose.
@@ -138,7 +138,44 @@ All who have the page open are in the same graveyard on the same night. There ar
 - **Fallen.** Stand beside a fallen friend for three seconds and they rise; after twenty seconds they rise by themselves beside someone who still stands. The night is lost only when all have fallen.
 - **Calling out.** With others near there are five buttons, or Q E R F and T (`game/squad.blood`). *To me*: a banner, and who stands by it strikes faster and is hurt less. *That one*: the strongest foe about is hurt more by everybody. *Run*: all are faster for three seconds and a half. *Help*: whoever comes first heals both. Ten seconds of breath between two of them. Those far away see an arrow.
 - **The tower.** T climbs on the shoulders of the nearest one, or on top of whoever is there already. The lowest walks, all shoot, and every further hunter makes all of them 12% stronger, up to eight. When one falls, those above stand on the ground again.
-- **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the next night begins, for all, at level one.
+- **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the road goes on to the carnival, or the next night begins among graves, for all, at level one.
+
+## The Red Carnival
+
+The second place (`game/carnival.blood`, `web/fair.blood`). The graveyard is slow, dark and lonely: a crowd closes in, and one thins it out. The carnival is a **show**: loud, coloured, quick, and everybody who works there has a trick of their own. What one learns in the graveyard is to stay away from what is near; what one learns here is to **see it coming and step aside**.
+
+**How one gets there.** By winning. Until a graveyard has been won the carnival is locked: its door on the title says so, and no end of a night offers it. Whoever was out there when the sun rose, however long, is asked at once and goes on with everything they have: weapons, fused things, levels, the count of the slain. There are 45 seconds to answer, because whoever does not stays behind; a place whose line has just broken goes along, and an answer survives a reload.
+
+From then on the door stays open (it is kept in the browser, like the achievements), and one may also begin there: with 40 levels to choose at the gate and twelve seconds in which nobody minds them. The dead they meet are weaker than those who wait for the winners.
+
+**Both places at once** (`wire/grounds.blood`). Since not everybody may go everywhere, several nights can go on at the same time. Everybody who wants to go to the same place is out there together; whoever wants something else than the rest at the end of a night does not vote, but simply goes, and nobody has to wait for them. The title says for each place who is there, and shows the hunters of the one it points at. If friends are only at the carnival and one may go there, it points there by itself.
+
+**The show** has twelve acts of fifty seconds. Each has a title, stars and a colour of its own, a playbill says so, and rockets go up. Its stars are more than three times as frequent as usual and enter every sixteen seconds in formation: clowns all around, acrobats from both sides at once, balloons as a wall, horses in a rank that is already running. After the twelfth act the ringmaster comes, and with him the show ends: ten minutes and his last number.
+
+**The ground** moves. Every fifth row of plots is a promenade that rolls, one to the east and the next to the west, at about half the pace of a walk. It carries hunters, the dead and spilt blood alike: with it one is quick, against it slow. Between them stand tents, stalls and posts with strings of bulbs.
+
+| Kind | Health | |
+|---|---|---|
+| Clown | 13 | the crowd; trips over his own shoes |
+| Acrobat | 11 | cartwheels in zigzag, hard to aim at |
+| Balloon | 8 | drifts over everything; bursts, hurts, and takes the next balloon along, and the next |
+| Mime | 20 | walks only while you do. Stand still and he stands still, and waits |
+| Jack | 28 | hops, all of them on two beats |
+| Horse | 54 | rears, then gallops straight ahead: a lane on the ground says where |
+| Juggler | 30 | keeps away; three clubs fly out and come back |
+| Pyramid | 48 | three on each other's shoulders, and three are left when it falls |
+| Fire Eater | 52 | takes a deep breath, then a cone of fire that follows slowly |
+| Man on Stilts | 44 | walks over everything, stops beside you and falls on you, full length |
+| Strongman | 190 | throws whoever stands next to him at you |
+| Clown Car | 150 000 | act 5. Revs, shoots off, overshoots, brakes, and everybody gets out; then pies |
+| Big Wheel | 420 000 | act 9. Came off its axle: rolls over everything, stands, and throws its bulbs about in spirals and rings with a way out |
+| Ringmaster | 1 300 000 | after act 12. The whip, rings of fire to jump through, in his hat and out of it behind you, and every act once more. At half his life the audience wants to see the car again |
+
+Whatever hits hard is shown first, for about half a second, on the ground: a lane, a cone, the shadow of whoever is thrown. What is thrown is slow and bright. That is why it may hurt so much.
+
+**Houses** there are caravans, five of them, between two promenades. **The ball** is only in the graveyard.
+
+**How hard it is.** Bots alone in the night, with one pair fused in every house: they win 65% of the nights in the graveyard. Of those who go on to the carnival from there, about a third win that as well; of those who begin there, one in four (9 of 36). Either way it is lost anywhere from the fourth act to the last number, where the ringmaster gets a good share of them.
 
 ## What nobody expects
 
@@ -153,10 +190,10 @@ Everything in this game teaches one thing: the dead come for you, and you walk a
 
 ## Achievements
 
-199 of them in ten chapters: the night, the dead, bosses, weapons, abilities, bonds, fusions, finds, together, secrets. The book opens from the title, the pause and the end of a night; left and right turn its leaves. What comes during a night is announced at the lower left, one after the other, each with the sound `feat`, and listed again at the end. What comes while the book or the end is open is only heard, once for all.
+226 of them in eleven chapters: the night, the dead, bosses, the carnival, weapons, abilities, bonds, fusions, finds, together, secrets. The book opens from the title, the pause and the end of a night; left and right turn its leaves. What comes during a night is announced at the lower left, one after the other, each with the sound `feat`, and listed again at the end. What comes while the book or the end is open is only heard, once for all.
 
 - **What they ask for** stands in one list (`game/feats.blood`): so much in all nights together, so much in one night, something at its last level, a bond awake. What the book says is worked out from that, so it cannot promise anything else. The numbers were measured with bots: a won night has about 12 000 slain, 60 levels, 3 bonds and 14 coffins.
-- **Who waits further into the night** is hinted at. Until one has seen a boss, the book shows its outline before a red moon and says when something comes, not what, with the time held out so far as the way there (`Goal.omen`, `Feat.road`). After that it counts how much of its life was gone at best, and the end of a lost night says how close one was.
+- **Who waits further into the night** is hinted at. Until one has seen a boss, the book shows its outline before a red moon and says when something comes, not what, with the time held out so far as the way there (`Goal.omen`, `Feat.road`). After that it counts how much of its life was gone at best, and the end of a lost night says how close one was. At the carnival the way there is counted in acts.
 - **Fourteen secrets** have no name, no picture and no measure until they are found, only a riddle (`Goal.riddle`). With bots: "The Last Word", "The Last Drop" and "Cut Short" come in about one night of ten, "Spring Tide" in one of two; standing still and walking away nobody does by accident. Three of them only the page can know: the clock on the wall, the name, the open book.
 - **The server counts** (`game/tally.blood`), the browser remembers: there are no accounts, so whoever clears the browser's storage begins anew. A page that is loaded again in the middle of a night counts nothing twice.
 - **Only what one has done oneself.** Time passes only with a weapon in hand. A boss belongs to all who were out there for a minute, a dawn to all who were for five. The levels a latecomer is given do not count as risen.
@@ -166,7 +203,7 @@ Everything in this game teaches one thing: the dead come for you, and you walk a
 
 Pixel art, drawn as letters in `art/*.blood` in one palette (`art/palette.blood`), what there is and how large in `art/index.blood`. The world is shown at 1 pixel to a unit, about 270 units high, then enlarged by a whole number without smoothing. The pixels of every picture stay that large, but what moves does so by quarters of them, or it would jerk. The ground trembles only as much as the strongest thing that bursts, never as the sum of all.
 
-- Night in a graveyard. Light comes from the hunter's lantern, fire and spells: pictures are drawn in plain daylight colours, the game darkens them.
+- Night in a graveyard, or at a fair: there colours are loud, stripes are red and white, yellow and blue, and the light changes with the act. Light comes from the hunter's lantern, fire and spells: pictures are drawn in plain daylight colours, the game darkens them.
 - Dark outline (`0`, or a very dark tone of the thing itself) around everything that moves, so that it stands out from the ground. The ground itself is quiet and dark: low contrast, no outlines.
 - Light from the upper left. Three or four tones to a material, hue shifting to cold in the shade and to warm in the light. No dithering in small things, no single stray pixels, no blurry in-between tones, no "pillow" shading that follows the outline.
 - Silhouette first: every foe is known by its shape at a glance, in a crowd, at three times its size.

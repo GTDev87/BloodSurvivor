@@ -8,6 +8,15 @@ pub const PACE: f64 = 78.0
 pub const PLOT: f64 = 72.0
 pub const HERO_SIZE: f64 = 5.0
 
+/// Where a night is spent. Both places lie on the same endless ground, the carnival so far to the east that nobody gets there on foot: where something is says which
+/// place it is in, and whoever asks for what stands there or walks there need not be told.
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Place { Graveyard, Carnival }
+/// The plot on which the carnival has its middle.
+priv const EAST: i64 = 10000
+pub fn Place.middle(p: Place) -> f64 { if p is .Carnival { EAST.to_f64() * PLOT } else { 0.0 } }
+pub fn place_of(x: f64) -> Place { if x > EAST.to_f64() * PLOT / 2.0 { .Carnival } else { .Graveyard } }
+
 @derive(Copy)
 pub struct Prop {
     kind: Stand
@@ -20,6 +29,7 @@ pub struct Prop {
 
 /// What stands on this plot. It keeps 16 pixels from the plot's edge, so whoever is near it is on the same plot.
 pub fn plot(px: i64, py: i64) -> Option<Prop> {
+    if px > EAST / 2 { return fair_plot(px, py) }
     if px >= -1 && px <= 0 && py >= -1 && py <= 0 { return .None }
     // Larger regions have a face of their own: rows of graves, a wood, open ground.
     let area = place_hash((px + 4000) / 6, (py + 4000) / 5, 11)
@@ -50,9 +60,64 @@ pub fn plot(px: i64, py: i64) -> Option<Prop> {
             .Bones => 0.0
             .Candles => 0.0
             .Rubble => 0.0
+            _ => 0.0
         }
         look: (place_hash(px, py, 4) * 256.0).to_u8()
     })
+}
+
+/// The rolling promenades of the carnival: broad belts that run through it from end to end, one to the east, the next to the west. Whoever is on one goes along.
+pub const BELT_EVERY: i64 = 5
+/// How far its edges are from those of its row of plots, and how fast it is.
+pub const BELT_EDGE: f64 = 12.0
+pub const BELT_PACE: f64 = 36.0
+/// Is this row of plots a promenade? And which way does it run: 1 to the right, -1 to the left.
+pub fn is_belt(py: i64) -> bool { wrap(py, BELT_EVERY) == 2 }
+pub fn belt_way(py: i64) -> f64 { if wrap(py, BELT_EVERY * 2) == 2 { 1.0 } else { -1.0 } }
+priv fn wrap(n: i64, by: i64) -> i64 { (n % by + by) % by }
+/// How fast the ground moves here, to the right.
+pub fn belt(x: f64, y: f64) -> f64 {
+    if place_of(x) is .Graveyard { return 0.0 }
+    let py = plot_of(y)
+    let at = y - py.to_f64() * PLOT
+    if !is_belt(py) || at < BELT_EDGE || at > PLOT - BELT_EDGE { 0.0 } else { BELT_PACE * belt_way(py) }
+}
+
+/// The posts that carry the strings of bulbs stand along both sides of every promenade, on every other plot.
+pub fn is_post(px: i64, py: i64) -> bool { px % 2 == 0 && (is_belt(py + 1) || is_belt(py - 1)) }
+
+/// What stands on a plot of the carnival.
+priv fn fair_plot(px: i64, py: i64) -> Option<Prop> {
+    let (x, y) = (px.to_f64() * PLOT, py.to_f64() * PLOT)
+    let look = (place_hash(px, py, 84) * 256.0).to_u8()
+    if is_belt(py) { return .None }
+    if is_post(px, py) { return .Some(Prop { kind: .Pole, x: x + 36.0, y: y + if is_belt(py + 1) { 54.0 } else { 20.0 }, size: 3.0, look }) }
+    if px >= EAST - 1 && px <= EAST && py >= -1 && py <= 0 { return .None }
+    // Stalls, then tents, then what lies behind them.
+    let area = place_hash(px / 5, (py + 2 - wrap(py + 2, BELT_EVERY)) / BELT_EVERY, 81)
+    let share = if area < 0.4 { 0.5 } else if area < 0.75 { 0.42 } else { 0.34 }
+    let what = place_hash(px, py, 82)
+    if what > share { return .None }
+    let pick = what / share
+    let kind: Stand = if area < 0.4 {
+        if pick < 0.26 { .Booth } else if pick < 0.52 { .Cart } else if pick < 0.68 { .Striker } else if pick < 0.8 { .Podium } else if pick < 0.9 { .Litter } else { .Playbill }
+    } else if area < 0.75 {
+        if pick < 0.58 { .Tent } else if pick < 0.72 { .Podium } else if pick < 0.86 { .Playbill } else { .Litter }
+    } else {
+        if pick < 0.34 { .Cage } else if pick < 0.54 { .Podium } else if pick < 0.64 { .Tent } else if pick < 0.84 { .Litter } else { .Playbill }
+    }
+    let size = match kind {
+        .Tent => 17.0
+        .Booth => 9.0
+        .Cart => 10.0
+        .Podium => 11.0
+        .Striker => 6.0
+        .Cage => 13.0
+        _ => 0.0
+    }
+    // What is large has less room to stand somewhere else.
+    let loose = if size == 0.0 { 40.0 } else { 52.0 - 2.0 * size }
+    .Some(Prop { kind, x: x + 36.0 + (place_hash(px, py, 85) - 0.5) * loose, y: y + 36.0 + (place_hash(px, py, 83) - 0.5) * loose, size, look })
 }
 
 pub fn plot_of(v: f64) -> i64 { std.f64.floor(v / PLOT).to_i64() }
@@ -71,9 +136,9 @@ pub fn clear_of(x: f64, y: f64, size: f64) -> (f64, f64) {
     (p.x + dx / d * least, p.y + dy / d * least)
 }
 
-/// One step of a hunter. The page runs this as well.
+/// One step of a hunter. The page runs this as well. Without a direction it is only what the ground does.
 pub fn walk(x: f64, y: f64, dx: f64, dy: f64, stride: f64) -> (f64, f64) {
     let far = std.f64.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
     let by = PACE * stride * STEP / far
-    clear_of(x + dx * by, y + dy * by, HERO_SIZE)
+    clear_of(x + dx * by + belt(x, y) * STEP, y + dy * by, HERO_SIZE)
 }

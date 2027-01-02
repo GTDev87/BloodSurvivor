@@ -87,6 +87,9 @@
 .note.doom { display: block; text-align: center; background: none; border: 0; text-shadow: var(--px) var(--px) 0 var(--ink); }
 #toast .note.doom { max-width: 98vw; } #toast .note.doom b { font: calc(var(--title) * .5)/1 var(--font-title); color: #ff4a4a; white-space: nowrap; }
 .note.doom span { color: var(--pale); }
+/* A playbill of the carnival: cheap paper, two inks. */
+.note.bill { display: block; text-align: center; background: #f2dfae; border: 0; box-shadow: 0 0 0 var(--px) #a81824, 0 0 0 calc(2 * var(--px)) #f2dfae, 0 0 0 calc(3 * var(--px)) var(--ink); padding: calc(3 * var(--px)) calc(10 * var(--px)); margin: calc(3 * var(--px)) 0; }
+.note.bill em { font-style: normal; color: #7a4a2a; } #toast .note.bill b { color: #a81824; font-size: max(20px, var(--text)); margin-top: calc(1 * var(--px)); } .note.bill span { color: #3a2430; }
 @keyframes come { from { transform: translateY(calc(-6 * var(--px))); opacity: 0; } }
 
 /* ---- over the world ---- */
@@ -98,7 +101,7 @@
 .main:hover { background: #c8242e; }
 .main.down { transform: translateY(calc(2 * var(--px))); box-shadow: inset 0 var(--px) 0 #e0484a; }
 .quiet { padding: calc(4 * var(--px)) calc(8 * var(--px)); background: #2a2035; color: var(--pale); }
-.quiet:hover { background: #3a2c49; }
+.quiet:hover { background: #3a2c49; } .quiet.pick { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold); }
 .row { display: flex; flex-wrap: wrap; gap: calc(6 * var(--px)); align-items: center; justify-content: center; }
 .keys { color: var(--dull); }
 .wait { animation: glow 1.2s steps(6) infinite alternate; }
@@ -111,7 +114,13 @@
 .enter { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(4 * var(--px)); text-shadow: none; margin: calc(4 * var(--px)) 0; }
 .enter input { width: calc(96 * var(--px)); padding: calc(4 * var(--px)) calc(6 * var(--px)); background: #0d0a12d0; border: var(--px) solid #5a4668; font-size: max(18px, var(--small)); color: var(--bright); border-radius: 0; }
 .enter input::placeholder { color: #8a7a94; }
+/* Where the night is to be. */
+#places { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(4 * var(--px)); text-shadow: none; } #places:empty { display: none; }
+#places button { display: grid; gap: calc(2 * var(--px)); width: calc(104 * var(--px)); max-width: 44vw; min-height: 44px; align-content: center; padding: calc(4 * var(--px)); background: #17111fd0; color: var(--dull); box-shadow: 0 0 0 var(--px) var(--line); }
+#places button:hover { background: #2a2035; } #places button.open { background: #2a2035; color: var(--pale); box-shadow: 0 0 0 var(--px) var(--gold); } #places button[data-do='carnival'].open { background: #5a1024; box-shadow: 0 0 0 var(--px) #ff8ad0; } #screen #places button:not(.open) b { color: var(--pale); } #places button.locked { background: #100c16d0; cursor: not-allowed; } #screen #places button.locked b { color: var(--dull); }
+#places button.locked b::before { content: ''; display: inline-block; --c: linear-gradient(var(--dull) 0 0) no-repeat; width: calc(5 * var(--px)); height: calc(7 * var(--px)); margin-right: calc(4 * var(--px)); vertical-align: calc(-1 * var(--px)); background: var(--c) 0 calc(3 * var(--px)) / 100% calc(4 * var(--px)), var(--c) var(--px) 0 / calc(3 * var(--px)) var(--px), var(--c) var(--px) 0 / var(--px) calc(3 * var(--px)), var(--c) calc(3 * var(--px)) 0 / var(--px) calc(3 * var(--px)); }
 .best { color: var(--gold); }
+.fork { max-width: calc(260 * var(--px)); color: var(--pale); } #screen .fork b { color: var(--gold); }
 
 .choice { display: grid; justify-items: center; gap: calc(4 * var(--px)); text-shadow: var(--px) var(--px) 0 var(--ink); max-width: 100%; max-height: 100%; overflow-y: auto; scrollbar-width: none; pointer-events: auto; padding: calc(3 * var(--px)); box-sizing: border-box; }
 /* How long the dead keep away while others play on. */

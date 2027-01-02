@@ -1,0 +1,932 @@
+/// The music of the Red Carnival. A steam organ that has not been tuned since its tuner died, and the band that marches in
+/// behind it. Two pieces: the galop of the fairground in three layers, and the screamer for the three stars of the show.
+///
+/// The galop: 84 seconds at 160 beats a minute, in D minor.
+///
+///   bars  1-8    A    the tune: it grins (F sharp), laughs in E flat, and in the sixth bar everybody lets go: it falls down the
+///                     stairs alone, and three blows catch it at the bottom
+///   bars  9-16   A'   the same in a hurry, without a stop, the laugh goes upstairs, and it ends in F as if nothing were wrong
+///   bars 17-24   B    a strong man's song in F; B flat turns to B flat minor before one can clap
+///   bars 25-32   A''  the tune in the cellar, the roundabout above it
+///   bars 33-36        the barrel sticks, and climbs a half step with every turn until the steam gives out; the crowd holds its breath
+///   then 16 bars of a waltz: the tune in D major, whirling, once a half step too high (the same pulse, three to a bar)
+///   last 8 bars  A''' the tune in E flat minor. The laugh is in E now, and E is the way home to D.
+namespace bloodshot.survivor
+
+/// One whistle of the steam organ: almost a pure tone, with the puff of steam at its start, a hiss around it and a tuning of its own.
+@derive(Copy)
+pub struct Pipe {
+    pub env: Env = Env { attack: 0.009, decay: 0.10, sustain: 0.80, release: 0.030 }
+    /// How loud the first five partials are.
+    pub tone: [f32; 5] = [1.0, 0.46, 0.20, 0.09, 0.04]
+    pub chiff: f32 = 0.55
+    pub steam: f32 = 0.05
+    /// Cents by which a whistle may be wrong. Each is always wrong by the same.
+    pub sour: f32 = 9.0
+    /// Every whistle has two weaker ones beside it, left and right, so many cents lower and higher: it swims, but never drowns.
+    pub beat: f32 = 7.0
+    pub ranks: f32 = 0.38
+    pub shake: f32 = 0.10
+    /// Semitones it sinks when the steam gives out.
+    pub droop: f32 = 0.0
+    pub gain: f32 = 0.16
+    pub place: Place = Place {}
+}
+
+pub fn Desk.pipe(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, v: Pipe) {
+    let wrong = v.sour * audio.fast_sin01(audio.wrap01(midi * 0.381966))
+    let hz = audio.midi_to_hz(midi + wrong * 0.01)
+    let held_s = held.to_f32() / RATE
+    let (gl, gr) = audio.equal_power_pan(v.place.pan)
+    let apart = audio.fast_exp2(v.beat / 1200.0)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let c: f32 = 0.0
+    let da: f32 = 0.0
+    let hiss = audio.CytomicSvf.new(hz * 2.0, 2.2)
+    let puff = audio.CytomicSvf.new(hz * 3.1, 1.1)
+    let dice: u64 = 0x57EA_3000u64 + at * 7 + (midi * 10.0).to_u64()
+    let sway: f32 = 0.0
+    for i in 0..(held + v.env.tail()) {
+        let t = i.to_f32() / RATE
+        if (i & 31) == 0 {
+            let u = audio.clamp_f32(t / held_s, 0.0, 1.0)
+            let pitch = hz * audio.fast_exp2((-0.35 * audio.fast_exp(t / -0.014) - v.droop * u * u) / 12.0)
+            da = pitch / RATE
+            sway = v.shake * audio.fast_sin01(audio.wrap01(((at + i) % 480000).to_f32() / RATE * 6.3))
+        }
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        for k in 0..5 {
+            let n = (k + 1).to_f32()
+            if hz * n < 9000.0 {
+                let x = v.tone[k] * audio.fast_sin01(audio.wrap01(a * n))
+                l = l + x
+                r = r + x
+                if k < 3 {
+                    l = l + v.tone[k] * v.ranks * audio.fast_sin01(audio.wrap01(b * n))
+                    r = r + v.tone[k] * v.ranks * audio.fast_sin01(audio.wrap01(c * n))
+                }
+            }
+        }
+        a = audio.wrap01(a + da)
+        b = audio.wrap01(b + da / apart)
+        c = audio.wrap01(c + da * apart)
+        let white = audio.rng_bipolar(mut dice)
+        let air = hiss.step(.BandPass, white) * v.steam * 4.0 + puff.step(.BandPass, white) * v.chiff * 2.0 * audio.fast_exp(t / -0.011)
+        let e = v.env.at(t, held_s) * vel * v.gain * (1.0 + sway)
+        d.add(at + i, (l + air) * e * gl, (r + air) * e * gr, v.place.hall, v.place.echo)
+    }
+}
+
+/// Brass: two players on one part, who never agree to the last cent nor to the last moment. The lips are a saw; the breath
+/// decides how many partials speak, and a moment late, as in a real horn; and the bell keeps the low ones for itself and lets
+/// the others out. Blown softly it is a horn, hard a trumpet, low a tuba.
+@derive(Copy)
+pub struct Brass {
+    pub env: Env = Env { attack: 0.014, decay: 0.12, sustain: 0.74, release: 0.035 }
+    /// How many partials speak at full breath, and at none.
+    pub open: f32 = 7.0
+    pub shut: f32 = 1.5
+    /// Below this the bell radiates less and less, and here it rings.
+    pub bell: f32 = 1500.0
+    pub ring: f32 = 0.35
+    /// How much of the low partials gets out all the same.
+    pub warm: f32 = 0.30
+    /// How far the two of them drift, each for himself, and how loud the second one is beside the first.
+    pub cents: f32 = 6.0
+    pub second: f32 = 0.5
+    pub vibrato: f32 = 0.0
+    pub wait: f32 = 0.18
+    /// Semitones from which it slides into the note, and how long it takes.
+    pub bend: f32 = -0.4
+    pub slide: f32 = 0.03
+    /// A tongue that rolls while it blows: 0 to 1.
+    pub growl: f32 = 0.0
+    /// The consonant at the start of a note.
+    pub tongue: f32 = 0.30
+    /// What lies below is left to the big drum.
+    pub floor: f32 = 0.0
+    pub gain: f32 = 0.16
+    pub place: Place = Place {}
+}
+
+pub fn Desk.brass(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, v: Brass) {
+    let hz = audio.midi_to_hz(midi)
+    let held_s = held.to_f32() / RATE
+    let force = audio.clamp_f32(vel, 0.0, 1.1)
+    let keep = 1.0 - audio.fast_exp(-6.2832 * v.bell / RATE)
+    for who in 0..(if v.second > 0.0 { 2u64 } else { 1u64 }) {
+        let side: f32 = if v.second <= 0.0 { 0.0 } else if who == 0 { -0.10 } else { 0.28 }
+        let loud = vel * v.gain * (if who == 0 { 1.0 } else { v.second })
+        let (gl, gr) = audio.equal_power_pan(audio.clamp_f32(v.place.pan + side, -1.0, 1.0))
+        let dice: u64 = 0xB7A5_5000u64 + at * 3 + (midi * 10.0).to_u64() + who * 7919
+        // The second one comes in a few milliseconds after the first.
+        let late = (0.0005 + 0.0045 * audio.rng_u01(mut dice)) * (1 + who).to_f32() * 0.5
+        let lips = audio.CytomicSvf.new(600.0, 0.62)
+        let tube = audio.CytomicSvf.new(900.0, 0.62)
+        let rim = audio.CytomicSvf.new(v.bell, 1.3)
+        let spit = audio.CytomicSvf.new(v.bell * 1.15, 1.0)
+        let thin = audio.CytomicSvf.new(if v.floor > 0.0 { v.floor } else { 20.0 }, 0.6)
+        let phase: f32 = 0.17 + 0.09 * who.to_f32()
+        let roll: f32 = audio.rng_u01(mut dice)
+        let pitch = hz
+        let kept: f32 = 0.0
+        let bright: f32 = 0.0
+        let off: f32 = (if who == 0 { -0.5 } else { 0.5 }) * v.cents
+        let want: f32 = off
+        let rough: f32 = 1.0
+        for i in 0..(held + v.env.tail() + frames(late)) {
+            let t = i.to_f32() / RATE - late
+            if t < 0.0 { continue }
+            let breath = v.env.at(t, held_s)
+            bright = bright + 0.0026 * (breath - bright)
+            if (i & 31) == 0 {
+                if (i & 2047) == 0 { want = 0.5 * off + v.cents * audio.rng_bipolar(mut dice) }
+                off = off + 0.02 * (want - off)
+                let bloom = audio.clamp_f32((t - v.wait) * 5.0, 0.0, 1.0)
+                let lip = v.vibrato * bloom * audio.fast_sin01(audio.wrap01(t * (5.7 + 0.5 * who.to_f32())))
+                let from = if t < v.slide { v.bend * (1.0 - t / v.slide) } else { 0.0 }
+                pitch = hz * audio.fast_exp2(((lip + off) * 0.01 + from) / 12.0)
+                let cut = audio.clamp_f32(hz * (v.shut + (v.open - v.shut) * bright * force), 140.0, 6000.0)
+                lips.set_params(cut, 0.62)
+                tube.set_params(cut * 1.5, 0.62)
+                if v.growl > 0.0 {
+                    roll = audio.wrap01(roll + 32.0 * (24.0 + 3.0 * audio.rng_bipolar(mut dice)) / RATE)
+                    rough = 1.0 - v.growl * (0.5 - 0.5 * audio.fast_sin01(roll))
+                }
+            }
+            let x = tube.step(.LowPass, lips.step(.LowPass, saw(mut phase, pitch / RATE)))
+            kept = kept + keep * (x - kept)
+            let y = x - (1.0 - v.warm) * kept + rim.step(.BandPass, x) * v.ring
+            if v.floor > 0.0 { y = thin.step(.HighPass, y) }
+            let air = spit.step(.BandPass, audio.rng_bipolar(mut dice)) * (v.tongue * audio.fast_exp(t / -0.009) + 0.02)
+            let g = breath * loud * rough
+            d.add(at + i, (y + air) * g * gl, (y + air) * g * gr, v.place.hall, v.place.echo)
+        }
+    }
+}
+
+/// A bar of steel, a bar of rosewood, and a hollow block.
+priv const STEEL: [Partial; 4] = [Partial { ratio: 1.0, amp: 0.80, ring: 1.0 }, Partial { ratio: 2.76, amp: 0.34, ring: 0.34 }, Partial { ratio: 5.40, amp: 0.13, ring: 0.12 }, Partial { ratio: 0.5, amp: 0.05, ring: 0.6 }]
+priv const ROSE: [Partial; 3] = [Partial { ratio: 1.0, amp: 0.85, ring: 1.0 }, Partial { ratio: 3.0, amp: 0.34, ring: 0.30 }, Partial { ratio: 6.2, amp: 0.16, ring: 0.10 }]
+priv const BLOCK: [Partial; 3] = [Partial { ratio: 1.0, amp: 0.8, ring: 1.0 }, Partial { ratio: 1.51, amp: 0.4, ring: 0.7 }, Partial { ratio: 3.7, amp: 0.2, ring: 0.3 }]
+/// A triangle has no note of its own.
+priv const IRON: [Partial; 4] = [Partial { ratio: 1.0, amp: 0.4, ring: 1.0 }, Partial { ratio: 1.83, amp: 0.5, ring: 0.8 }, Partial { ratio: 2.71, amp: 0.3, ring: 0.6 }, Partial { ratio: 3.4, amp: 0.2, ring: 0.4 }]
+
+/// Whoever plays a tune or a chord.
+@derive(Copy)
+pub enum Player {
+    Steam { v: Pipe }
+    Horn { v: Brass }
+    Glock { long: f32, gain: f32, place: Place }
+    Xylo { gain: f32, place: Place }
+    /// Many throats, one short shout each.
+    Ha { gain: f32 }
+}
+
+pub fn Desk.voice(mut d: Desk, at: u64, held: u64, midi: f32, vel: f32, who: Player) {
+    match who {
+        .Steam { v } => d.pipe(at, held, midi, vel, v)
+        // Whatever is blown is never quite on the beat, and never off it.
+        .Horn { v } => d.brass(at + (at / 600 * 37 + midi.to_u64() * 53) % 180, held, midi, vel, v)
+        .Glock { long, gain, place } => d.ring(at, audio.midi_to_hz(midi), long, gain * vel, STEEL, place)
+        .Xylo { gain, place } => {
+            d.ring(at, audio.midi_to_hz(midi), 0.26, gain * vel, ROSE, place)
+            d.gust(at, Gust { from: 2600.0, to: 1800.0, q: 1.0, attack: 0.0006, decay: 0.0035, gain: gain * vel * 0.8, seed: at / 1800 + 7, place })
+        }
+        .Ha { gain } => {
+            d.gust(at, Gust { from: 1300.0, to: 900.0, q: 0.9, attack: 0.012, decay: 0.020, gain: gain * vel * 0.5, seed: at / 1800 + 3, place: Place { hall: 0.3 } })
+            d.sing(at, held, midi, gain * vel, 0.0, Choir { from: audio.Vowel.A, to: audio.Vowel.A, attack: 0.016, release: 0.05, bright: 0.72, breath: 0.22, hall: 0.35 })
+        }
+    }
+}
+
+/// A strain of a march: frames to a sixteenth, the sixteenth with which it begins, how many make a bar, and its chords.
+pub struct Strain {
+    pub step: u64
+    pub from: u64
+    pub bar: u64
+    pub bars: u64
+    pub h: Vec<Harmony>
+}
+
+pub fn strain(step: u64, from: u64, bar: u64, chords: str) -> Strain {
+    let h = changes(chords)
+    let n = h.len() / 2
+    Strain { step, from, bar, bars: n, h }
+}
+
+pub fn Strain.at(s: Strain, k: u64) -> u64 { (s.from + k) * s.step }
+pub fn Strain.long(s: Strain) -> u64 { s.bars * s.bar }
+
+/// The chord at sixteenth `k`: two to a bar of four, one to a bar of three.
+pub fn Strain.chord(s: Strain, k: u64) -> u64 {
+    let i = k / s.bar * 2 + (if s.bar == 16 && k % s.bar >= 8 { 1u64 } else { 0u64 })
+    if i < s.h.len() { i } else { s.h.len() - 1 }
+}
+
+/// How long the letter at `k` is held by the `~` after it, within its bar.
+priv fn Strain.held(s: Strain, steps: str, k: u64) -> u64 {
+    let hold: u64 = 1
+    while (k + hold) % s.bar != 0 && steps.byte((k + hold) % steps.len()) == '~' { hold += 1 }
+    hold * s.step
+}
+
+/// A march breathes between its eighths: long notes are held, the quick ones are bound, and what lies between is short.
+priv fn touch(len: u64, crisp: f32) -> f32 { if len == 2 { crisp } else if len == 1 { 0.92 } else { 0.90 } }
+
+pub fn Desk.tell(mut d: Desk, s: Strain, notes: [Note], shift: f32, vel: f32, crisp: f32, who: Player) {
+    for n in notes {
+        let held = ((n.len * s.step).to_f32() * touch(n.len, crisp)).to_u64()
+        d.voice(s.at(n.at), held, n.midi + shift, n.weight(s.bar) * vel, who)
+    }
+}
+
+/// Is this note one of the chord's?
+pub fn Harmony.has(h: Harmony, midi: i32) -> bool {
+    for t in h.tones { if (midi - t) % 12 == 0 { return true } }
+    false
+}
+
+/// The voice under a tune, as the second trumpet finds it: the next tone of the chord at least a third below, and where the tune
+/// only passes through, alongside at the same distance.
+pub fn Strain.second(s: Strain, notes: [Note]) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let gap: f32 = 4.0
+    for k in 0..notes.len() {
+        let j = notes.len() - 1 - k
+        let n = notes[j]
+        let m = n.midi.to_i32()
+        let i = s.chord(n.at)
+        if s.h[i].has(m) {
+            let down: i32 = 3
+            while !s.h[i].has(m - down) { down += 1 }
+            gap = down.to_f32()
+        }
+        out.push(Note { midi: n.midi - gap, ..n })
+    }
+    out
+}
+
+/// The bass of a march as it is written: whatever the length of a note, the tuba lets go of it after `most` sixteenths.
+pub fn Desk.tread(mut d: Desk, s: Strain, line: str, most: u64, vel: f32, v: Brass) {
+    for n in tune(line, s.bar) {
+        let k = n.at % s.bar
+        let loud: f32 = if k == 0 { 1.0 } else if k % 8 == 0 { 0.94 } else { 0.84 }
+        d.brass(s.at(n.at), (if n.len < most { n.len } else { most }) * s.step * 86 / 100, n.midi, loud * vel, v)
+    }
+}
+
+/// And what comes after the bass: the whole chord, in a rhythm.
+pub fn Desk.pah(mut d: Desk, s: Strain, low: i32, steps: str, vel: f32, who: Player) {
+    for k in 0..s.long() {
+        let loud = accent(steps.byte(k % steps.len()))
+        if loud <= 0.0 { continue }
+        let held = s.held(steps, k) * 80 / 100
+        for m in s.h[s.chord(k)].voicing(low) { d.voice(s.at(k), held, m.to_f32(), loud * vel, who) }
+    }
+}
+
+/// Round and round: digits climb the ladder of the chord from `low`.
+pub fn Desk.whirl(mut d: Desk, s: Strain, low: i32, steps: str, vel: f32, who: Player) {
+    for k in 0..s.long() {
+        let c = steps.byte(k % steps.len())
+        if c < '0' || c > '9' { continue }
+        let loud: f32 = if k % 4 == 0 { 1.0 } else if k % 2 == 0 { 0.82 } else { 0.66 }
+        d.voice(s.at(k), s.step * 8 / 10, s.h[s.chord(k)].step(low, (c - '0').to_u64()), loud * vel, who)
+    }
+}
+
+/// The big drum.
+pub fn Desk.boom(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: -0.06, hall: 0.16 }
+    d.thump(at, Thump { from: 150.0, to: 72.0, fall: 0.018, decay: 0.070, drive: 0.5, gain: 0.44 * vel, place })
+    d.gust(at, Gust { from: 900.0, to: 320.0, q: 0.7, decay: 0.016, gain: 0.75 * vel, seed: 401, place })
+}
+
+/// The drum that belongs to the organ: no bigger than a cheese, so that the big one of the band has the cellar to itself.
+pub fn Desk.tub(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: 0.08, hall: 0.14 }
+    d.thump(at, Thump { from: 210.0, to: 98.0, fall: 0.014, decay: 0.048, drive: 0.4, gain: 0.40 * vel, place })
+    d.gust(at, Gust { from: 1200.0, to: 480.0, q: 0.7, decay: 0.011, gain: 0.60 * vel, seed: 405, place })
+}
+
+/// The little drum with wires under it.
+pub fn Desk.side(mut d: Desk, at: u64, vel: f32) {
+    let place = Place { pan: 0.10, hall: 0.14 }
+    let seed = at / 900 + 411
+    d.thump(at, Thump { from: 430.0, to: 226.0, fall: 0.006, decay: 0.019, attack: 0.0007, gain: 0.26 * vel, place })
+    d.gust(at, Gust { from: 2500.0, to: 1800.0, q: 0.5, attack: 0.0008, decay: 0.030, gain: 0.80 * vel, seed, place })
+    d.gust(at, Gust { from: 5600.0, to: 5000.0, q: 0.6, attack: 0.0008, decay: 0.022, gain: 0.44 * vel, seed: seed + 1, place })
+}
+
+/// Both sticks as fast as they go, for so many frames, from one loudness to another.
+pub fn Desk.roll(mut d: Desk, at: u64, long: u64, from: f32, to: f32) {
+    let every: u64 = 1500
+    let n = long / every
+    for k in 0..n {
+        let u = k.to_f32() / n.to_f32()
+        let hand: f32 = if (k & 1) == 0 { 1.0 } else { 0.84 }
+        d.side(at + k * every + (k * 7 % 5) * 30, (from + (to - from) * u * u) * hand)
+    }
+}
+
+/// Two brass plates. `long` is 1 when they may ring, and small when they are held to the coat at once.
+pub fn Desk.clash(mut d: Desk, at: u64, vel: f32, long: f32) {
+    let place = Place { pan: -0.18, hall: 0.24 }
+    d.gust(at, Gust { from: 7200.0, to: 5400.0, q: 0.5, attack: 0.0012, decay: 0.30 * long, gain: 0.42 * vel, flutter: 0.15, seed: 431, place })
+    d.gust(at, Gust { from: 3500.0, to: 3100.0, q: 1.3, attack: 0.0012, decay: 0.13 * long, gain: 0.15 * vel, seed: 432, place })
+    d.ring(at, 523.0, 0.9 * long, 0.045 * vel, [Partial { ratio: 1.0, amp: 0.5, ring: 0.6 }, Partial { ratio: 2.37, amp: 0.7, ring: 1.0 }, Partial { ratio: 3.91, amp: 0.7, ring: 0.9 }, Partial { ratio: 5.83, amp: 0.5, ring: 0.7 }], place)
+}
+
+@derive(Copy, Eq)
+pub enum Kit {
+    Boom
+    Tub
+    Side
+    Clash
+    /// The plates held to the coat at once.
+    Chick
+    Block
+    Triangle
+}
+
+pub fn Desk.drum(mut d: Desk, s: Strain, what: Kit, steps: str, vel: f32) {
+    for k in 0..s.long() {
+        let loud = accent(steps.byte(k % steps.len())) * vel
+        if loud <= 0.0 { continue }
+        let at = s.at(k)
+        match what {
+            .Boom => d.boom(at, loud)
+            .Tub => d.tub(at, loud)
+            .Side => d.side(at, loud)
+            .Clash => d.clash(at, loud, 1.0)
+            .Chick => d.clash(at, loud, 0.12)
+            .Block => d.ring(at, if k % 4 == 0 { 1046.0 } else { 784.0 }, 0.07, 0.3 * loud, BLOCK, Place { pan: 0.3, hall: 0.12 })
+            .Triangle => d.ring(at, 2260.0, 0.5, 0.16 * loud, IRON, Place { pan: 0.34, hall: 0.2 })
+        }
+    }
+}
+
+/// A slide whistle, from one note to another.
+pub fn Desk.swoop(mut d: Desk, at: u64, held: u64, from: f32, to: f32, gain: f32, place: Place) {
+    let (gl, gr) = audio.equal_power_pan(place.pan)
+    let env = Env { attack: 0.02, decay: 0.3, sustain: 0.9, release: 0.02 }
+    let held_s = held.to_f32() / RATE
+    let phase: f32 = 0.0
+    let dice: u64 = 0x5119E + at
+    let air = audio.CytomicSvf.new(2400.0, 1.0)
+    for i in 0..(held + env.tail()) {
+        let t = i.to_f32() / RATE
+        let u = audio.clamp_f32(t / held_s, 0.0, 1.0)
+        let way = u * u * (3.0 - 2.0 * u)
+        let pitch = audio.midi_to_hz(from + (to - from) * way + 0.22 * audio.fast_sin01(audio.wrap01(t * 9.0)))
+        phase = audio.wrap01(phase + pitch / RATE)
+        let x = audio.fast_sin01(phase) + 0.22 * audio.fast_sin01(audio.wrap01(phase * 2.0)) + 0.10 * audio.fast_sin01(audio.wrap01(phase * 3.0)) + air.step(.BandPass, audio.rng_bipolar(mut dice)) * 0.10
+        let e = env.at(t, held_s) * gain
+        d.add(at + i, x * e * gl, x * e * gr, place.hall, place.echo)
+    }
+}
+
+// ---- The galop ----
+
+priv const TROT: u64 = 4500
+
+/// What goes on under the tune, a strain at a time. In the sixth bar everybody lets go after the first beat, the tune falls down the
+/// stairs alone, and all of them catch it with three blows; and the last bar stamps its foot.
+priv const PAH: str = "..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~........x~x~x~~...x~..x~..x~..x~..x~..x~x~x~x~.."
+priv const PAH_ON: str = "..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~..x~x~x~x~.."
+priv const BAND_PAH: str = "..x...x...x...x...x...x...x...x...x...x...x...x...x...x...x...x...x...x...x...x.........X.X.X.....x...x...x...x...x...x.X.X.X..."
+priv const BAND_PAH_ON: str = "..x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x.X.X.X..."
+priv const BAND_PAH_HIGH: str = "..x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x...x...x...x.x.x.........X.X.X.....x...x...x.x.x...x...x.X.X.X..."
+priv const BIG: str = "X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X.......x.x.X...X...x...X...x...X...x...X.x.X..."
+priv const BIG_ON: str = "X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X...x...X.x.X..."
+/// The small drums inside the organ, and a hollow block that counts the stairs.
+priv const SMALL: str = "x...o...x...o...x...o...x...o...x...o...x...o...x...o...x...o...x...o...x...o...x.......o.o.x...x...o...x...o...x...o...x.o.x..."
+priv const SMALL_SIDE: str = "..o...o...o...oo..o...o...o...oo..o...o...o...oo..o...o...o...oo..o...o...o...oo........x.x.x.....o...o...o...oo..o...o.x.o.x..."
+priv const SMALL_BLOCK: str = "x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.x.oox.o.xooooooox.x.x...x.oox.o.x.oox.o.x.oox.o.x.x.x..."
+
+/// And the tuba. It walks wherever it can, and mostly by half steps.
+priv const LOW_GRIN: str = "D2:4 A2:4 D2:4 A2:4 | A2:4 E2:4 D2:4 A2:4 | D2:4 A2:4 D2:4 F#2:4 | G2:4 D2:4 G2:4 F2:4 | Eb2:4 Bb2:4 Eb2:4 G2:4 | A2:4 -:4 A2:2 A2:2 A2:4 | Bb2:4 F2:4 E2:4 G2:4 | A2:4 E2:4 D2:2 A2:2 D2:4"
+priv const LOW_HURRY: str = "D2:4 A2:4 D2:4 A2:4 | A2:4 E2:4 D2:4 A2:4 | D2:4 A2:4 D2:4 F#2:4 | G2:4 D2:4 G2:4 F2:4 | Eb2:4 Bb2:4 Eb2:4 G2:4 | A2:4 F2:4 A2:4 A2:4 | Bb2:4 F2:4 G2:4 B2:4 | C3:4 G2:4 F2:2 C3:2 F2:4"
+priv const LOW_STRONG: str = "F2:4 C2:4 F2:4 A2:2 B2:2 | C3:4 G2:4 C3:4 Bb2:2 A2:2 | G2:4 C2:4 E2:4 G2:2 E2:2 | F2:4 C2:4 F2:2 C2:2 D2:2 E2:2 | F2:4 C2:4 F2:4 G2:2 A2:2 | Bb2:4 F2:4 Bb2:4 Db2:4 | C2:4 F2:4 G#2:4 G#2:4 | A2:4 -:4 A2:2 G2:2 E2:2 C#2:2"
+priv const LOW_STUCK: str = "D2:4 D2:4 Eb2:4 Eb2:4 | E2:4 E2:4 F2:4 F2:4 | F#2:4 F#2:4 G2:4 G2:4 | G#2:4 G#2:4 A2:4 -:4"
+priv const LOW_ROUND: str = "D2:12 | A2:12 | G2:12 | D2:8 E2:4 | D2:12 | F#2:12 | A2:12 | E2:8 C#2:4 | D2:12 | F#2:12 | B2:12 | G2:8 Bb2:4 | A2:12 | E2:8 G2:4 | A2:12 | Bb2:4 Ab2:4 F2:4"
+priv const LOW_DIZZY: str = "Eb2:4 Bb2:4 Eb2:4 Bb2:4 | Bb2:4 F2:4 Eb2:4 Bb2:4 | Eb2:4 Bb2:4 Eb2:4 G2:4 | Ab2:4 Eb2:4 Ab2:4 F#2:4 | E2:4 B2:4 E2:4 G#2:4 | A2:4 -:4 A2:2 A2:2 A2:4 | Bb2:4 F2:4 E2:4 G2:4 | A2:4 E2:4 D2:2 A2:2 D2:4"
+
+/// The first six bars of the tune, and its two ends: home in D minor, and away in F.
+priv const GRIN: str = "D5:2 A4 D5 F5:2 D5:2 A5:2 G#5 A5 F5:4 | G5:2 F#5 G5 E5:2 C#5:2 F5:2 E5 F5 D5:4 | D5:2 A4 D5 F5:2 D5:2 A5:2 G#5 A5 F#5:4 | G5:2 D5 G5 Bb5:2 G5:2 D6:2 C#6 D6 Bb5:4 | Eb6:2 Eb6:2 Bb5:2 Bb5:2 G5:2 G5:2 Eb5:4 | A5 G#5 G5 F#5 F5 E5 Eb5 D5 C#5:2 E5:2 A5:4"
+priv const GRIN_HOME: str = "D6:2 C#6 D6 Bb5:2 F5:2 Bb5:2 A5 Bb5 G5:2 E5:2 | G5:2 F#5 G5 E5:2 C#5:2 D5:2 A5:2 D6:2 -:2"
+priv const GRIN_AWAY: str = "D6:2 C#6 D6 Bb5:2 F5:2 B5:2 A#5 B5 G5:2 D5:2 | Bb5:2 A5 Bb5 G5:2 E5:2 F5:2 A5:2 C6:2 -:2"
+priv const GRIN_CHORDS: str = "Dm A7,Dm Dm,D7 Gm Eb Dm/A,A7 Bb,E0 A7,Dm"
+priv const AWAY_CHORDS: str = "Dm A7,Dm Dm,D7 Gm Eb Dm/A,A7 Bb,G7 C7,F"
+
+/// In a hurry.
+priv const HURRY: str = "D5 A4 D5 E5 F5 D5 A4 D5 A5 G#5 A5 Bb5 A5 F5 D5 F5 | G5 F#5 G5 A5 G5 E5 C#5 E5 F5 E5 F5 G5 F5:4 | D5 A4 D5 E5 F5 D5 A4 D5 A5 G#5 A5 Bb5 A5:2 F#5:2 | G5 F#5 G5 A5 Bb5 G5 D5 G5 D6 C#6 D6 Eb6 D6:2 Bb5:2 | Eb5:2 Eb5:2 G5:2 G5:2 Bb5:2 Bb5:2 Eb6:4 | A5 G#5 G5 F#5 F5 E5 Eb5 D5 C#5 E5 A5 C#6 E6:4"
+
+/// The strong man.
+priv const STRONG: str = "A5:4 G#5:2 A5:2 C6:6 A5:2 | Bb5:4 A5:2 Bb5:2 G5:6 -:2 | G5:4 F#5:2 G5:2 Bb5:6 G5:2 | A5:2 G#5:2 A5:2 C6:2 F5:6 -:2 | A5:4 G#5:2 A5:2 Eb6:6 C6:2 | D6:4 C#6:2 D6:2 Db6:6 Bb5:2 | A5:4 C6:4 B5:4 D6:4 | C#6:4 -:4 A5:2 G#5 G5 F#5 F5 E5 Eb5"
+priv const STRONG_CHORDS: str = "F C7 C7 F F,F7 Bb,Bbm F/C,G#o A7"
+
+/// The barrel sticks.
+priv const STUCK: str = "F5 E5 F5 D5 F5 E5 F5 D5 F#5 F5 F#5 Eb5 F#5 F5 F#5 Eb5 | G5 F#5 G5 E5 G5 F#5 G5 E5 A5 G#5 A5 F5 A5 G#5 A5 F5 | C6 B5 C6 A5 C6 B5 C6 A5 D6 C#6 D6 Bb5 D6 C#6 D6 Bb5 | D6 C#6 D6 B5 D6 C#6 D6 B5 E6:2 C#6:2 -:4"
+priv const STUCK_CHORDS: str = "Dm,Ebo E0,Dm/F D7/F#,Gm G#o,A7"
+
+/// The roundabout.
+priv const ROUND: str = "D5:4 A4:2 D5:2 F#5:4 | A5:8 F#5:4 | G5:4 D5:2 G5:2 Bb5:4 | D6:8 Bb5:4 | A5:4 G#5:2 A5:2 F#5:4 | D6:8 A5:4 | G5:4 F#5:2 G5:2 E5:4 | C#5:4 E5:4 A5:4"
+priv const ROUND_ON: str = "D5:4 A4:2 D5:2 F#5:4 | A#5:8 F#5:4 | B5:4 F#5:2 B5:2 D6:4 | D6:8 Bb5:4 | A5:4 G#5:2 A5:2 F#5:4 | G5:4 Bb5:4 E5:4 | C#5:4 E5:4 G5:4 | Bb5:2 A5:2 Ab5:2 Gb5:2 F5:2 D5:2"
+priv const ROUND_CHORDS: str = "D D Gm Gm D D A7 A7 D F# Bm Gm D/A E0 A7 Bb7"
+
+/// Half a step too high, and home again.
+priv const DIZZY: str = "Eb5:2 Bb4 Eb5 Gb5:2 Eb5:2 Bb5:2 A5 Bb5 Gb5:4 | Ab5:2 G5 Ab5 F5:2 D5:2 Gb5:2 F5 Gb5 Eb5:4 | Eb5:2 Bb4 Eb5 Gb5:2 Eb5:2 Bb5:2 A5 Bb5 G5:4 | Ab5:2 Eb5 Ab5 B5:2 Ab5:2 Eb6:2 D6 Eb6 B5:4 | E6:2 E6:2 B5:2 B5:2 G#5:2 G#5:2 E5:4 | A5 G#5 G5 F#5 F5 E5 Eb5 D5 C#5:2 E5:2 A5:4"
+priv const DIZZY_CHORDS: str = "Ebm Bb7,Ebm Ebm,Eb7 Abm E Dm/A,A7 Bb,E0 A7,Dm"
+
+/// What the trombone has to say to all this.
+priv const SLIDE_GRIN: str = "D4:6 C#4 D4 A3:4 D4:4 | C#4:6 B3 C#4 D4:4 F4:4 | F4:6 E4 F4 D4:4 C4:4 | Bb3:6 A3 Bb3 D4:4 G4:4 | G4:2 G4:2 Eb4:2 Eb4:2 Bb3:2 Bb3:2 G3:4 | -:8 C#4:2 E4:2 G4:4 | F4:4 D4:4 D4:4 Bb3:4 | C#4:4 A3:4 D4:2 A3:2 D4:2 -:2"
+priv const SLIDE_HURRY: str = "D4:8 F4:8 | E4:8 D4:8 | F4:8 F#4:8 | G4:8 Bb4:8 | G4:8 Bb4:8 | A4:8 G4:8 | F4:8 F4:8 | E4:8 F4:4 -:4"
+priv const SLIDE_STRONG: str = "F4:8 -:2 A4:2 G4:2 F4:2 | E4:8 -:2 E4:2 F4:2 F#4:2 | G4:8 -:2 G4:2 F4:2 E4:2 | F4:8 -:2 C4:2 D4:2 E4:2 | F4:8 Eb4:8 | D4:8 Db4:8 | C4:8 D4:4 F4:4 | E4:4 C#4:4 A3:4 A3:4"
+priv const SLIDE_STUCK: str = "D4:8 Eb4:8 | E4:8 F4:8 | F#4:8 G4:8 | G#4:8 A4:4 -:4"
+priv const SLIDE_ROUND: str = "A3:12 | D4:4 F#4:4 A4:4 | Bb4:12 | G4:4 D4:4 Bb3:4 | A3:12 | F#4:4 A4:4 F#4:4 | E4:12 | G4:4 E4:4 C#4:4 | D4:12 | C#4:4 F#4:4 A#4:4 | B4:8 F#4:4 | Bb4:8 G4:4 | F#4:12 | E4:4 G4:4 Bb4:4 | A4:8 G4:4 | F4:4 Ab4:4 D4:4"
+priv const SLIDE_DIZZY: str = "Eb4:6 D4 Eb4 Bb3:4 Eb4:4 | D4:6 C4 D4 Eb4:4 Gb4:4 | Gb4:6 F4 Gb4 Eb4:4 Db4:4 | B3:6 Bb3 B3 Eb4:4 Ab4:4 | G#4:2 G#4:2 E4:2 E4:2 B3:2 B3:2 G#3:4 | -:8 C#4:2 E4:2 G4:4 | F4:4 D4:4 D4:4 Bb3:4 | C#4:4 A3:4 D4:2 A3:2 D4:2 -:2"
+
+/// The piccolo fills what the strong man leaves open.
+priv const FLOURISH: str = "-:8 F5 G5 A5 Bb5 C6:2 F6:2 | -:8 G5 A5 Bb5 B5 C6:2 E6:2 | -:8 G5 A5 Bb5 B5 C6:2 E6:2 | -:8 F6 E6 D6 C6 A5:2 C6:2 | -:8 A5 Bb5 B5 C6 Eb6:2 F6:2 | F6:2 D6:2 Bb5:2 D6:2 F6:2 Db6:2 Bb5:2 Db6:2 | C6 F6 C6 F6 C6 F6 C6 F6 D6 F6 D6 F6 D6 F6 D6 F6 | E6:2 C#6:2 -:12"
+
+/// And it looks down from the gallery while the tune is in the cellar.
+priv const GALLERY: str = "-:12 A5 Bb5 B5 C6 | C#6:4 A5:4 D6:4 A5 B5 C6 C#6 | D6:4 -:4 F#6 D6 F#6 D6 F#6 D6 F#6 D6 | G6:4 D6:2 Bb5:2 -:4 G5 A5 Bb5 D6 | G5:2 G5:2 Bb5:2 Bb5:2 Eb6:2 Eb6:2 G6:4 | -:8 E6:2 G6:2 E6:4 | F6 D6 F6 D6 F6 D6 F6 D6 E6 D6 Bb5 G5 E5:2 G5:2 | A5 C#6 E6 C#6 A5 C#6 E6 C#6 D6:2 A5:2 D6:2 -:2"
+/// The trumpets try to push the barrel on.
+priv const NUDGE: str = "-:4 D5:2 D5:2 -:4 Eb5:2 Eb5:2 | -:4 E5:2 E5:2 -:4 F5:2 F5:2 | -:4 F#5:2 F#5:2 -:4 G5:2 G5:2 | -:4 G#5:2 G#5:2 A5:2 A5:2 -:4"
+
+/// While the tune whirls round for the first time, a cornet sings under it where it holds its breath.
+priv const TENDER: str = "-:12 | D5:4 C#5:2 D5:2 A4:4 | Bb4:12 | G4:4 Bb4:2 D5:2 G5:4 | F#5:4 E5:4 D5:4 | A4:4 D5:2 E5:2 F#5:4 | E5:8 C#5:4 | A4:4 C#5:4 E5:4"
+
+/// The seven strains, in the order in which they are played.
+priv const TUNE: u64 = 0
+priv const HURRIED: u64 = 1
+priv const SONG_B: u64 = 2
+priv const CELLAR: u64 = 3
+priv const JAM: u64 = 4
+priv const WALTZ_D: u64 = 5
+priv const HIGHER: u64 = 6
+
+priv fn galop() -> Vec<Strain> {
+    [
+        strain(TROT, 0, 16, GRIN_CHORDS)
+        strain(TROT, 128, 16, AWAY_CHORDS)
+        strain(TROT, 256, 16, STRONG_CHORDS)
+        strain(TROT, 384, 16, GRIN_CHORDS)
+        strain(TROT, 512, 16, STUCK_CHORDS)
+        strain(TROT, 576, 12, ROUND_CHORDS)
+        strain(TROT, 768, 16, DIZZY_CHORDS)
+    ]
+}
+priv const GALOP_LONG: u64 = 896
+
+priv fn tent() -> Space { Space { seconds: 0.9, before_ms: 9.0, damp: 0.5, size: 0.8, wet: 0.42, echo_ms: 281.25, feedback: 0.2, echo_wet: 0.3 } }
+
+/// The tuba.
+priv fn tuba() -> Brass { Brass { env: Env { attack: 0.010, decay: 0.10, sustain: 0.50, release: 0.030 }, open: 9.0, shut: 1.8, bell: 420.0, ring: 0.6, warm: 0.4, cents: 3.0, second: 0.0, bend: -0.8, slide: 0.02, floor: 105.0, gain: 0.30, place: Place { pan: -0.05, hall: 0.08 } } }
+priv fn trombone() -> Brass { Brass { env: Env { attack: 0.020, decay: 0.16, sustain: 0.78, release: 0.045 }, open: 10.0, shut: 2.0, bell: 950.0, ring: 0.40, warm: 0.25, cents: 6.0, vibrato: 10.0, bend: -1.6, slide: 0.065, gain: 0.18, place: Place { pan: -0.28, hall: 0.24 } } }
+priv fn trumpet() -> Brass { Brass { env: Env { attack: 0.010, decay: 0.11, sustain: 0.70, release: 0.030 }, open: 9.5, shut: 1.8, bell: 2000.0, ring: 0.40, warm: 0.15, cents: 7.0, vibrato: 14.0, bend: -0.5, slide: 0.022, gain: 0.16, place: Place { pan: 0.20, hall: 0.24, echo: 0.05 } } }
+/// Short horns for the chords after the beat.
+priv fn stabs() -> Player { .Horn { v: Brass { env: Env { attack: 0.006, decay: 0.06, sustain: 0.45, release: 0.022 }, open: 7.0, shut: 1.6, bell: 1200.0, ring: 0.3, tongue: 0.2, gain: 0.13, place: Place { pan: 0.16, hall: 0.2 } } } }
+
+/// Round and round, but not while the tune falls down the stairs.
+priv const WHIRL: str = "01213121021313210121312102131321012131210213132101213121021313210121312102131321........02131321012131210213132101213121021.1..."
+priv const WHIRL_WOOD: str = "23435453432435322343545343243532234354534324353223435453432435322343545343243532........432435322343545343243532234354534.4.4..."
+priv const WHIRL_HIGH: str = "32123212321232123212321232123212321232123212321232123212321232123212321232123212........321232123212321232123212321232123.2.3..."
+
+/// The tuba under the whole galop.
+priv fn Desk.walk(mut d: Desk, m: [Strain], short: u64, round: u64, v: Brass) {
+    d.tread(m[TUNE], LOW_GRIN, short, 1.0, v)
+    d.tread(m[HURRIED], LOW_HURRY, short, 1.0, v)
+    d.tread(m[SONG_B], LOW_STRONG, short, 1.0, v)
+    d.tread(m[CELLAR], LOW_GRIN, short, 1.0, v)
+    d.tread(m[JAM], LOW_STUCK, short, 1.0, v)
+    d.tread(m[WALTZ_D], LOW_ROUND, round, 1.0, v)
+    d.tread(m[HIGHER], LOW_DIZZY, short, 1.0, v)
+}
+
+priv fn whistles() -> Pipe { Pipe { place: Place { pan: 0.04, hall: 0.22, echo: 0.07 } } }
+
+/// The organ alone: the tune, a tuba and small drums that are part of the machine.
+priv fn fair_organ(mut out: audio.Buffer, n: u64) {
+    let m = galop()
+    let room = tent()
+    let lead = whistles()
+    let sing: Player = .Steam { v: lead }
+    // A row of half the length, an octave above.
+    let small: Player = .Steam { v: Pipe { tone: [1.0, 0.25, 0.08, 0.0, 0.0], chiff: 0.3, steam: 0.03, sour: 13.0, gain: 0.05, place: Place { pan: -0.15, hall: 0.25, echo: 0.1 } } }
+    let pipes_of_brass: Player = .Horn { v: Brass { env: Env { attack: 0.007, decay: 0.10, sustain: 0.78, release: 0.028 }, open: 11.0, shut: 3.0, bell: 1300.0, ring: 0.8, cents: 7.0, bend: -0.2, tongue: 0.12, gain: 0.15, place: Place { pan: -0.06, hall: 0.2, echo: 0.05 } } }
+
+    let tune_desk = Desk.new(n, true)
+    tune_desk.tell(m[TUNE], tune("$GRIN | $GRIN_HOME", 16), 0.0, 1.0, 0.62, sing)
+    tune_desk.tell(m[TUNE], tune("$GRIN | $GRIN_HOME", 16), 12.0, 0.7, 0.62, small)
+    tune_desk.tell(m[HURRIED], tune("$HURRY | $GRIN_AWAY", 16), 0.0, 0.96, 0.62, sing)
+    tune_desk.tell(m[SONG_B], tune(STRONG, 16), 0.0, 1.0, 0.70, sing)
+    tune_desk.tell(m[SONG_B], tune(STRONG, 16), -12.0, 0.62, 0.70, pipes_of_brass)
+    tune_desk.tell(m[CELLAR], tune("$GRIN | $GRIN_HOME", 16), -12.0, 1.9, 0.66, pipes_of_brass)
+    tune_desk.tell(m[JAM], tune(STUCK, 16), 0.0, 1.0, 0.62, sing)
+    tune_desk.pipe(m[JAM].at(60), TROT * 4, 81.0, 0.95, Pipe { droop: 4.0, env: Env { attack: 0.009, decay: 0.2, sustain: 0.7, release: 0.05 }, ..lead })
+    tune_desk.tell(m[WALTZ_D], tune("$ROUND | $ROUND_ON", 12), 0.0, 1.0, 0.86, .Steam { v: Pipe { beat: 13.0, shake: 0.16, ..lead } })
+    tune_desk.tell(m[HIGHER], tune("$DIZZY | $GRIN_HOME", 16), 0.0, 1.0, 0.62, sing)
+    tune_desk.tell(m[HIGHER], tune("$DIZZY | $GRIN_HOME", 16), 12.0, 0.8, 0.62, small)
+    layer(mut out, tune_desk, room, -20.5)
+
+    // Above the cellar the roundabout, and a music box on the waltz.
+    let top = Desk.new(n, true)
+    top.whirl(m[CELLAR], 74, WHIRL, 1.0, .Steam { v: Pipe { tone: [1.0, 0.25, 0.08, 0.0, 0.0], chiff: 0.35, steam: 0.03, sour: 13.0, gain: 0.07, place: Place { pan: 0.25, hall: 0.3, echo: 0.1 } } })
+    let box: Player = .Glock { long: 1.0, gain: 0.10, place: Place { pan: 0.22, hall: 0.35, echo: 0.1 } }
+    top.tell(m[WALTZ_D], tune("$ROUND | $ROUND_ON", 12), 12.0, 1.0, 0.9, box)
+    top.swoop(m[JAM].at(60) + TROT, TROT * 3 - 600, 62.0, 86.0, 0.10, Place { pan: 0.2, hall: 0.25 })
+    layer(mut out, top, room, -28.2)
+
+    let bass = Desk.new(n, true)
+    let deep = tuba()
+    bass.walk(m, 2, 3, deep)
+    layer(mut out, bass, room, -25.0)
+
+    let chords = Desk.new(n, true)
+    let flutes: Player = .Steam { v: Pipe { env: Env { attack: 0.006, decay: 0.07, sustain: 0.55, release: 0.025 }, tone: [1.0, 0.10, 0.34, 0.03, 0.12], chiff: 0.35, steam: 0.02, sour: 6.0, gain: 0.07, place: Place { pan: -0.2, hall: 0.18 } } }
+    for w in [TUNE, HIGHER] { chords.pah(m[w], 58, PAH, 1.0, flutes) }
+    chords.pah(m[HURRIED], 58, PAH_ON, 1.0, flutes)
+    // Out of the way of the tune, which is down there now.
+    chords.pah(m[CELLAR], 72, BAND_PAH, 0.5, flutes)
+    chords.pah(m[SONG_B], 57, "..x~..x~..x~x.x.", 1.0, flutes)
+    chords.pah(bars_of(m[JAM], 0, 3), 58, "..x~..x~", 1.0, flutes)
+    chords.pah(bars_of(m[JAM], 3, 4), 58, "..x~..x~........", 1.0, flutes)
+    chords.pah(m[WALTZ_D], 57, "....x~..x~..", 1.0, flutes)
+    layer(mut out, chords, room, -28.0)
+
+    let drums = Desk.new(n, true)
+    for w in [TUNE, CELLAR, HIGHER] {
+        drums.drum(m[w], .Tub, SMALL, 0.8)
+        drums.drum(m[w], .Side, SMALL_SIDE, 0.55)
+        drums.drum(m[w], .Block, SMALL_BLOCK, 0.6)
+    }
+    drums.drum(m[HURRIED], .Tub, "x...o...", 0.8)
+    drums.drum(m[HURRIED], .Side, "..o...o...o...oo", 0.55)
+    drums.drum(m[HURRIED], .Block, "x.oox.o.", 0.6)
+    drums.drum(m[SONG_B], .Tub, "x...o...", 0.8)
+    drums.drum(m[SONG_B], .Side, "..o...o...o.o.o.", 0.55)
+    drums.drum(bars_of(m[JAM], 0, 3), .Block, "xooo", 0.8)
+    drums.drum(bars_of(m[JAM], 0, 3), .Tub, "x...x...", 0.7)
+    drums.drum(bars_of(m[JAM], 3, 4), .Block, "xoooxooox.x.....", 0.9)
+    drums.drum(m[WALTZ_D], .Tub, "x...........", 0.8)
+    drums.drum(m[WALTZ_D], .Triangle, "....x...x...", 0.9)
+    drums.drum(m[WALTZ_D], .Side, "....o...o...", 0.35)
+    layer(mut out, drums, room, -27.5)
+}
+
+/// Some bars of a strain, as a strain of their own.
+pub fn bars_of(s: Strain, from: u64, to: u64) -> Strain {
+    let h: Vec<Harmony> = []
+    for k in (from * 2)..(to * 2) { h.push(Harmony { bass: s.h[k].bass, tones: s.h[k].tones.clone() }) }
+    Strain { step: s.step, from: s.from + from * s.bar, bar: s.bar, bars: to - from, h }
+}
+
+/// The band has found the tent: drums, horns after the beat, and a trombone that disagrees.
+priv fn fair_band(mut out: audio.Buffer, n: u64) {
+    let m = galop()
+    let room = tent()
+
+    let drums = Desk.new(n, true)
+    for w in [TUNE, HURRIED, CELLAR, HIGHER] {
+        drums.drum(m[w], .Boom, if w == HURRIED { BIG_ON } else { BIG }, 1.0)
+        drums.drum(m[w], .Chick, if w == HURRIED { BIG_ON } else { BIG }, 0.72)
+        if w != HURRIED { drums.drum(bars_of(m[w], 5, 6), .Side, "........X.X.X.oo", 1.0) }
+    }
+    drums.drum(bars_of(m[TUNE], 0, 5), .Side, "..x...x...x.o.xo", 1.0)
+    drums.drum(bars_of(m[TUNE], 6, 8), .Side, "..x...x...x.ooxo..x...x.x.x.x...", 1.0)
+    drums.drum(m[HURRIED], .Side, "o.xoo.xoo.xoo.xo", 1.0)
+    drums.drum(m[SONG_B], .Side, "..x...x...x...x...x...x...x.xoxo", 1.0)
+    drums.drum(m[SONG_B], .Boom, "X...x...", 1.0)
+    drums.drum(m[SONG_B], .Chick, "x.......", 0.9)
+    drums.drum(bars_of(m[CELLAR], 0, 5), .Side, "..x.o.x...x.ooxo", 1.0)
+    drums.drum(bars_of(m[CELLAR], 6, 8), .Side, "..x.o.x...x.ooxo..x.o.x.x.x.x...", 1.0)
+    drums.drum(bars_of(m[HIGHER], 0, 5), .Side, "o.xoo.xoo.xoo.xo", 1.0)
+    drums.drum(bars_of(m[HIGHER], 6, 8), .Side, "o.xoo.xoo.xoo.xoo.xoo.xox.x.x...", 1.0)
+    for w in [TUNE, HURRIED, SONG_B, CELLAR, HIGHER] { drums.roll(m[w].at(120), TROT * 8, 0.25, 0.9) }
+    drums.drum(bars_of(m[JAM], 0, 3), .Boom, "X...x...", 0.9)
+    drums.roll(m[JAM].at(0), TROT * 56, 0.10, 0.75)
+    drums.drum(bars_of(m[JAM], 3, 4), .Chick, "x...x...x.x.....", 1.0)
+    drums.roll(m[JAM].at(60), TROT * 4, 0.2, 0.8)
+    drums.drum(m[WALTZ_D], .Boom, "x...........", 1.0)
+    drums.drum(m[WALTZ_D], .Side, "....o...o.......x...ooo.", 0.8)
+    for w in [TUNE, HURRIED, SONG_B, CELLAR, WALTZ_D, HIGHER] { drums.clash(m[w].at(0), 1.0, 1.0) }
+    drums.clash(m[TUNE].at(64), 0.8, 1.0)
+    drums.clash(m[HURRIED].at(64), 0.8, 1.0)
+    drums.clash(m[SONG_B].at(64), 0.8, 1.0)
+    drums.clash(m[CELLAR].at(64), 0.8, 1.0)
+    drums.clash(m[WALTZ_D].at(96), 0.7, 1.0)
+    drums.clash(m[HIGHER].at(64), 1.0, 1.0)
+    layer(mut out, drums, room, -22.5)
+
+    let horns = Desk.new(n, true)
+    let stab = stabs()
+    horns.pah(m[TUNE], 57, BAND_PAH, 1.0, stab)
+    horns.pah(m[HURRIED], 57, BAND_PAH_ON, 1.0, stab)
+    horns.pah(m[HIGHER], 57, BAND_PAH_HIGH, 1.0, stab)
+    // The tune is where they usually are, so they stand on the stairs above it.
+    horns.pah(m[CELLAR], 70, BAND_PAH, 0.62, stab)
+    horns.pah(m[SONG_B], 57, "..x...x...x...x...x...x.x.x.x...", 1.0, stab)
+    horns.pah(bars_of(m[JAM], 0, 3), 57, "x...x...", 1.0, stab)
+    horns.pah(bars_of(m[JAM], 3, 4), 57, "x...x...x.x.....", 1.1, stab)
+    horns.pah(m[WALTZ_D], 57, "....x...x...", 0.9, stab)
+    layer(mut out, horns, room, -25.5)
+
+    let low = Desk.new(n, true)
+    let smear = trombone()
+    let slide: Player = .Horn { v: smear }
+    low.tell(m[TUNE], tune(SLIDE_GRIN, 16), 0.0, 1.0, 0.8, slide)
+    low.tell(m[HURRIED], tune(SLIDE_HURRY, 16), 0.0, 0.9, 0.8, slide)
+    // Down the stairs on the seat of his trousers.
+    for w in [TUNE, HIGHER] { low.brass(m[w].at(80), TROT * 15 / 2, 62.0, 1.0, Brass { bend: 7.0, slide: 0.69, vibrato: 0.0, ..smear }) }
+    low.tell(m[SONG_B], tune(SLIDE_STRONG, 16), 0.0, 1.0, 0.8, slide)
+    low.tell(m[CELLAR], tune("$GRIN | $GRIN_HOME", 16), -12.0, 1.0, 0.7, .Horn { v: Brass { slide: 0.03, bend: -1.0, bell: 1150.0, ..smear } })
+    low.tell(m[JAM], tune(SLIDE_STUCK, 16), 0.0, 1.0, 0.8, slide)
+    low.tell(m[WALTZ_D], tune(SLIDE_ROUND, 12), 0.0, 0.85, 0.9, slide)
+    low.tell(m[HIGHER], tune(SLIDE_DIZZY, 16), 0.0, 1.0, 0.8, slide)
+    layer(mut out, low, room, -24.0)
+
+    let bass = Desk.new(n, true)
+    let deep = tuba()
+    bass.walk(m, 2, 6, deep)
+    layer(mut out, bass, room, -27.5)
+}
+
+/// Everybody: trumpets in two voices, steel bars, a piccolo, and the crowd, which laughs in the right places.
+priv fn fair_show(mut out: audio.Buffer, n: u64) {
+    let m = galop()
+    let room = tent()
+    let bright = trumpet()
+    let first: Player = .Horn { v: bright }
+    let second: Player = .Horn { v: Brass { place: Place { pan: -0.26, hall: 0.24, echo: 0.05 }, open: 7.0, gain: 0.115, ..bright } }
+
+    let brass = Desk.new(n, true)
+    let home = tune("$GRIN | $GRIN_HOME", 16)
+    let away = tune("$GRIN | $GRIN_AWAY", 16)
+    let high = tune("$DIZZY | $GRIN_HOME", 16)
+    let song = tune(STRONG, 16)
+    brass.tell(m[TUNE], home, 0.0, 1.0, 0.60, first)
+    brass.tell(m[TUNE], m[TUNE].second(home), 0.0, 1.0, 0.60, second)
+    brass.tell(m[HURRIED], away, 0.0, 1.0, 0.60, first)
+    brass.tell(m[HURRIED], m[HURRIED].second(away), 0.0, 1.0, 0.60, second)
+    brass.tell(m[SONG_B], song, 0.0, 1.0, 0.72, first)
+    brass.tell(m[SONG_B], m[SONG_B].second(song), 0.0, 1.0, 0.72, second)
+    brass.tell(m[CELLAR], home, -12.0, 1.0, 0.60, .Horn { v: Brass { open: 12.0, ..bright } })
+    brass.tell(m[JAM], tune(NUDGE, 16), 0.0, 1.0, 0.6, first)
+    let turning = tune("$ROUND | $ROUND_ON", 12)
+    brass.tell(bars_of(m[WALTZ_D], 0, 8), tune(TENDER, 12), 0.0, 0.72, 0.94, .Horn { v: Brass { open: 6.5, vibrato: 20.0, wait: 0.12, tongue: 0.12, ..bright } })
+    let on = bars_of(m[WALTZ_D], 8, 16)
+    let round = tune(ROUND_ON, 12)
+    brass.tell(on, round, 0.0, 0.92, 0.9, first)
+    brass.tell(on, on.second(round), 0.0, 0.85, 0.9, second)
+    brass.tell(m[HIGHER], high, 0.0, 1.05, 0.60, first)
+    brass.tell(m[HIGHER], m[HIGHER].second(high), 0.0, 1.05, 0.60, second)
+    layer(mut out, brass, room, -21.5)
+
+    let steel = Desk.new(n, true)
+    let bars: Player = .Glock { long: 0.8, gain: 0.12, place: Place { pan: 0.34, hall: 0.22, echo: 0.05 } }
+    let wood: Player = .Xylo { gain: 0.16, place: Place { pan: -0.34, hall: 0.14 } }
+    steel.tell(m[TUNE], home, 12.0, 1.0, 1.0, bars)
+    steel.tell(m[HURRIED], tune("$HURRY | $GRIN_AWAY", 16), 12.0, 1.0, 1.0, wood)
+    steel.tell(m[HURRIED], away, 12.0, 0.8, 1.0, bars)
+    steel.whirl(m[SONG_B], 77, "0...2...1...2...", 0.9, bars)
+    steel.whirl(m[CELLAR], 74, WHIRL_WOOD, 0.9, wood)
+    steel.tell(m[JAM], tune(STUCK, 16), 12.0, 0.9, 1.0, wood)
+    steel.whirl(m[WALTZ_D], 74, "1.3.4.3.5.3.", 0.9, bars)
+    steel.tell(m[WALTZ_D], turning, 12.0, 0.6, 1.0, bars)
+    steel.tell(m[HIGHER], high, 12.0, 1.0, 1.0, bars)
+    steel.whirl(m[HIGHER], 75, WHIRL_HIGH, 0.7, wood)
+    layer(mut out, steel, room, -26.5)
+
+    let flute = Desk.new(n, true)
+    let piccolo: Player = .Steam { v: Pipe { tone: [1.0, 0.30, 0.10, 0.02, 0.0], chiff: 0.3, steam: 0.05, sour: 3.0, beat: 4.0, gain: 0.10, place: Place { pan: 0.42, hall: 0.26, echo: 0.1 } } }
+    flute.tell(m[SONG_B], tune(FLOURISH, 16), 0.0, 1.0, 0.7, piccolo)
+    flute.tell(m[CELLAR], tune(GALLERY, 16), 0.0, 1.0, 0.7, piccolo)
+    layer(mut out, flute, room, -27.0)
+
+    let crowd = Desk.new(n, true)
+    let ha: Player = .Ha { gain: 1.0 }
+    // Two by two down the stairs, or up.
+    for w in [TUNE, HURRIED, CELLAR, HIGHER] {
+        for k in [0u64, 2, 4, 6, 8, 10, 12] {
+            let held = if k == 12 { TROT * 7 / 2 } else { TROT * 5 / 4 }
+            for p in m[w].h[8].voicing(58) { crowd.voice(m[w].at(64 + k), held, p.to_f32(), if k % 4 == 0 { 1.0 } else { 0.8 }, ha) }
+        }
+    }
+    for w in [SONG_B, WALTZ_D] {
+        for b in 0..m[w].bars {
+            let split = m[w].h[b * 2].tones[1] != m[w].h[b * 2 + 1].tones[1]
+            for half in 0..(if split { 2u64 } else { 1u64 }) {
+                let long = if split { m[w].bar / 2 } else { m[w].bar }
+                let chord = m[w].h[b * 2 + half].voicing(61)
+                for i in 0..chord.len() {
+                    let pan = -0.4 + 0.8 * i.to_f32() / (chord.len() - 1).to_f32()
+                    crowd.sing(m[w].at(b * m[w].bar + half * 8), long * m[w].step * 95 / 100, chord[i].to_f32(), if m[w].bar == 12 { 0.6 } else { 0.36 }, pan, Choir { from: audio.Vowel.O, to: audio.Vowel.A, attack: 0.05, release: 0.10, bright: 0.5 })
+                }
+            }
+        }
+    }
+    // They hold their breath, higher with every turn of the barrel, until it gives way.
+    for i in 0u64..7 {
+        for p in m[JAM].h[i].voicing(55 + i.to_i32()) {
+            crowd.sing(m[JAM].at(i * 8), TROT * 15 / 2, p.to_f32(), 0.30 + 0.09 * i.to_f32(), 0.0, Choir { from: audio.Vowel.O, to: audio.Vowel.A, attack: 0.09, release: 0.10, bright: 0.45 + 0.03 * i.to_f32() })
+        }
+    }
+    for k in [56u64, 58] { for p in m[JAM].h[7].voicing(61) { crowd.voice(m[JAM].at(k), TROT * 5 / 4, p.to_f32(), 1.0, ha) } }
+    layer(mut out, crowd, room, -25.5)
+
+    let plates = Desk.new(n, true)
+    for w in [TUNE, HURRIED, SONG_B, CELLAR, WALTZ_D, HIGHER] { plates.clash(m[w].at(0), 1.0, 1.3) }
+    for w in [TUNE, HURRIED, CELLAR, HIGHER] { plates.drum(bars_of(m[w], 4, 5), .Clash, "x.......x.......", 0.7) }
+    plates.drum(m[HURRIED], .Triangle, "x.x.x.x.x.x.x.x.", 0.5)
+    plates.drum(m[HIGHER], .Triangle, "x.x.x.x.x.x.x.x.", 0.5)
+    layer(mut out, plates, room, -31.0)
+}
+
+pub fn carnival(part: u64) -> audio.Buffer {
+    let n = GALOP_LONG * TROT
+    let out = audio.Buffer.silent(audio.SR, n)
+    if part == 1 {
+        fair_organ(mut out, n)
+    } else if part == 2 {
+        fair_band(mut out, n)
+    } else {
+        fair_show(mut out, n)
+    }
+    seal(out, if part == 1 { -3.0 } else if part == 2 { -3.7 } else { -2.5 }, if part == 3 { -10.0 } else { -9.0 })
+}
+
+// ---- The screamer ----
+
+/// For those whose name is on the poster: 44 bars in G minor at 200 beats a minute, 52.8 seconds.
+///
+///   bars  1-4   the curtain is torn open             Gm Gm Ab D7
+///   bars  5-12  up the chromatic ladder, and a bark  Gm Gm D7 D7-Gm | G7 Cm Ab-Gm D7-Gm
+///   bars 13-20  the same with twice the notes        .. and out into E flat
+///   bars 21-28  the choir has a song of its own      Eb Eb Gm Cm | Ab Abm A0 D7
+///   bars 29-36  low brass against high, a bar each   Gm D7 Gm D7 | Cm Gm F#o D7
+///   bars 37-44  all of it at once, and round again
+priv const DASH: u64 = 3600
+priv const DASH_LONG: u64 = 704
+
+priv const TORN: str = "G5:2 F#5:2 G5:2 D5:2 Bb4:2 D5:2 G4:4 | Bb5:2 A5:2 Bb5:2 G5:2 D5:2 G5:2 Bb4:4 | Eb6:2 D6:2 Eb6:2 C6:2 Ab5:2 C6:2 Eb5:4 | D6:2 C6:2 A5:2 F#5:2 D5:2 -:2 D5:2 -:2"
+priv const LADDER: str = "D5 Eb5 E5 F5 F#5 G5 G#5 A5 Bb5:4 G5:4 | D6:4 C#6:2 D6:2 Bb5:4 G5:4 | D5 Eb5 E5 F5 F#5 G5 G#5 A5 C6:4 A5:4 | F#5:2 G5:2 A5:2 F#5:2 G5:4 -:4 | D5 Eb5 E5 F5 F#5 G5 G#5 A5 B5:4 G5:4 | Eb6:4 D6:2 Eb6:2 C6:4 G5:4 | C6:2 B5:2 C6:2 Ab5:2 Bb5:2 A5:2 Bb5:2 G5:2 | A5:2 F#5:2 D5:2 F#5:2 G5:2 D6:2 G6:2 -:2"
+priv const LADDER_CHORDS: str = "Gm Gm D7 D7,Gm G7 Cm Ab,Gm/D D7,Gm"
+priv const SCRAMBLE: str = "D5 Eb5 E5 F5 F#5 G5 G#5 A5 Bb5 A5 Bb5 A5 G5 F#5 G5 A5 | D6 C#6 D6 C#6 D6 Eb6 D6 C6 Bb5 A5 Bb5 A5 G5:4 | D5 Eb5 E5 F5 F#5 G5 G#5 A5 C6 B5 C6 B5 A5 G#5 A5 B5 | F#5 G5 A5 G5 F#5 E5 D5 F#5 G5:4 -:4 | D5 Eb5 E5 F5 F#5 G5 G#5 A5 B5 A#5 B5 C6 D6:2 B5:2 | Eb6 D6 Eb6 D6 C6 B5 C6 D6 Eb6:2 C6:2 G5:4 | C6:2 B5:2 C6:2 G5:2 A5:2 G#5:2 A5:2 C6:2 | D6 C#6 D6 C6 Bb5 A5 Ab5 G5 F5:2 D5:2 Bb4:4"
+priv const SCRAMBLE_CHORDS: str = "Gm Gm D7 D7,Gm G7 Cm Cm,F7 Bb7"
+priv const GHOSTS: str = "G4:8 Bb4:8 | Eb5:12 D5:4 | D5:8 Bb4:8 | C5:12 G4:4 | C5:8 Eb5:8 | Eb5:8 B4:8 | C5:8 A4:8 | D5:8 F#5:8"
+priv const GHOSTS_CHORDS: str = "Eb Eb Gm Cm Ab Abm A0 D7"
+/// The roar from below, and the shriek from above.
+priv const ROAR: str = "G4:2 F#4:2 F4:2 E4:2 Eb4:2 D4:2 C#4:2 C4:2 | D4:4 -:12 | Bb4:2 A4:2 Ab4:2 G4:2 F#4:2 F4:2 E4:2 Eb4:2 | D4:4 -:12 | C5:2 B4:2 Bb4:2 A4:2 Ab4:2 G4:2 F#4:2 F4:2 | D4:4 -:12 | F#4:4 A4:4 C5:4 Eb5:4 | D5:2 -:2 D5:2 -:2 D5 D5 D5:2 D5:2 -:2"
+priv const SHRIEK: str = "-:16 | D6 C#6 D6 C#6 D6 C#6 D6 C#6 C6:4 A5:4 | -:16 | F#6 F6 F#6 F6 F#6 F6 F#6 F6 C6:4 A5:4 | -:16 | G6 F#6 G6 F#6 G6 F#6 G6 F#6 D6:4 Bb5:4 | F#5 G5 G#5 A5 A#5 B5 C6 C#6 D6 Eb6 E6 F6 F#6 F6 Eb6 C6 | D6:2 -:2 D6:2 -:2 D6 D6 D6:2 D6:2 -:2"
+priv const DOGS_CHORDS: str = "Gm D7 Gm D7 Cm Gm F#o D7"
+priv const GROWL: str = "G3:8 Bb3:4 D4:4 | Bb3:8 G3:8 | A3:8 F#3:4 A3:4 | C4:4 A3:4 Bb3:4 -:4 | B3:8 D4:4 F4:4 | Eb4:8 C4:4 G3:4 | Ab3:4 C4:4 D4:4 Bb3:4 | A3:4 C4:4 Bb3:4 -:4"
+priv const GROWL_OUT: str = "G3:8 Bb3:4 D4:4 | Bb3:8 G3:8 | A3:8 F#3:4 A3:4 | C4:4 A3:4 Bb3:4 -:4 | B3:8 D4:4 F4:4 | Eb4:8 C4:4 G3:4 | G3:4 C4:4 C4:4 Eb4:4 | D4:8 Ab3:4 Bb3:4"
+
+priv const LOW_LADDER: str = "G2:4 D2:4 G2:4 D2:4 | G2:4 D2:4 Bb1:4 C2:4 | D2:4 A2:4 D2:4 A2:4 | D2:4 F#2:4 G2:4 D2:4 | G2:4 D2:4 G2:4 B1:4 | C2:4 G2:4 C2:4 G2:4 | Ab2:4 Eb2:4 D2:4 G2:4 | D2:4 A2:4 G2:2 D2:2 G2:4"
+priv const LOW_RUSH: str = "G2:4 D2:4 G2:4 D2:4 | G2:4 D2:4 Bb1:4 C2:4 | D2:4 A2:4 D2:4 A2:4 | D2:4 F#2:4 G2:4 D2:4 | G2:4 D2:4 G2:4 B1:4 | C2:4 G2:4 C2:4 Eb2:4 | C2:4 G2:4 F2:4 A2:4 | Bb2:4 F2:4 D2:4 Bb1:4"
+priv const LOW_GHOSTS: str = "Eb2:4 Bb1:4 Eb2:4 Bb1:3 D2 | Eb2:4 Bb1:4 Eb2:4 F2:4 | G2:4 D2:4 G2:4 D2:3 B1 | C2:4 G2:4 C2:4 Bb1:4 | Ab2:4 Eb2:4 Ab2:4 Eb2:3 Ab2 | Ab2:4 Eb2:4 Ab2:4 Ab2:4 | A2:4 Eb2:4 A2:4 Eb2:3 C#2 | D2:4 A2:4 D2:4 F#2:4"
+
+priv const TEAR: u64 = 0
+priv const CLIMB_G: u64 = 1
+priv const RUSH: u64 = 2
+priv const SPOOK: u64 = 3
+priv const DOGS: u64 = 4
+priv const EVERYBODY: u64 = 5
+
+pub fn carnival_boss() -> audio.Buffer {
+    let n = DASH_LONG * DASH
+    let out = audio.Buffer.silent(audio.SR, n)
+    let room = Space { seconds: 1.0, before_ms: 9.0, damp: 0.5, size: 0.85, wet: 0.40, echo_ms: 225.0, feedback: 0.2, echo_wet: 0.3 }
+    let m = [
+        strain(DASH, 0, 16, "Gm Gm Ab D7")
+        strain(DASH, 64, 16, LADDER_CHORDS)
+        strain(DASH, 192, 16, SCRAMBLE_CHORDS)
+        strain(DASH, 320, 16, GHOSTS_CHORDS)
+        strain(DASH, 448, 16, DOGS_CHORDS)
+        strain(DASH, 576, 16, LADDER_CHORDS)
+    ]
+
+    let bass = Desk.new(n, true)
+    let deep = tuba()
+    bass.tread(m[TEAR], "G2:4 G2:4 G2:4 G2:4 | G2:4 G2:4 G2:4 G2:4 | Ab2:4 Ab2:4 Ab2:4 Ab2:4 | D2:4 D2:4 D2:4 C2:4", 2, 1.0, deep)
+    for w in [CLIMB_G, EVERYBODY] { bass.tread(m[w], LOW_LADDER, 2, 1.0, deep) }
+    bass.tread(m[RUSH], LOW_RUSH, 2, 1.0, deep)
+    bass.tread(m[SPOOK], LOW_GHOSTS, 2, 1.0, deep)
+    bass.tread(m[DOGS], "G2:8 G2:8 | D2:8 D2:8 | G2:8 G2:8 | D2:8 D2:8 | C2:8 C2:8 | G2:8 G2:8 | F#2:8 F#2:8 | D2:4 D2:4 D2:2 D2:2 D2:4", 2, 1.0, deep)
+    layer(mut out, bass, room, -22.5)
+
+    let drums = Desk.new(n, true)
+    drums.drum(m[TEAR], .Boom, "X.......X...x...", 1.0)
+    drums.drum(bars_of(m[TEAR], 0, 3), .Clash, "x...............", 1.0)
+    for b in 0..3 { drums.roll(m[TEAR].at(b * 16 + 2), DASH * 10, 0.2, 0.8) }
+    drums.drum(bars_of(m[TEAR], 3, 4), .Side, "x.x.x.x.x...x.oo", 1.0)
+    for w in [CLIMB_G, EVERYBODY] {
+        drums.drum(m[w], .Boom, "X...x...", 1.0)
+        drums.drum(m[w], .Chick, "x...x...", 1.0)
+        drums.drum(m[w], .Side, "..x.ooxo..x.ooxo..x.ooxo..x.xoxo", 1.0)
+    }
+    drums.drum(m[RUSH], .Boom, "X...x...", 1.0)
+    drums.drum(m[RUSH], .Chick, "x...x...", 1.0)
+    drums.drum(m[RUSH], .Side, "ooxoooxoooxoooxo", 0.95)
+    drums.drum(m[SPOOK], .Boom, "X...x...", 1.0)
+    drums.drum(m[SPOOK], .Side, "..x...x...x...xo", 0.9)
+    drums.drum(m[SPOOK], .Chick, "x.......", 0.9)
+    drums.drum(bars_of(m[DOGS], 0, 7), .Boom, "X...x...x...x...X.......X.......", 1.0)
+    for b in [1u64, 3, 5] { drums.roll(m[DOGS].at(b * 16), DASH * 16, 0.3, 0.9) }
+    drums.roll(m[DOGS].at(96), DASH * 15, 0.15, 1.0)
+    drums.drum(bars_of(m[DOGS], 7, 8), .Side, "X...X...x.xoX.oo", 1.1)
+    drums.drum(bars_of(m[DOGS], 7, 8), .Chick, "X...X...x...X...", 1.1)
+    for w in [CLIMB_G, RUSH, SPOOK, EVERYBODY] { for b in [0u64, 4] { drums.clash(m[w].at(b * 16), 1.0, 1.0) } }
+    for b in [0u64, 2, 4, 6] { drums.clash(m[DOGS].at(b * 16), 0.9, 0.8) }
+    for w in [CLIMB_G, RUSH, SPOOK, EVERYBODY] { drums.roll(m[w].at(120), DASH * 8, 0.3, 1.0) }
+    layer(mut out, drums, room, -21.5)
+
+    let lead = Desk.new(n, true)
+    let bright = Brass { open: 10.5, place: Place { pan: 0.10, hall: 0.2, echo: 0.04 }, ..trumpet() }
+    let first: Player = .Horn { v: bright }
+    let second: Player = .Horn { v: Brass { open: 7.5, gain: 0.11, place: Place { pan: -0.30, hall: 0.2 }, ..bright } }
+    let up = tune(LADDER, 16)
+    let fast = tune(SCRAMBLE, 16)
+    let scream = tune(SHRIEK, 16)
+    lead.tell(m[TEAR], tune(TORN, 16), 0.0, 1.0, 0.7, first)
+    lead.tell(m[TEAR], tune(TORN, 16), -12.0, 0.8, 0.7, second)
+    lead.tell(m[CLIMB_G], up, 0.0, 1.0, 0.62, first)
+    lead.tell(m[CLIMB_G], m[CLIMB_G].second(up), 0.0, 1.0, 0.62, second)
+    lead.tell(m[RUSH], fast, 0.0, 1.0, 0.62, first)
+    lead.tell(m[DOGS], scream, 0.0, 1.0, 0.62, first)
+    lead.tell(m[DOGS], m[DOGS].second(scream), 0.0, 1.0, 0.62, second)
+    lead.tell(m[EVERYBODY], up, 0.0, 1.05, 0.62, first)
+    lead.tell(m[EVERYBODY], m[EVERYBODY].second(up), 0.0, 1.05, 0.62, second)
+    // The organ has come along.
+    let steam: Player = .Steam { v: Pipe { gain: 0.10, place: Place { pan: 0.0, hall: 0.2, echo: 0.05 } } }
+    for w in [CLIMB_G, EVERYBODY] { lead.tell(m[w], up, 0.0, 0.9, 0.62, steam) }
+    lead.tell(m[RUSH], fast, 0.0, 1.0, 0.62, steam)
+    lead.tell(m[TEAR], tune(TORN, 16), 0.0, 0.9, 0.62, steam)
+    lead.tell(m[DOGS], scream, 0.0, 0.9, 0.62, steam)
+    layer(mut out, lead, room, -20.2)
+
+    let song = Desk.new(n, true)
+    let tenor: Player = .Horn { v: Brass { open: 9.0, vibrato: 18.0, place: Place { pan: -0.1, hall: 0.3 }, ..trombone() } }
+    song.tell(m[SPOOK], tune(GHOSTS, 16), 0.0, 1.0, 0.9, tenor)
+    song.tell(m[SPOOK], tune(GHOSTS, 16), -12.0, 0.8, 0.9, tenor)
+    layer(mut out, song, room, -21.5)
+
+    let wood = Desk.new(n, true)
+    let rose: Player = .Xylo { gain: 0.16, place: Place { pan: 0.32, hall: 0.12 } }
+    let bars: Player = .Glock { long: 0.5, gain: 0.09, place: Place { pan: -0.34, hall: 0.18 } }
+    wood.tell(m[RUSH], fast, 12.0, 1.0, 1.0, rose)
+    wood.whirl(m[SPOOK], 79, "3212321432123212", 0.9, rose)
+    wood.tell(m[CLIMB_G], up, 12.0, 0.9, 1.0, bars)
+    wood.whirl(m[EVERYBODY], 74, "3212321232123212", 0.6, rose)
+    wood.tell(m[EVERYBODY], up, 12.0, 0.9, 1.0, bars)
+    wood.tell(m[DOGS], scream, 12.0, 0.8, 1.0, bars)
+    layer(mut out, wood, room, -25.0)
+
+    let low = Desk.new(n, true)
+    let growl: Player = .Horn { v: Brass { open: 12.0, bend: -2.0, slide: 0.05, ..trombone() } }
+    low.tell(m[CLIMB_G], tune(GROWL, 16), 0.0, 1.0, 0.8, growl)
+    low.tell(m[RUSH], tune(GROWL_OUT, 16), 0.0, 1.0, 0.8, growl)
+    // These are no trombones any more, these are the lions.
+    let lion: Player = .Horn { v: Brass { open: 13.0, bend: -2.0, slide: 0.05, growl: 0.55, tongue: 0.6, ..trombone() } }
+    low.tell(m[EVERYBODY], tune(GROWL, 16), 0.0, 1.0, 0.8, growl)
+    layer(mut out, low, room, -24.5)
+    let cage = Desk.new(n, true)
+    cage.tell(m[DOGS], tune(ROAR, 16), 0.0, 1.0, 0.96, lion)
+    cage.tell(m[DOGS], tune(ROAR, 16), -12.0, 1.1, 0.96, lion)
+    layer(mut out, cage, room, -19.4)
+
+    let horns = Desk.new(n, true)
+    let stab = stabs()
+    horns.pah(m[RUSH], 55, "..x...x.", 1.0, stab)
+    for w in [CLIMB_G, EVERYBODY] { horns.pah(bars_of(m[w], 0, 7), 55, "..x...x.", 1.0, stab); horns.pah(bars_of(m[w], 7, 8), 55, "..x...x.X.X.X...", 1.0, stab) }
+    horns.pah(m[SPOOK], 55, "..x...x...x.x.x.", 0.9, stab)
+    horns.pah(m[TEAR], 55, "x.......x...x...", 1.0, stab)
+    layer(mut out, horns, room, -26.5)
+
+    let choir = Desk.new(n, true)
+    let dark = Choir { from: audio.Vowel.O, to: audio.Vowel.A, attack: 0.05, release: 0.09, bright: 0.6 }
+    for w in [TEAR, CLIMB_G, EVERYBODY] {
+        for b in 0..m[w].bars {
+            let split = m[w].h[b * 2].tones[0] != m[w].h[b * 2 + 1].tones[0]
+            for half in 0..(if split { 2u64 } else { 1u64 }) {
+                let long = if split { 8u64 } else { 16u64 }
+                let chord = m[w].h[b * 2 + half].voicing(50)
+                for i in 0..chord.len() { choir.sing(m[w].at(b * 16 + half * 8), long * DASH * 95 / 100, chord[i].to_f32(), if m[w].from == 64 { 0.7 } else if m[w].from == 576 { 0.8 } else { 1.0 }, -0.4 + 0.8 * i.to_f32() / (chord.len() - 1).to_f32(), dark) }
+            }
+        }
+    }
+    for t in tune(GHOSTS, 16) {
+        for down in [0.0f32, -12.0] { choir.sing(m[SPOOK].at(t.at), t.len * DASH * 97 / 100, t.midi + down, 1.15, 0.0, Choir { from: audio.Vowel.O, to: audio.Vowel.A, ..dark }) }
+    }
+    for b in 0..8 { for p in m[SPOOK].h[b * 2].voicing(55) { choir.sing(m[SPOOK].at(b * 16), DASH * 15, p.to_f32(), 0.5, 0.0, dark) } }
+    for b in [1u64, 3, 5] { for p in m[DOGS].h[b * 2].voicing(57) { for k in [8u64, 12] { choir.voice(m[DOGS].at(b * 16 + k), DASH * 3, p.to_f32(), 1.0, .Ha { gain: 1.0 }) } } }
+    for k in [0u64, 4, 8, 10, 12] { for p in m[DOGS].h[14].voicing(57) { choir.voice(m[DOGS].at(112 + k), DASH * 3 / 2, p.to_f32(), 1.0, .Ha { gain: 1.0 }) } }
+    layer(mut out, choir, room, -24.5)
+
+    seal(out, -1.7, -2.0)
+}

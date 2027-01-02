@@ -1,0 +1,624 @@
+/// The second place: a carnival down the road from the graveyard, where everyone who works is dead. What happens there is a show in twelve acts of fifty seconds.
+/// Every act has stars of its own, who come in formations and show what they can do; three times somebody comes who is too large for that. It is quicker than the
+/// graveyard, louder, and a good deal harder.
+namespace game
+
+/// Seconds an act lasts.
+pub const ACT: f64 = 50.0
+priv const PROGRAMME: [str; 12] = ["The Gates Open", "Head Over Heels", "Up, Up and Away", "Not a Word", "Room for One More", "Pop Goes the Weasel", "The Runaway Carousel", "Nine Clubs in the Air", "Three Men High", "Playing with Fire", "High Society", "The Grand Parade"]
+
+/// Which act is on at this second of the night, counted from 0; one more than the last when the ringmaster himself is.
+pub fn act_at(clock: f64) -> u64 { std.f64.clamp(std.f64.floor((clock - NIGHT) / ACT), 0.0, PROGRAMME.len().to_f64()).to_u64() }
+pub fn act_title(n: u64) -> str { if n < PROGRAMME.len() { PROGRAMME[n].clone() } else { "The Last Number" } }
+/// Who has the stage in it.
+pub fn act_stars(n: u64) -> Vec<Kind> {
+    match n {
+        0 | 4 => [.Clown]
+        1 => [.Acrobat]
+        2 => [.Balloon]
+        3 => [.Mime]
+        5 => [.Jack]
+        6 => [.Horse]
+        7 => [.Juggler]
+        8 => [.Pyramid]
+        9 => [.FireEater]
+        10 => [.Stilts, .Strongman]
+        _ => [.Acrobat, .Balloon, .Jack, .Horse, .Juggler, .Pyramid, .FireEater, .Stilts]
+    }
+}
+
+/// The strength of the dead there, `t` minutes after the gates have opened.
+pub fn show_hard(t: f64) -> f64 { 64.0 + 58.0 * t + 11.0 * t * t }
+pub fn show_crowd(t: f64) -> f64 { std.f64.min(74.0 + 110.0 * std.f64.min(t, 0.5) + 17.0 * t, 290.0) }
+
+// ---- what everybody can do ----
+
+/// Somebody shows something: the page sees the trick, its number, and which way it goes.
+pub fn World.stunt(mut w: World, f: Foe, trick: u64, x: f64, y: f64) {
+    let turn = std.f64.rem_euclid(std.f64.atan2(y, x), std.f64.TAU) / std.f64.TAU * 360.0
+    w.tell(.Stunt, f.x, f.y, f.kind.tag().to_f64(), std.f64.min(std.f64.round(turn), 359.0) + 360.0 * trick.to_f64())
+}
+/// No juggler begins anew while there are so many clubs about for every hunter.
+priv const CLUBS: u64 = 30
+/// The number of the trick when it is said what comes, as 0, but there is less time than the first time.
+pub const HURRIED: u64 = 5
+/// Does this say that somebody is about to do something? Then everybody who may be hit has to hear of it in time.
+pub fn Event.warns(e: Event) -> bool { e.what is .Stunt && (e.b < 360.0 || e.b >= 360.0 * HURRIED.to_f64() || e.a == Kind.Horse.tag().to_f64()) }
+/// How long anybody is in the air who was thrown.
+pub const FLIGHT: f64 = 0.6
+/// Throws one of them to a place.
+priv fn fling(mut f: Foe, x: f64, y: f64) {
+    f.aloft = FLIGHT
+    f.way_x = (x - f.x) / FLIGHT
+    f.way_y = (y - f.y) / FLIGHT
+}
+/// One step through the air. Whoever stands where they land is hit.
+pub fn World.soar(mut w: World, mut f: Foe) {
+    f.aloft -= STEP
+    f.x += f.way_x * STEP
+    f.y += f.way_y * STEP
+    if f.aloft > 0.0 { return }
+    f.aloft = 0.0
+    f.way_x = 0.0
+    f.way_y = 0.0
+    w.tell(.Burrow, f.x, f.y, 12.0, 0.0)
+    w.slam(f.x, f.y, f.x, f.y, 11.0, f.harm)
+}
+/// Hurts every hunter who stands within `r` of the line from one place to the other.
+priv fn World.slam(mut w: World, x: f64, y: f64, tx: f64, ty: f64, r: f64, harm: f64) {
+    let (lx, ly) = (tx - x, ty - y)
+    let long = lx * lx + ly * ly
+    for h in 0..w.heroes.len() {
+        if !w.heroes[h].standing() || w.heroes[h].on > 0 { continue }
+        let (hx, hy) = (w.heroes[h].x - x, w.heroes[h].y - y)
+        let by = if long < 1.0 { 0.0 } else { std.f64.clamp((hx * lx + hy * ly) / long, 0.0, 1.0) }
+        if std.f64.hypot(hx - lx * by, hy - ly * by) < r + HERO_SIZE { w.hurt(h, harm) }
+    }
+}
+/// `n` of a kind are thrown out of something, all around.
+priv fn World.pour(mut w: World, f: Foe, kind: Kind, n: i64, far: f64) {
+    for j in 0..n {
+        let before = w.foes.len()
+        w.spawn(kind, f.x, f.y, false)
+        if w.foes.len() == before { return }
+        let a = std.f64.TAU * (j.to_f64() + w.dice.next() * 0.6) / n.to_f64()
+        let by = far * w.dice.between(0.75, 1.15)
+        let one = w.foes[before]
+        one.after = f.after
+        fling(mut one, f.x + std.f64.cos(a) * by, f.y + std.f64.sin(a) * by * 0.8)
+        w.foes[before] = one
+    }
+}
+/// `n` shots all around, except for `gap` of them around `open`, which is the way out.
+pub fn World.hoop(mut w: World, form: Form, f: Foe, n: i64, gap: f64, open: f64, speed: f64, size: f64, life: f64) {
+    for j in 0..n {
+        let a = open + std.f64.TAU * (j.to_f64() + 0.5) / n.to_f64()
+        let off = std.f64.min(j.to_f64() + 0.5, n.to_f64() - j.to_f64() - 0.5)
+        if off < gap / 2.0 { continue }
+        w.spit(form, f.x, f.y - f.size * 0.5, a, speed, f.harm * 0.55, size, life)
+    }
+}
+priv fn World.fan(mut w: World, form: Form, f: Foe, turn: f64, n: i64, arc: f64, speed: f64, part: f64, size: f64, life: f64) {
+    for j in 0..n { w.spit(form, f.x, f.y - f.size * 0.6, turn + arc * ((j.to_f64() + 0.5) / n.to_f64() - 0.5), speed, f.harm * part, size, life) }
+}
+
+/// How far the fire of a fire eater goes.
+pub const FIRE: f64 = 140.0
+/// How far a balloon that bursts is felt.
+pub const POP: f64 = 25.0
+/// Which picture after those of the walk the page shows, 0 is none, and how many pixels above the ground.
+pub fn Foe.pose(f: Foe) -> (u64, f64) {
+    let up = if f.aloft > 0.0 { std.f64.sin(f.aloft / FLIGHT * std.f64.PI) * 30.0 } else { 0.0 }
+    let pose: u64 = match f.kind {
+        .Clown | .Mime | .Jack | .Juggler | .Strongman => if f.plan == 1 { 1 } else { 0 }
+        .Horse => if f.plan == 1 { 1 } else { 0 }
+        .FireEater | .Stilts => if f.plan == 1 { 1 } else if f.plan == 2 { 2 } else { 0 }
+        .ClownCar => if f.plan is 3 | 6 { 1 } else { 0 }
+        .Ringmaster => match f.plan {
+            1 | 3 | 11 => 1
+            2 | 4 | 12 => 2
+            6 | 8 => 3
+            _ => 0
+        }
+        _ => 0
+    }
+    (pose, if f.kind is .Jack && f.aloft <= 0.0 { f.way_y } else { up })
+}
+
+/// Has this one made up its mind, so that it looks where it goes and no longer at its prey?
+pub fn Foe.heads(f: Foe) -> bool {
+    match f.kind {
+        .Horse => f.plan != 0
+        .FireEater | .Stilts => f.plan is 1 | 2
+        .ClownCar => f.plan is 1 | 2 | 4 | 5
+        .BigWheel => f.plan is 1 | 2 | 3 | 4
+        .Ringmaster => f.plan is 1 | 2 | 3 | 4 | 11 | 12
+        _ => false
+    }
+}
+
+/// Is this boss about to strike, and showing where?
+pub fn Foe.winds(f: Foe) -> bool {
+    match f.kind {
+        .ClownCar => f.plan is 1 | 4
+        .BigWheel => f.plan is 1 | 3
+        .Ringmaster => f.plan is 1 | 3 | 11
+        _ => false
+    }
+}
+
+// ---- what each of them does ----
+
+/// Like `World.think`, for those of the carnival.
+pub fn World.perform(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    let sway = std.f64.sin(w.clock * 1.9 + f.id.to_f64() * 1.7)
+    match f.kind {
+        .Clown => {
+            // With such shoes one trips now and then.
+            if f.act <= 0.0 {
+                f.plan = if f.plan == 0 && w.dice.chance(0.3) { 1 } else { 0 }
+                f.act = if f.plan == 1 { 0.7 } else { 1.2 + 2.0 * w.dice.next() }
+            }
+            if f.plan == 1 { return (ux * f.act, uy * f.act) }
+            (ux - uy * sway * 0.7, uy + ux * sway * 0.7)
+        }
+        .Acrobat => {
+            let side = if std.f64.sin(w.clock * 5.5 + f.id.to_f64() * 2.1) > 0.0 { 0.8 } else { -0.8 }
+            (ux * 0.85 - uy * side, uy * 0.85 + ux * side)
+        }
+        .Balloon => {
+            // Drifts along, over everything, and hardly turns.
+            if f.way_x == 0.0 && f.way_y == 0.0 {
+                f.way_x = ux
+                f.way_y = uy
+            }
+            let (x, y) = (f.way_x + ux * 0.9 * STEP, f.way_y + uy * 0.9 * STEP)
+            let long = std.f64.max(std.f64.hypot(x, y), 0.01)
+            f.way_x = x / long
+            f.way_y = y / long
+            if d < f.size + HERO_SIZE + 1.0 {
+                f.gone = true
+                w.bang(f)
+            }
+            (f.way_x - f.way_y * sway * 0.35, f.way_y + f.way_x * sway * 0.35)
+        }
+        .Mime => {
+            // Nobody has ever seen one walk: whoever stands still is safe from them, except for those that are there already.
+            let goes = w.heroes[f.after].walking || d < 30.0
+            f.plan = if goes { 0 } else { 1 }
+            if goes { (ux, uy) } else { (0.0, 0.0) }
+        }
+        .Jack => {
+            // They all hop at once, every other one on the other beat.
+            let beat = std.f64.rem_euclid(w.clock / 0.95 + if f.id % 2 == 0 { 0.5 } else { 0.0 }, 1.0)
+            let up = beat < 0.42
+            f.plan = if up { 1 } else { 0 }
+            f.way_y = if up { std.f64.sin(beat / 0.42 * std.f64.PI) * 15.0 } else { 0.0 }
+            if up { (ux * 2.45, uy * 2.45) } else { (0.0, 0.0) }
+        }
+        .Horse => w.gallop(mut f, ux, uy, d)
+        .Juggler => {
+            if f.act <= 0.0 {
+                if f.plan == 1 {
+                    f.plan = 0
+                    f.act = 2.5 + w.dice.next()
+                    w.stunt(f, 1, ux, uy)
+                    let turn = std.f64.atan2(uy, ux)
+                    // Out, and back into his hands, or nearly.
+                    for j in 0..3 { w.spit(.Club, f.x, f.y - 6.0, turn + (j.to_f64() - 1.0) * 0.42, 250.0, f.harm * 1.3, 5.0, 2.1) }
+                } else if d < 175.0 {
+                    // There is only so much room in the air.
+                    f.act = 0.45
+                    if (w.shots.count { s => s.form is .Club }) < CLUBS * std.num.max(w.standing(), 1) { f.plan = 1 }
+                }
+            }
+            if f.plan == 1 { return (0.0, 0.0) }
+            if d < 88.0 { (-ux * 0.9, -uy * 0.9) } else if d < 128.0 { (-uy * sway, ux * sway) } else { (ux, uy) }
+        }
+        .Pyramid => (ux - uy * sway * 0.45, uy + ux * sway * 0.45)
+        .FireEater => {
+            if f.act <= 0.0 {
+                if f.plan == 0 && d < 112.0 {
+                    f.plan = 1
+                    f.act = 0.6
+                    f.way_x = ux
+                    f.way_y = uy
+                    w.stunt(f, 0, ux, uy)
+                } else if f.plan == 1 {
+                    f.plan = 2
+                    f.act = 0.9
+                    w.stunt(f, 1, f.way_x, f.way_y)
+                } else if f.plan == 2 {
+                    f.plan = 0
+                    f.act = 2.2 + w.dice.next()
+                }
+            }
+            if f.plan == 2 {
+                // The fire follows, but slower than one can run.
+                let (x, y) = (f.way_x + ux * 0.05, f.way_y + uy * 0.05)
+                let long = std.f64.max(std.f64.hypot(x, y), 0.01)
+                f.way_x = x / long
+                f.way_y = y / long
+                if w.ticks % 2 == 0 { w.spit(.Flare, f.x + f.way_x * 8.0, f.y - 9.0 + f.way_y * 8.0, std.f64.atan2(f.way_y, f.way_x) + w.dice.between(-0.3, 0.3), w.dice.between(130.0, 185.0), f.harm, 5.0, 0.72) }
+            }
+            if f.plan == 0 { (ux, uy) } else { (0.0, 0.0) }
+        }
+        .Stilts => w.topple(mut f, ux, uy, d)
+        .Strongman => {
+            if f.act <= 0.0 {
+                if f.plan == 1 {
+                    f.plan = 0
+                    f.act = 2.6 + w.dice.next()
+                    // Whoever is in his hands now flies.
+                    if w.handy(f, 15.0) is .Some(j) {
+                        w.stunt(f, 1, ux, uy)
+                        let one = w.foes[j]
+                        one.x = f.x
+                        one.y = f.y
+                        let far = std.f64.min(d, 230.0)
+                        fling(mut one, f.x + ux * far, f.y + uy * far)
+                        w.foes[j] = one
+                    }
+                } else if d < 230.0 && d > 40.0 {
+                    f.act = 0.4
+                    if w.handy(f, 70.0) is .Some(j) {
+                        f.plan = 1
+                        f.act = FLIGHT + 0.1
+                        let one = w.foes[j]
+                        fling(mut one, f.x, f.y)
+                        w.foes[j] = one
+                    }
+                }
+            }
+            if f.plan == 1 { (0.0, 0.0) } else { (ux - uy * sway * 0.2, uy + ux * sway * 0.2) }
+        }
+        .ClownCar => w.drive(mut f, ux, uy, d)
+        .BigWheel => w.rumble(mut f, ux, uy)
+        .Ringmaster => w.announce(mut f, ux, uy, d)
+        _ => (ux, uy)
+    }
+}
+
+/// Somebody small near this one who can be thrown.
+priv fn World.handy(mut w: World, f: Foe, r: f64) -> Option<u64> {
+    w.grid.near(w.foes, f.x, f.y, r, mut w.found)
+    for k in 0..w.found.len() {
+        let j = w.found[k].to_u64()
+        let one = w.foes[j]
+        if one.gone || one.boss || one.elite || one.id == f.id || one.aloft > 0.0 || one.frozen > 0.0 || (one.kind is .FireEater && one.plan != 0) || one.kind is .Strongman | .Balloon | .Jack | .Horse | .Stilts { continue }
+        return .Some(j)
+    }
+    .None
+}
+
+/// A balloon bursts, for whatever reason.
+pub fn World.bang(mut w: World, f: Foe) {
+    w.stunt(f, 1, 1.0, 0.0)
+    w.slam(f.x, f.y, f.x, f.y, POP - HERO_SIZE, f.harm * 1.2)
+}
+/// What is left to do for some of them when they have fallen. `by` is the hero it falls to.
+pub fn World.last_act(mut w: World, f: Foe, by: u64, k: Weapon, gen: u8) {
+    if f.kind is .Balloon {
+        // One takes the next one along.
+        w.bang(f)
+        w.around(by, k, f.x, f.y, POP, f.most * 1.1, 0.0, std.num.min(gen, 250) + 1, 70.0)
+    }
+    if f.kind is .Pyramid { w.pour(f, .Acrobat, 3, 30.0) }
+}
+
+/// The horse of a carousel has only ever gone in one direction: it rears, and then it runs.
+priv fn World.gallop(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        match f.plan {
+            0 => if d < 210.0 {
+                f.plan = 1
+                f.act = 0.6
+                f.way_x = ux
+                f.way_y = uy
+                w.stunt(f, 0, ux, uy)
+            }
+            1 => {
+                f.plan = 2
+                f.act = 1.25
+            }
+            2 => {
+                f.plan = 3
+                f.act = 0.8
+            }
+            _ => {
+                f.plan = 0
+                f.act = 0.9 + w.dice.next()
+            }
+        }
+    }
+    match f.plan {
+        1 => (0.0, 0.0)
+        2 => (f.way_x * 4.3, f.way_y * 4.3)
+        3 => (f.way_x * 0.8, f.way_y * 0.8)
+        _ => (ux, uy)
+    }
+}
+/// A whole rank of them that is already running.
+priv fn World.rank(mut w: World, kind: Kind, h: u64, n: i64, side: f64, apart: f64) {
+    for j in 0..n {
+        let y = w.heroes[h].y + (j.to_f64() - (n - 1).to_f64() / 2.0) * apart
+        let x = w.heroes[h].x - side * (345.0 + 12.0 * (j % 2).to_f64())
+        if w.seen(x, y) { continue }
+        let before = w.foes.len()
+        w.spawn(kind, x, y, false)
+        if w.foes.len() == before { return }
+        w.foes[before].way_x = side
+        w.foes[before].way_y = 0.0
+        if kind is .Horse {
+            w.foes[before].plan = 2
+            w.foes[before].act = 3.0
+            w.stunt(w.foes[before], 1, side, 0.0)
+        }
+    }
+}
+
+/// How long he is, once he lies there.
+pub const LONG: f64 = 54.0
+/// The man on stilts walks over everything, stands beside his prey, and lets himself fall on it.
+priv fn World.topple(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    let (hx, hy) = (ux * d, uy * d)
+    if f.act <= 0.0 {
+        match f.plan {
+            0 => if std.f64.abs(hx) < 50.0 && std.f64.abs(hy) < 11.0 {
+                f.plan = 1
+                f.act = 0.62
+                f.way_x = if hx < 0.0 { -1.0 } else { 1.0 }
+                f.way_y = 0.0
+                w.stunt(f, 0, f.way_x, 0.0)
+            }
+            1 => {
+                f.plan = 2
+                f.act = 1.4
+                w.stunt(f, 1, f.way_x, 0.0)
+                w.slam(f.x + f.way_x * 6.0, f.y, f.x + f.way_x * LONG, f.y, 6.0, f.harm * 1.7)
+            }
+            _ => {
+                f.plan = 0
+                f.act = 0.6 + w.dice.next()
+            }
+        }
+    }
+    if f.plan != 0 { return (0.0, 0.0) }
+    // To the place beside them from which he can do it.
+    let (x, y) = (hx - if hx < 0.0 { -34.0 } else { 34.0 }, hy)
+    let far = std.f64.max(std.f64.hypot(x, y), 1.0)
+    let by = std.f64.min(far / 8.0, 1.0)
+    (x / far * by, y / far * by)
+}
+
+// ---- and the three who are too large for an act ----
+
+/// The clown car: revs, shoots off, brakes, and everybody gets out. Then the same again, with pies.
+priv fn World.drive(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 8
+        match f.plan {
+            0 => f.act = 1.5
+            1 | 4 => {
+                f.act = if f.plan == 1 { 0.75 } else { 0.5 }
+                f.way_x = ux
+                f.way_y = uy
+                w.stunt(f, if f.plan == 1 { 0 } else { HURRIED }, ux, uy)
+            }
+            2 | 5 => {
+                f.act = 0.85
+                w.stunt(f, 1, f.way_x, f.way_y)
+            }
+            3 => {
+                f.act = 1.3
+                w.stunt(f, 2, ux, uy)
+                w.pour(f, .Clown, 8, 62.0)
+            }
+            6 => {
+                f.act = 1.5
+                w.stunt(f, 3, ux, uy)
+            }
+            _ => f.act = 1.1
+        }
+    }
+    // Pies, three times five of them.
+    if f.plan == 6 && w.ticks % 13 == 0 { w.fan(.Pie, f, std.f64.atan2(uy, ux) + w.dice.between(-0.2, 0.2), 5, 1.1, 120.0, 0.5, 6.0, 2.8) }
+    match f.plan {
+        1 | 3 | 4 | 6 => (0.0, 0.0)
+        // So fast that it always overshoots.
+        2 | 5 => (f.way_x * 7.6, f.way_y * 7.6)
+        _ => (ux * 1.2 - uy * std.f64.sin(w.clock * 4.0) * 0.8, uy * 1.2 + ux * std.f64.sin(w.clock * 4.0) * 0.8)
+    }
+}
+
+/// The big wheel: rolls over everything, and when it stands it throws its bulbs about in spirals.
+priv fn World.rumble(mut w: World, mut f: Foe, ux: f64, uy: f64) -> (f64, f64) {
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 9
+        match f.plan {
+            0 => f.act = 1.4
+            1 | 3 => {
+                f.act = if f.plan == 1 { 0.9 } else { 0.6 }
+                f.way_x = ux
+                f.way_y = uy
+                w.stunt(f, if f.plan == 1 { 0 } else { HURRIED }, ux, uy)
+            }
+            2 | 4 => {
+                f.act = 1.5
+                w.stunt(f, 1, f.way_x, f.way_y)
+            }
+            5 => {
+                f.act = 2.6
+                w.stunt(f, 2, ux, uy)
+            }
+            6 => {
+                f.act = 1.0
+                w.stunt(f, 3, ux, uy)
+                w.pour(f, .Acrobat, 6, 74.0)
+                w.pour(f, .Juggler, 2, 96.0)
+            }
+            7 => {
+                f.act = 1.9
+                f.way_x = w.dice.next() * std.f64.TAU
+                w.stunt(f, 4, ux, uy)
+            }
+            _ => f.act = 1.2
+        }
+    }
+    if f.plan == 5 && w.ticks % 4 == 0 {
+        let a = w.clock * 1.5
+        for j in 0..4 { w.spit(.Bulb, f.x, f.y - 20.0, a + j.to_f64() * std.f64.PI / 2.0, 82.0, f.harm * 0.5, 4.5, 4.2) }
+    }
+    // Three rings, and the way out goes round.
+    if f.plan == 7 && w.ticks % 18 == 0 {
+        let open = f.way_x
+        w.hoop(.Bulb, f, 22, 5.0, open, 88.0, 4.5, 4.0)
+        f.way_x += 1.1
+    }
+    match f.plan {
+        2 | 4 => (f.way_x * 6.4, f.way_y * 6.4)
+        0 | 8 => (ux, uy)
+        _ => (0.0, 0.0)
+    }
+}
+
+/// How far the whip reaches, and how wide it goes to either side.
+pub const LASH: f64 = 88.0
+pub const LASH_ARC: f64 = 0.85
+/// The ringmaster. "Ladies and gentlemen!"
+priv fn World.announce(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, f64) {
+    if !w.encore && f.life < f.most * 0.5 {
+        // Half of him is gone, and the audience wants to see the car again.
+        w.encore = true
+        let (x, y) = w.edge(f.after)
+        let before = w.foes.len()
+        w.spawn(.ClownCar, x, y, false)
+        if w.foes.len() > before {
+            w.foes[before].most *= 0.3
+            w.foes[before].life = w.foes[before].most
+            w.tell(.Boss, x, y, Kind.ClownCar.tag().to_f64(), 1.0)
+        }
+    }
+    if f.act <= 0.0 {
+        f.plan = (f.plan + 1) % 14
+        match f.plan {
+            0 | 13 => f.act = 1.3
+            1 | 3 | 11 => {
+                // He takes a step towards them first, and it is shown from where he is going to stand.
+                f.act = if f.plan == 1 { 0.6 } else { 0.42 }
+                f.way_x = ux
+                f.way_y = uy
+                let there = f
+                if d > 60.0 {
+                    f.vx = ux * 300.0
+                    f.vy = uy * 300.0
+                    there.x += ux * 58.0
+                    there.y += uy * 58.0
+                }
+                w.stunt(there, if f.plan == 1 { 0 } else { HURRIED }, ux, uy)
+            }
+            2 | 4 | 12 => {
+                f.act = 0.34
+                w.stunt(f, 1, f.way_x, f.way_y)
+                w.crack(f)
+            }
+            5 | 10 => {
+                f.act = 1.7
+                f.way_x = std.f64.atan2(uy, ux) + w.dice.between(-1.3, 1.3)
+                w.stunt(f, 2, ux, uy)
+            }
+            6 => {
+                f.act = 0.6
+                w.stunt(f, 3, ux, uy)
+            }
+            7 => {
+                // Into the hat, and out of it behind them.
+                f.act = 0.45
+                w.tell(.Burrow, f.x, f.y, 24.0, 1.0)
+                f.x += ux * (d + 92.0)
+                f.y += uy * (d + 92.0)
+                w.tell(.Burrow, f.x, f.y, 24.0, 1.0)
+                w.fan(.Pie, f, std.f64.atan2(-uy, -ux), 7, 1.5, 125.0, 0.45, 6.0, 2.6)
+            }
+            8 => {
+                f.act = 1.2
+                w.stunt(f, 4, ux, uy)
+                w.call_act(f)
+            }
+            _ => f.act = 2.4
+        }
+    }
+    if f.plan is 5 | 10 && w.ticks % 17 == 0 {
+        // Rings of fire to jump through: the gap is never where it was, but near it.
+        w.hoop(.Flare, f, 24, 5.0, f.way_x, 98.0, 5.5, 3.4)
+        f.way_x += w.dice.between(-0.8, 0.8)
+    }
+    if f.plan == 9 && w.ticks % 3 == 0 {
+        let a = w.clock * 2.7
+        for j in 0..3 { w.spit(.Bulb, f.x, f.y - 10.0, a + j.to_f64() * std.f64.TAU / 3.0, 92.0, f.harm * 0.45, 4.5, 3.8) }
+    }
+    if f.plan is 0 | 13 { (ux, uy) } else { (0.0, 0.0) }
+}
+priv fn World.crack(mut w: World, f: Foe) {
+    for h in 0..w.heroes.len() {
+        if !w.heroes[h].standing() || w.heroes[h].on > 0 { continue }
+        let (x, y) = (w.heroes[h].x - f.x, w.heroes[h].y - f.y)
+        let far = std.f64.hypot(x, y)
+        if far > LASH || (far > 12.0 && (x * f.way_x + y * f.way_y) / far < std.f64.cos(LASH_ARC)) { continue }
+        w.hurt(h, f.harm * 1.15)
+    }
+}
+/// He calls somebody in.
+priv fn World.call_act(mut w: World, f: Foe) {
+    match w.dice.below(5) {
+        0 => w.pour(f, .Acrobat, 9, 80.0)
+        1 => w.pour(f, .Jack, 8, 84.0)
+        2 => w.rank(.Horse, f.after, 6, if w.dice.chance(0.5) { 1.0 } else { -1.0 }, 46.0)
+        3 => w.pour(f, .Balloon, 9, 90.0)
+        _ => {
+            w.pour(f, .Strongman, 2, 70.0)
+            w.pour(f, .Clown, 6, 60.0)
+        }
+    }
+}
+
+// ---- who comes when ----
+
+/// The stars of an act make an entrance near this hunter: all at once, and in order.
+pub fn World.enter_stars(mut w: World, h: u64) {
+    let t = w.show_time()
+    let stars = act_stars(act_at(w.clock))
+    let kind = stars[w.dice.below(stars.len())]
+    let more = (t * 0.9).to_i64()
+    let side = if w.dice.chance(0.5) { 1.0 } else { -1.0 }
+    match kind {
+        // From both sides at once.
+        .Acrobat => {
+            w.rank(kind, h, 8 + more, side, 24.0)
+            w.rank(kind, h, 8 + more, -side, 24.0)
+        }
+        // A wall of them from one side.
+        .Balloon => w.rank(kind, h, 15 + more, side, 26.0)
+        .Horse => w.rank(kind, h, 5 + more / 2, side, 50.0)
+        .Juggler => w.rank(kind, h, 4 + more / 4, side, 70.0)
+        .Pyramid => w.rank(kind, h, 5 + more / 3, side, 48.0)
+        .FireEater => w.rank(kind, h, 4 + more / 3, side, 60.0)
+        .Stilts => {
+            w.rank(kind, h, 3 + more / 4, side, 64.0)
+            w.rank(kind, h, 3 + more / 4, -side, 64.0)
+        }
+        .Strongman => {
+            w.rank(kind, h, 2, side, 60.0)
+            w.rank(.Clown, h, 8, side, 26.0)
+        }
+        // All around.
+        _ => {
+            let all = 16 + 2 * more
+            for j in 0..all {
+                let a = std.f64.TAU * j.to_f64() / all.to_f64()
+                let (x, y) = (w.heroes[h].x + std.f64.cos(a) * 345.0, w.heroes[h].y + std.f64.sin(a) * 222.0)
+                if !w.seen(x, y) { w.spawn(kind, x, y, false) }
+            }
+        }
+    }
+}

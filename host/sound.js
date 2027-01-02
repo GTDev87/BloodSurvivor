@@ -2,7 +2,8 @@
 /* global SOUNDS */ // from tools/build.mjs: { effects: [names], loops: what assets/sound/loops.json says, { track: { start, length, files } } in seconds; with `once` it does not go round, and has to be in time with what is seen }
 const AT = [-1, 0.33, 0.66]; // the level from which a stem is heard
 const VOICES = 24, SAME = 4, TOGETHER = 0.025; // the same effect twice within this many seconds would only be louder
-let ctx = null, end = null, effectsReady = null, want = '', level = 0, asked = 0, playing = null; const effects = new Map(), voices = [], tracks = new Map();
+const CROWD = ['battle', 'carnival']; // what is heard between the bosses, at each of the two places
+let ctx = null, end = null, effectsReady = null, crowd = 'battle', want = '', level = 0, asked = 0, playing = null; const effects = new Map(), voices = [], tracks = new Map();
 
 async function load(name) { try { const r = await fetch(`assets/sound/${name}.m4a`); return r.ok ? await ctx.decodeAudioData(await r.arrayBuffer()) : null; } catch { return null; } } // without it the game goes on
 async function loadEffects() { const left = [...SOUNDS.effects]; await Promise.all(Array.from({ length: 6 }, async () => { for (let n; (n = left.shift()); ) effects.set(n, await load(n)); })); }
@@ -44,7 +45,8 @@ async function follow() {
     const cut = once && old.track !== want; old.gain.gain.setTargetAtTime(0, cut ? now + 0.75 : now, old.track === want ? 0.02 : cut ? 0.08 : 0.5);
     for (const p of old.parts) { if (cut) { p.source.playbackRate.setValueAtTime(1, now); p.source.playbackRate.linearRampToValueAtTime(0.05, now + 0.9); } p.source.onended = () => { p.source.disconnect(); p.gain.disconnect(); old.gain.disconnect(); }; p.source.stop(now + 3); } }
   const track = want, loop = SOUNDS.loops[track]; if (!loop) return; await effectsReady; if (want !== track) return;
-  for (const t of tracks.keys()) if (t !== track && t !== 'battle' && !SOUNDS.loops[t]?.once) tracks.delete(t); // unpacked they take twenty megabytes and more, and only the battle comes back again and again
+  if (CROWD.includes(track)) crowd = track;
+  for (const t of tracks.keys()) if (t !== track && t !== crowd && !SOUNDS.loops[t]?.once) tracks.delete(t); // unpacked they take twenty megabytes and more, and only what is heard between the bosses comes back again and again
   const sounds = await fetched(track); if (want !== track || playing) return;
   if (track === 'battle') for (const t in SOUNDS.loops) if (SOUNDS.loops[t].once) fetched(t); // it cannot be waited for when its time has come
   const gain = ctx.createGain(), at = ctx.currentTime + 0.05; gain.gain.setValueAtTime(once ? 1 : 0, at); if (!once) gain.gain.setTargetAtTime(1, at, 0.4); gain.connect(end); const from = once ? due() + 0.05 : 0;

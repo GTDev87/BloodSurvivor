@@ -7,7 +7,7 @@ priv fn hello(mut h: Hall) -> u32 {
 }
 priv fn walk_in(mut h: Hall, name: str) -> u32 {
     let v = hello(mut h)
-    let m: Vec<u8> = [2]
+    let m: Vec<u8> = [2, 0]
     m.push_str(name)
     assert h.hear(v, m)
     v
@@ -78,7 +78,7 @@ test "nonsense is refused and does no harm" {
     let h = Hall.new(3)
     let v = walk_in(mut h, "x")
     let dice = game.Dice { state: 4 }
-    let bad: Vec<Vec<u8>> = [[0], [1, 9, 0, 0, 0, 0], [3, 1], [4], [6], [7, 1, 2], [7, 4, 0, 0, 0, 0], [9], [9, 5], [8, 0], [255, 255], []]
+    let bad: Vec<Vec<u8>> = [[0], [1, 9, 0, 0, 0, 0], [3, 1], [2], [2, 2, 97], [4], [6], [7, 1, 2], [7, 4, 0, 0, 0, 0], [9], [9, 5], [8, 0], [255, 255], []]
     for m in bad { assert !h.hear(v, m) }
     for _ in 0..4000 {
         let m: Vec<u8> = []
@@ -129,7 +129,7 @@ test "after a lost night all who want another get one" {
     }
     let p = watch(mut h, a, 4)
     assert p.phase is .Lost && p.over && p.deeds.len() == game.Weapon.count()
-    assert h.hear(a, [2, 97])
+    assert h.hear(a, [2, 0, 97])
     let q = watch(mut h, a, 2)
     assert q.again && q.next is .Some(_)
     // b does not answer: the night begins without waiting for ever.
@@ -158,7 +158,7 @@ test "whoever reloads the page goes on where they were" {
     let h = Hall.new(8)
     let friend = walk_in(mut h, "friend")
     let a = hello_again(mut h, 7)
-    assert h.hear(a, [2, 97])
+    assert h.hear(a, [2, 0, 97])
     for v in [a, friend] { assert h.hear(v, [5]) }
     let before = watch(mut h, a, 200)
     let level = before.own.level
@@ -182,7 +182,7 @@ test "the place of whoever does not come back is given up" {
     let h = Hall.new(8)
     let friend = walk_in(mut h, "friend")
     let a = hello_again(mut h, 7)
-    assert h.hear(a, [2, 97])
+    assert h.hear(a, [2, 0, 97])
     for v in [a, friend] { assert h.hear(v, [5]) }
     let _ = watch(mut h, a, 200)
     h.leave(a)
@@ -205,7 +205,7 @@ test "the place of whoever does not come back is given up" {
 /// Plays for a while, so that there is a place worth keeping. Gives the visitor.
 priv fn play(mut h: Hall, token: u8, steps: u64) -> u32 {
     let v = hello_again(mut h, token)
-    assert h.hear(v, [2, 97])
+    assert h.hear(v, [2, 0, 97])
     for _ in 0..steps {
         let _ = h.hear(v, [5])
         h.step()
@@ -216,7 +216,7 @@ test "pages with the same number leave nobody behind" {
     let h = Hall.new(8)
     let lines: Vec<u32> = []
     for _ in 0..10 { lines.push(hello_again(mut h, 7)) }
-    for v in lines { assert h.hear(v, [2, 97]) }
+    for v in lines { assert h.hear(v, [2, 0, 97]) }
     for _ in 0..200 {
         for v in lines { let _ = h.hear(v, [5]) }
         h.step()
@@ -279,7 +279,7 @@ test "whatever a message brings about is told, and only once" {
         for _ in 0..between { h.step() }
         for i in 0..6u8 {
             let v = hello_again(mut h, 20 + i)
-            assert h.hear(v, [2, 78, 101, 111, 48 + i])
+            assert h.hear(v, [2, 0, 78, 101, 111, 48 + i])
             // Told once to a friend, and the name is known by then.
             let (told, named) = (0i64, 0i64)
             for _ in 0..8 {
@@ -311,7 +311,7 @@ test "whoever comes into an empty graveyard finds a night of their own" {
     let v = hello_again(mut h, 9)
     let p = watch(mut h, v, 4)
     must(p.present == 0, "${p.present} out there")
-    assert h.hear(v, [2, 98])
+    assert h.hear(v, [2, 0, 98])
     let q = watch(mut h, v, 4)
     must(q.playing && q.clock < 2.0 && q.own.level == 1, "at ${q.clock}, level ${q.own.level}")
     assert h.world.present() == 1
@@ -323,7 +323,7 @@ test "a short break of the line does not end the night for those who come meanwh
     h.leave(old)
     let v = hello_again(mut h, 9)
     assert watch(mut h, v, 30).present == 1
-    assert h.hear(v, [2, 98])
+    assert h.hear(v, [2, 0, 98])
     assert watch(mut h, v, 4).clock > 800.0
     let back = hello_again(mut h, 7)
     assert watch(mut h, back, 4).playing && h.world.present() == 2
@@ -333,7 +333,7 @@ test "places are not kept without end" {
     let friend = play(mut h, 200, 10)
     for i in 0..400u64 {
         let v = h.enter()
-        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
+        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 0, 97])
         h.leave(v)
     }
     // Come and gone at once: nothing to keep.
@@ -341,7 +341,7 @@ test "places are not kept without end" {
     let crowd: Vec<u32> = []
     for i in 0..400u64 {
         let v = h.enter()
-        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 97])
+        assert h.hear(v, [1, VERSION, 224, 1, 14, 1, (i % 256).to_u8(), (i / 256).to_u8(), 9, 0]) && h.hear(v, [2, 0, 97])
         crowd.push(v)
     }
     for _ in 0..200 { h.step() }
@@ -364,7 +364,7 @@ test "the page knows how long whoever is choosing is safe" {
     let h = Hall.new(8)
     let friend = play(mut h, 3, 200)
     let v = hello_again(mut h, 7)
-    assert h.hear(v, [2, 97])
+    assert h.hear(v, [2, 0, 97])
     let p = watch(mut h, v, 30)
     must(p.offer.len() > 0 && !p.asleep && p.own.ward > 2.8 && p.own.ward < 3.3, "${p.own.ward} s")
     assert watch(mut h, v, 100).own.ward == 0.0
@@ -392,7 +392,7 @@ test "a doubled page takes its own dead line, not the living one of the other" {
     let first = h.enter()
     let one = hello_again(mut h, 7)
     let two = hello_again(mut h, 7)
-    for v in [one, two] { assert h.hear(v, [2, 97]) }
+    for v in [one, two] { assert h.hear(v, [2, 0, 97]) }
     for _ in 0..200 { h.step() }
     // Somebody leaves, so the next line gets a lower number.
     h.leave(first)
@@ -409,7 +409,7 @@ test "a page that is loaded again finds its own hunter, not that of its double" 
     // The double takes over the hunter, and the first page walks in with another.
     let two = play(mut h, 7, 200)
     let mine = h.visitors[two.to_u64()].hero ?? 99
-    assert h.hear(one, [2, 97])
+    assert h.hear(one, [2, 0, 97])
     for _ in 0..200 {
         for v in [one, two] { let _ = h.hear(v, [5]) }
         h.step()
@@ -427,11 +427,11 @@ test "the wish for another night survives a change of lines" {
     let v = play(mut h, 7, 30)
     let friend = play(mut h, 3, 30)
     h.world.phase = .Lost
-    assert h.hear(v, [2, 97])
+    assert h.hear(v, [2, 0, 97])
     let back = hello_again(mut h, 7)
     let p = watch(mut h, back, 4)
     assert p.again && p.playing && !h.visitors[v.to_u64()].again
-    assert h.hear(friend, [2, 97])
+    assert h.hear(friend, [2, 0, 97])
     for _ in 0..4 { h.step() }
     must(h.world.phase is .Night && h.world.present() == 2 && watch(mut h, back, 4).playing, "${h.world.present()} hunters")
 }
@@ -484,7 +484,7 @@ test "the deeds are told once a second, and those of a new hunter begin with not
         let p = watch(mut h, v, 2)
         must(p.over && p.tally.len() > 0 && p.tally[game.Deed.Falls.place()] == 1 && p.tally[game.Deed.Slain.place()] > 0, "${p.over} ${p.tally}")
     }
-    assert h.hear(v, [2, 97])
+    assert h.hear(v, [2, 0, 97])
     let q = watch(mut h, v, 2)
     assert !q.over && q.tally.len() > 0 && q.tally.all { n => n == 0 }
 }
@@ -598,4 +598,156 @@ test "orders are heard by those who are near, and a tower is seen" {
     // Steps up there are answered all the same, or the page would wait for ever.
     assert h.hear(v, [3, 77, 0, 129, 0])
     assert watch(mut h, v, 2).own.walked == 77
+}
+
+/// A graveyard that has just been won, by two who are out there.
+priv fn dawn(mut h: Hall) -> (u32, u32) {
+    let a = walk_in(mut h, "a")
+    let b = walk_in(mut h, "b")
+    for v in [a, b] { assert h.hear(v, [5]) }
+    h.world.heroes[0].level = 44
+    h.world.clock = 920.0
+    h.world.bosses = 3
+    h.world.spawn(.Countess, h.world.heroes[0].x + 60.0, h.world.heroes[0].y, false)
+    h.world.die(h.world.foes.len() - 1, 0, .Fang, 0)
+    assert watch(mut h, a, 2).phase is .Dawn
+    (a, b)
+}
+test "after a dawn the road goes on to the carnival" {
+    let h = Hall.new(12)
+    let (a, b) = dawn(mut h)
+    assert h.hear(a, [2, 1, 97]) && watch(mut h, a, 2).then is .Carnival
+    assert h.hear(b, [2, 1, 98])
+    let p = watch(mut h, a, 4)
+    assert p.place is .Carnival && p.phase is .Night && p.clock >= game.NIGHT && p.clock < game.NIGHT + 1.0
+    // With all they had.
+    assert p.own.level == 44 && p.playing && game.place_of(p.x) is .Carnival && p.present == 2 && !h.world.fresh
+}
+test "whoever has answered and loses the line has answered" {
+    let h = Hall.new(13)
+    let a = hello_again(mut h, 7)
+    let b = hello_again(mut h, 8)
+    for v in [a, b] { assert h.hear(v, [2, 0, 97]) && h.hear(v, [5]) }
+    h.world.clock = 920.0
+    h.world.spawn(.Countess, h.world.heroes[1].x + 60.0, h.world.heroes[1].y, false)
+    h.world.die(h.world.foes.len() - 1, 1, .Fang, 0)
+    assert h.hear(a, [2, 1, 97]) && watch(mut h, a, 30).again
+    h.leave(a)
+    for _ in 0..30 { h.step() }
+    let back = hello_again(mut h, 7)
+    let p = watch(mut h, back, 2)
+    assert p.playing && p.again && p.next is .Some(_)
+}
+test "whoever works at the carnival is told with what they are doing" {
+    let h = Hall.new(15)
+    let v = hello(mut h)
+    assert h.hear(v, [2, 1, 97])
+    assert watch(mut h, v, 2).place is .Carnival
+    let (x, y) = (h.world.heroes[0].x, h.world.heroes[0].y)
+    for kind in [game.Kind.Clown, .Jack, .Mime, .Juggler, .Pyramid, .Ringmaster, .Strongman] { h.world.spawn(kind, x + 90.0, y + 14.0 * h.world.foes.len().to_f64() - 50.0, kind is .Juggler) }
+    h.world.foes[0].aloft = 0.3
+    let p = Picture.new()
+    let out = std.bytes.Bytes.new()
+    h.picture(0, mut out)
+    read(out.view_of(), mut p)
+    assert p.foes.len() == h.world.foes.len() && p.foes.len() >= 7
+    let high: u64 = 0
+    for f in p.foes {
+        for g in h.world.foes {
+            if g.id.to_u16() != f.id { continue }
+            let (pose, up) = g.pose()
+            assert g.kind == f.kind && g.elite == f.elite && f.pose == pose && std.f64.abs(f.up - up) <= LIFT / 2.0 + 0.01
+            if f.up > 0.0 { high += 1 }
+        }
+    }
+    assert high >= 1
+}
+
+test "whoever loads the page again after a dawn, or lost the line just before it, still goes on with all they have" {
+    for early in [false, true] {
+        let h = Hall.new(16)
+        let a = hello_again(mut h, 7)
+        let b = hello_again(mut h, 8)
+        for v in [a, b] { assert h.hear(v, [2, 0, 97]) && h.hear(v, [5]) }
+        h.world.clock = 920.0
+        h.world.bosses = 3
+        h.world.heroes[0].level = 61
+        h.world.heroes[1].paused = true
+        if early { h.leave(a) }
+        h.world.spawn(.Countess, h.world.heroes[1].x + 60.0, h.world.heroes[1].y, false)
+        h.world.die(h.world.foes.len() - 1, 1, .Fang, 0)
+        assert watch(mut h, b, 2).phase is .Dawn
+        if !early { h.leave(a) }
+        let _ = watch(mut h, b, 60)
+        if early { assert h.hear(b, [2, 1, 98]) }
+        let _ = watch(mut h, b, 4)
+        let back = hello_again(mut h, 7)
+        let p = watch(mut h, back, 2)
+        assert p.playing && p.own.level == 61 && p.over == !early
+        if !early { assert h.hear(back, [2, 1, 97]) && h.hear(b, [2, 1, 98]) }
+        let q = watch(mut h, back, 4)
+        assert q.place is .Carnival && q.phase is .Night && q.playing && q.own.level == 61 && q.present == 2
+        // Whoever was pausing when the others won has answered, and is awake.
+        assert !watch(mut h, b, 2).own.paused
+    }
+}
+test "nobody who went long ago is taken along to the carnival" {
+    let h = Hall.new(17)
+    let a = hello_again(mut h, 7)
+    assert h.hear(a, [2, 0, 97]) && h.hear(a, [5])
+    h.world.clock = 920.0
+    h.world.spawn(.Countess, 60.0, 0.0, false)
+    h.world.die(h.world.foes.len() - 1, 0, .Fang, 0)
+    let _ = watch(mut h, a, 2)
+    h.leave(a)
+    let b = hello(mut h)
+    let p = watch(mut h, b, 60 * 30)
+    assert p.present == 0
+    assert h.hear(b, [2, 1, 98])
+    let q = watch(mut h, b, 4)
+    assert q.place is .Carnival && q.present == 1 && q.own.level == game.ARMED && h.world.fresh
+}
+test "strangers wait for those who have won, and these have time to answer" {
+    let h = Hall.new(18)
+    let (a, b) = dawn(mut h)
+    let strangers: Vec<u32> = []
+    for _ in 0..3 {
+        let v = hello(mut h)
+        assert h.hear(v, [2, 1, 120])
+        strangers.push(v)
+    }
+    // Strangers alone cannot take away in a moment what the winners have.
+    let p = watch(mut h, a, 30 * 30)
+    assert p.phase is .Dawn && p.playing && p.next is .Some(_)
+    assert h.hear(a, [2, 1, 97]) && watch(mut h, a, 2).then is .Carnival
+    assert h.hear(b, [2, 1, 98])
+    let q = watch(mut h, a, 4)
+    assert q.place is .Carnival && q.own.level == 44 && q.present == 5
+}
+test "a page from before the carnival is told once that it is too old, and not hung up on" {
+    let h = Hall.new(19)
+    let v = h.enter()
+    assert h.hear(v, [1, 2, 224, 1, 14, 1, 9, 0, 0, 0])
+    let told: u64 = 0
+    for _ in 0..90 {
+        h.step()
+        let out = std.bytes.Bytes.new()
+        h.speak(v, mut out)
+        if out.len() > 0 { told += 1 }
+    }
+    assert told == 1
+    let w = h.enter()
+    assert !h.hear(w, [1, 4, 224, 1, 14, 1]) && !h.hear(w, [1, 0, 224, 1, 14, 1])
+}
+test "whoever holds a telephone upright hears of those who come from the side" {
+    let h = Hall.new(20)
+    let v = h.enter()
+    assert h.hear(v, [1, VERSION, 195, 0, 144, 1]) && h.hear(v, [2, 1, 97]) && h.hear(v, [5])
+    let told: u64 = 0
+    for _ in 0..4 {
+        h.world.spawn(.Horse, h.world.heroes[0].x + 204.0, h.world.heroes[0].y, false)
+        h.world.foes[h.world.foes.len() - 1].act = 0.0
+        for s in 0..8 { told += watch(mut h, v, 2).events.count { e => e.what is .Stunt && e.a == game.Kind.Horse.tag().to_f64() } }
+    }
+    assert told >= 4
 }

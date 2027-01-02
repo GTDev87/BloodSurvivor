@@ -3,7 +3,7 @@ namespace game
 
 /// The leaves of the book they stand in.
 @derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
-pub enum Chapter { Night, Dead, Bosses, Weapons, Gifts, Bonds, Fusions, Finds, Together, Secrets }
+pub enum Chapter { Night, Dead, Bosses, Carnival, Weapons, Gifts, Bonds, Fusions, Finds, Together, Secrets }
 
 @derive(Copy, Eq)
 pub enum Goal {
@@ -28,7 +28,7 @@ pub enum Goal {
     Spotless
     /// So many others in the night.
     Company(u64)
-    /// So many of the three bosses slain in the same night.
+    /// So many of the six bosses slain in the same night.
     Thrones(u64)
     /// Fallen before the first minute was over.
     Hasty
@@ -57,6 +57,7 @@ pub fn Chapter.title(c: Chapter) -> str {
         .Night => "The Night"
         .Dead => "The Dead"
         .Bosses => "Bosses"
+        .Carnival => "The Carnival"
         .Weapons => "Weapons"
         .Gifts => "Abilities"
         .Bonds => "Bonds"
@@ -93,6 +94,17 @@ priv fn Chapter.list(c: Chapter) -> Vec<(Goal, str)> {
             (.Once(.FacedCountess, 1), "She Is Waiting"), (.Once(.FacedCountess, 25), "A Scratch on the Moon"), (.Once(.FacedCountess, 50), "Half Moon"), (.Once(.FacedCountess, 75), "The Thinnest Crescent")
             (.Slay(.Countess, 1), "Moonset"), (.Slay(.Countess, 10), "End of the Line")
             (.Thrones(2), "Two Empty Thrones"), (.Thrones(3), "Nobody Owns the Night")
+        ]
+        .Carnival => [
+            (.Once(.Acts, 1), "Admit One"), (.Once(.Acts, 4), "Front Row Seat"), (.Once(.Acts, 8), "Still in Your Seat"), (.Once(.Acts, 12), "The Grand Finale")
+            (.Ever(.Curtains, 1), "Curtain Call"), (.Ever(.Curtains, 3), "Standing Ovation"), (.Ever(.Curtains, 10), "Ran Away With the Circus"), (.Thrones(6), "Double Bill")
+            (.Slay(.Clown, 2000), "Nobody Laughed"), (.Slay(.Acrobat, 2000), "Without a Net"), (.Slay(.Balloon, 1000), "Party Pooper"), (.Slay(.Mime, 1000), "Famous Last Words")
+            (.Slay(.Jack, 1000), "Back in the Box"), (.Slay(.Horse, 500), "Get Off the Carousel"), (.Slay(.Juggler, 400), "Butterfingers"), (.Slay(.Pyramid, 500), "A Pyramid Scheme")
+            (.Slay(.FireEater, 400), "Heartburn"), (.Slay(.Stilts, 400), "Timber!"), (.Slay(.Strongman, 250), "Skipped Leg Day")
+            (.Once(.FacedCar, 1), "How Many Are in There?"), (.Slay(.ClownCar, 1), "Total Loss")
+            (.Once(.FacedWheel, 1), "It Came Off"), (.Slay(.BigWheel, 1), "The Wheel Stops Here")
+            (.Once(.FacedMaster, 1), "Ladies and Gentlemen!"), (.Once(.FacedMaster, 50), "Encore"), (.Slay(.Ringmaster, 1), "The Show Must Not Go On")
+            (.Once(.Ridden, 60), "Going Places")
         ]
         .Weapons => {
             let all: Vec<(Goal, str)> = []
@@ -254,7 +266,10 @@ pub fn Goal.does(g: Goal) -> str {
             .FacedDigger => Kind.Digger.faces(n)
             .FacedChoir => Kind.Choir.faces(n)
             .FacedCountess => Kind.Countess.faces(n)
-            .Still | .Far | .Haul | .Chain | .Tower => d.asks(n)
+            .FacedCar => Kind.ClownCar.faces(n)
+            .FacedWheel => Kind.BigWheel.faces(n)
+            .FacedMaster => Kind.Ringmaster.faces(n)
+            .Still | .Far | .Haul | .Chain | .Tower | .Acts | .Ridden => d.asks(n)
             .Time => "Hold out for ${span(n)}."
             .Unhurt => "Go ${span(n)} without a wound."
             .Blow => "Deal ${grouped(n.to_i64())} damage with a single blow."
@@ -275,7 +290,7 @@ pub fn Goal.does(g: Goal) -> str {
         .Few(n) => "Hold out for ${span(FEW_FOR)} with no more than $n weapons."
         .Spotless => "See the sun rise without having fallen."
         .Company(n) => "Be out there with ${some(n, "one other hunter", "other hunters")}."
-        .Thrones(n) => "Be there when ${if n == 2 { "two" } else { "all three" }} bosses fall in one night."
+        .Thrones(n) => "Be there when ${if n == 2 { "two" } else if n == 3 { "three" } else { "all six" }} bosses fall in one night."
         .Hasty => "Fall before your first minute is over."
         .Midnight => "Be out there in the first hour after midnight, by your own clock."
         .Named => "Hunt under a name that the dead have long known."
@@ -289,7 +304,7 @@ priv fn Deed.asks(d: Deed, n: u64) -> str {
     match d {
         .Slain => "Slay ${some(n, "one of the dead", "of the dead")}."
         .Elites => "Slay ${some(n, "one of the glowing dead", "of the glowing dead")}."
-        .Time => "Spend ${span(n)} in the graveyard."
+        .Time => "Spend ${span(n)} out there at night."
         .Unhurt => "Go ${span(n)} without a wound."
         .Levels => "Rise ${some(n, "one level", "levels")}."
         .Damage => "Deal ${grouped(n.to_i64())} damage."
@@ -307,6 +322,12 @@ priv fn Deed.asks(d: Deed, n: u64) -> str {
         .FacedDigger => Kind.Digger.faces(n)
         .FacedChoir => Kind.Choir.faces(n)
         .FacedCountess => Kind.Countess.faces(n)
+        .FacedCar => Kind.ClownCar.faces(n)
+        .FacedWheel => Kind.BigWheel.faces(n)
+        .FacedMaster => Kind.Ringmaster.faces(n)
+        .Acts => if n <= 1 { "Walk through the gates of the carnival." } else { "Make it to act $n of the carnival." }
+        .Curtains => "See the last curtain fall at the carnival${if n == 1 { " after at least five minutes out there" } else { ", ${grouped(n.to_i64())} times" }}."
+        .Ridden => "Let a rolling promenade carry you for ${span(n)}."
         .Still => "Stand still for ${span(n)} while the night goes on."
         .Far => "Get ${grouped(n.to_i64())} graves away from where you began."
         .Late => "Slay ${some(n, "one of the dead", "of the dead")} when you have already fallen."
@@ -325,13 +346,21 @@ priv fn Deed.asks(d: Deed, n: u64) -> str {
     }
 }
 priv fn Kind.faces(k: Kind, part: u64) -> str { if part <= 1 { "Be there when ${k.called()} comes." } else { "Bring ${k.called()} down to ${100 - part}% life." } }
+/// Many of them, as they stand on a playbill.
+pub fn Kind.crowd(k: Kind) -> str { k.called() }
 /// Many of them, or the one there is.
 priv fn Kind.called(k: Kind) -> str {
     match k {
         .Digger => "the Grave Digger"
         .Choir => "the Choir"
         .Countess => "the Countess"
-        .Shambler | .Bride | .Runner | .Crawler | .Spitter | .Bloater | .Knight | .Wraith | .Howler | .Brute => "${k.title()}s"
+        .ClownCar => "the Clown Car"
+        .BigWheel => "the Big Wheel"
+        .Ringmaster => "the Ringmaster"
+        .Jack => "Jacks-in-the-Box"
+        .Stilts => "Men on Stilts"
+        .Strongman => "Strongmen"
+        .Shambler | .Bride | .Runner | .Crawler | .Spitter | .Bloater | .Knight | .Wraith | .Howler | .Brute | .Clown | .Acrobat | .Balloon | .Mime | .Horse | .Juggler | .Pyramid | .FireEater => "${k.title()}s"
     }
 }
 
@@ -345,6 +374,9 @@ pub fn Goal.boss(g: Goal) -> Option<Kind> {
             .FacedDigger => .Some(.Digger)
             .FacedChoir => .Some(.Choir)
             .FacedCountess => .Some(.Countess)
+            .FacedCar => .Some(.ClownCar)
+            .FacedWheel => .Some(.BigWheel)
+            .FacedMaster => .Some(.Ringmaster)
             _ => .None
         }
         _ => .None
@@ -372,18 +404,27 @@ priv fn Goal.omen(g: Goal) -> str {
             .FacedDigger => "Five minutes into the night somebody puts a spade to the ground. The hole is about your size."
             .FacedChoir => "Ten minutes in, the ground begins to sing. Hold out and hear it."
             .FacedCountess => "Fifteen minutes in, the moon turns red and she comes down from it. Behind her lies the morning."
+            .FacedCar => "Three minutes into the show somebody honks behind the tents. There is always room for one more."
+            .FacedWheel => "Six minutes into the show a bolt comes loose, and the largest thing at the fair goes for a walk."
+            .FacedMaster => "Ten minutes into the show the drums roll, and he comes to see who is still in the audience."
             _ => g.does()
         }
         .Slay(k, 1) => match k {
             .Digger => "Whoever digs there must have a grave of his own."
             .Choir => "Every song ends. This one needs help."
             .Countess => "Slay her, and the sun will rise."
+            .ClownCar => "It has no brakes worth mentioning. You will have to do that."
+            .BigWheel => "What goes round must come down."
+            .Ringmaster => "No show without him, and no end to it either."
             _ => g.does()
         }
         _ => match g.boss() ?? .Digger {
             .Digger => "First find out who digs."
             .Choir => "First find out who sings."
             .Countess => "First find out who waits."
+            .ClownCar => "First find out who honks."
+            .BigWheel => "First find out what comes rolling."
+            .Ringmaster => "First find out who cracks the whip."
             _ => g.does()
         }
     }
@@ -487,7 +528,7 @@ pub fn Goal.way(g: Goal, r: Record, b: Build, at: Around) -> (u64, u64) {
 /// How far one is, as it is written.
 pub fn Goal.measure(g: Goal, have: u64, need: u64) -> str {
     match g {
-        .Once(.FacedDigger, _) | .Once(.FacedChoir, _) | .Once(.FacedCountess, _) => "$have/$need%"
+        .Once(.FacedDigger, _) | .Once(.FacedChoir, _) | .Once(.FacedCountess, _) | .Once(.FacedCar, _) | .Once(.FacedWheel, _) | .Once(.FacedMaster, _) => "$have/$need%"
         .Ever(.Time, _) | .Once(.Time, _) | .Once(.Unhurt, _) => if need >= 3600 { "${have / 3600} h ${have / 60 % 60} min / ${need / 3600} h" } else { "${have / 60}/${need / 60} min" }
         _ => "${grouped(have.to_i64())}/${grouped(need.to_i64())}"
     }
@@ -501,10 +542,17 @@ pub fn Goal.grows(g: Goal) -> bool {
     }
 }
 
-/// The way to a boss that one has not seen yet is the time one has held out so far, and the time at which it comes.
+/// The way to a boss that one has not seen yet is the time one has held out so far, and the time at which it comes. At the carnival it is the acts one has seen.
 pub fn Feat.road(f: Feat, r: Record) -> Option<(u64, u64)> {
     if !f.dark(r) || !(f.goal is .Once(_, 1)) { return .None }
-    let hour = (f.goal.boss() ?? .Digger).hour().to_u64()
+    let boss = f.goal.boss() ?? .Digger
+    if boss.home() is .Carnival {
+        let act = std.num.min(act_at(boss.hour()) + 1, 12)
+        return .Some((std.num.min(r.most[Deed.Acts.place()], act), act))
+    }
+    let hour = boss.hour().to_u64()
+    // Whoever has held out for so long elsewhere has not come any nearer.
+    if r.most[Deed.Acts.place()] > 0 && r.most[Deed.Time.place()] >= hour { return .None }
     .Some((std.num.min(r.most[Deed.Time.place()], hour), hour))
 }
 

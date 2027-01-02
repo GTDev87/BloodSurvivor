@@ -8,8 +8,10 @@ pub const LIGHT: f64 = 88.0
 /// Seconds it lasts once somebody has come, and how long it waits for them.
 pub const STAY: f64 = 30.0
 priv const PATIENCE: f64 = 45.0
-/// When they open, in seconds of the night: between the three bosses, and never right before one.
+/// When they open, in seconds of the night: between the bosses, and never right before one. In the graveyard, and at the carnival, where it is a caravan.
 priv const HOURS: [f64; 6] = [150.0, 225.0, 390.0, 490.0, 690.0, 790.0]
+priv const FAIR_HOURS: [f64; 5] = [950.0, 1040.0, 1170.0, 1240.0, 1395.0]
+priv fn World.hours(w: World) -> Vec<f64> { if w.place is .Carnival { FAIR_HOURS.to_vec() } else { HOURS.to_vec() } }
 /// At least so long between two of them, and before the next boss.
 priv const APART: f64 = 45.0
 /// So much may lie on one table, and so many times one hunter can fuse something in one house: then the bench is too hot.
@@ -46,7 +48,10 @@ pub fn World.all_inside(w: World) -> bool {
 }
 
 pub fn World.keep_houses(mut w: World) {
-    if w.doors < HOURS.len() && w.houses.len() == 0 && w.clock >= std.f64.max(HOURS[w.doors], w.next_door) && w.ticks % 15 == 0 { w.open_houses() }
+    if w.ticks % 15 == 0 && w.houses.len() == 0 {
+        let hours = w.hours()
+        if w.doors < hours.len() && w.clock >= std.f64.max(hours[w.doors], w.next_door) { w.open_houses() }
+    }
     for i in 0..w.heroes.len() {
         w.heroes[i].house = 0
         if !w.heroes[i].standing() { continue }
@@ -79,9 +84,9 @@ pub fn World.keep_houses(mut w: World) {
 }
 
 /// Lights a lamp near everybody who has none nearby. Not while a boss is about, nor shortly before one.
-priv fn World.open_houses(mut w: World) {
+pub fn World.open_houses(mut w: World) {
     if w.ball.since > 0 || (w.foes.any { f => f.boss }) { return }
-    if w.bosses < 3 && w.clock + APART > w.next_boss().hour() {
+    if w.clock + APART > w.boss_hour() {
         // Too late for this one.
         w.doors += 1
         return
@@ -96,6 +101,13 @@ priv fn World.open_houses(mut w: World) {
             let far = w.dice.between(140.0, 180.0)
             x = hx + std.f64.cos(a) * far
             y = hy + std.f64.sin(a) * far * 0.8
+            // A caravan stands between two promenades, or whoever is in it would be carried out again.
+            if w.place is .Carnival {
+                let between = std.f64.round(y / (BELT_EVERY.to_f64() * PLOT)) * BELT_EVERY.to_f64() * PLOT
+                y = std.f64.clamp(y, between - 66.0, between + 66.0)
+                // Not on top of anybody.
+                if std.f64.hypot(x - hx, y - hy) < 112.0 { x = hx + if x < hx { -140.0 } else { 140.0 } }
+            }
             // The house wants ground of its own.
             if plot(plot_of(x), plot_of(y)) is .None && plot(plot_of(x), plot_of(y - 24.0)) is .None { break }
         }

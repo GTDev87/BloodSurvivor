@@ -194,7 +194,7 @@ test "the secrets keep theirs, and whoever has not seen a boss is only told that
             secrets += 1
             must(says == f.goal.riddle() && says != f.goal.does(), f.key)
         } else { must(f.goal.riddle().len() == 0 || !(f.chapter is .Secrets), f.key) }
-        for name in ["Digger", "Choir", "Countess"] { must(!std.text.contains(says, name), "${f.key}: $says") }
+        for name in ["Digger", "Choir", "Countess", "Clown Car", "Big Wheel", "Ringmaster"] { must(!std.text.contains(says, name), "${f.key}: $says") }
     }
     must(secrets == 14, "$secrets")
     // Found, it says what it was.
@@ -216,6 +216,14 @@ test "the hints say when each boss comes" {
         assert k.hour() == n * 60.0
         must((feats().any { f => f.goal.boss() == .Some(k) && f.says(r).starts_with("$word minutes") }), word)
     }
+    // At the carnival they count from the first act.
+    for (k, word, n) in [(Kind.ClownCar, "Three", 3.0f64), (.BigWheel, "Six", 6.0), (.Ringmaster, "Ten", 10.0)] {
+        assert std.f64.floor((k.hour() - NIGHT) / 60.0) == n
+        must((feats().any { f => f.goal.boss() == .Some(k) && f.says(r).starts_with("$word minutes into the show") }), word)
+    }
+    // And the way there is the acts that one has seen.
+    r.most[Deed.Acts.place()] = 2
+    assert find("once-faced_car-1").road(r) == .Some((2, 5)) && find("once-faced_master-1").road(r) == .Some((2, 12))
 }
 
 test "how far a boss was brought is counted for all who were there, and how it fell" {

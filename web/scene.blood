@@ -42,7 +42,9 @@ pub fn App.paint(mut a: App, dt: f64) needs { Page } {
 
 /// Where the view is.
 priv fn App.look(mut a: App, dt: f64) {
-    let (x, y) = if a.playing { a.here() } else if a.shelf.len() > 0 && a.present > 0 {
+    // The last one who was out there has gone: what lies under the title is again the place that is pointed at.
+    if !a.playing && !a.over && !a.watching() && game.place_of(a.camera_x) != a.going { a.look_there() }
+    let (x, y) = if a.playing { a.here() } else if a.shelf.len() > 0 && a.watching() {
         let k = a.between()
         let to = if a.shelf.len() > 1 { 1u64 } else { 0 }
         glide(a.shelf[0].x, a.shelf[0].y, a.shelf[to].x, a.shelf[to].y, k)
@@ -66,7 +68,7 @@ priv fn App.look(mut a: App, dt: f64) {
 }
 
 /// Slow hills of chance over the tiles, 0..1.
-priv fn hills(x: i64, y: i64, wide: i64, salt: u32) -> f64 {
+pub fn hills(x: i64, y: i64, wide: i64, salt: u32) -> f64 {
     let gx = std.f64.floor(x.to_f64() / wide.to_f64()).to_i64()
     let gy = std.f64.floor(y.to_f64() / wide.to_f64()).to_i64()
     let fx = (x - gx * wide).to_f64() / wide.to_f64()
@@ -77,6 +79,7 @@ priv fn hills(x: i64, y: i64, wide: i64, salt: u32) -> f64 {
 }
 
 priv fn App.ground(mut a: App) {
+    if a.at_fair() { return a.fair_ground() }
     let x0 = std.f64.floor(a.brush.left / 16.0).to_i64()
     let y0 = std.f64.floor(a.brush.top / 16.0).to_i64()
     let nx = (a.brush.wide / 16.0).to_i64() + 2
@@ -141,6 +144,8 @@ priv fn App.flat(mut a: App) {
             a.brush.put(.Halo, (t * 5.99).to_u64(), x, y, Look { alpha: 1.0 - t * 0.4 })
             a.brush.light(x, y, 90.0, 0xffe6a0, 1.0 - t)
         }
+        if s.what is .Lane | .Cone { a.warning(s, t) }
+        if s.what is .Flash { a.brush.light(s.x, s.y, s.size, s.tint, 1.2 * (1.0 - t)) }
         if s.what is .Pull {
             a.brush.ring(x, y, s.a * (1.0 - t), 2.0, 4.0, s.tint, t, a.now / 300.0)
             a.brush.light(x, y, 50.0, s.tint, 0.6 * (1.0 - t))
@@ -183,11 +188,18 @@ priv fn App.standing(mut a: App) {
     let order: Vec<u64> = []
     let top = a.brush.top - 200.0
     let props: Vec<game.Prop> = []
+    let fair = a.at_fair()
     for py in game.plot_of(a.brush.top - 20.0)..=game.plot_of(a.brush.top + a.brush.high + 70.0) {
-        for px in game.plot_of(a.brush.left - 30.0)..=game.plot_of(a.brush.left + a.brush.wide + 30.0) {
+        // At the carnival a string of bulbs hangs from a post that may be far to the left.
+        for px in game.plot_of(a.brush.left - if fair { 150.0 } else { 30.0 })..=game.plot_of(a.brush.left + a.brush.wide + 30.0) {
             let .Some(p) = game.plot(px, py) else { continue }
-            if p.kind is .Bones | .Rubble {
-                let kind: art.Art = if p.kind is .Bones { .Bones } else { .Rubble }
+            if p.kind is .Bones | .Rubble | .Litter | .Playbill {
+                let kind: art.Art = match p.kind {
+                    .Bones => .Bones
+                    .Rubble => .Rubble
+                    .Litter => .Litter
+                    _ => .Playbill
+                }
                 a.brush.put(kind, p.look.to_u64(), p.x, p.y, Look { flip: p.look > 127 })
                 continue
             }
@@ -213,7 +225,7 @@ priv fn App.standing(mut a: App) {
         for i in 0..a.shelf[0].heroes.len() { order.push(key(a.hero_place(i, k).1 - top + 0.2 * a.shelf[0].heroes[i].floor.to_f64(), HERO, i)) }
         for i in 0..a.houses() { for part in 0u64..3 { order.push(key(a.house_feet(i, part) - top, HOUSE, i * 4 + part)) } }
         for i in 0..a.shelf[0].calls.len() { if a.shelf[0].calls[i].what is .Rally { order.push(key(a.shelf[0].calls[i].y - top, FLAG, i)) } }
-        if a.present == 0 { for i in 0u64..18 { order.push(key(a.dream(i).1 - top, DREAM, i)) } }
+        if !a.playing && !a.watching() { for i in 0u64..18 { order.push(key(a.dream(i).1 - top, DREAM, i)) } }
     }
     order.sort()
     for o in order {
@@ -233,7 +245,7 @@ priv fn App.standing(mut a: App) {
             _ => {
                 let (x, y) = a.dream(n)
                 a.shadow(x, y, 6.0)
-                a.brush.put(if n % 3 == 0 { .Bride } else { .Shambler }, a.beat(220.0, n), x, y, Look { flip: n % 2 == 1 })
+                a.brush.put(if fair { stroller(n) } else if n % 3 == 0 { .Bride } else { .Shambler }, a.beat(if fair { 140.0 } else { 220.0 }, n) % 4, x, y, Look { flip: n % 2 == 1 })
             }
         }
     }
@@ -265,6 +277,7 @@ priv fn App.prop(mut a: App, p: game.Prop) {
             a.brush.put(.Candles, a.beat(170.0, n), p.x, p.y, Look {})
             a.brush.light(p.x, p.y - 8.0, 48.0, 0xffa050, 0.85 * a.flicker(seed))
         }
+        .Tent | .Booth | .Cart | .Pole | .Podium | .Striker | .Cage => a.stall(p)
         _ => {}
     }
 }
@@ -359,6 +372,7 @@ priv fn picture(k: game.Kind) -> (art.Art, f64) {
         .Digger => (.Digger, 200.0)
         .Choir => (.Choir, 225.0)
         .Countess => (.Countess, 160.0)
+        _ => fair_picture(k)
     }
 }
 
@@ -377,6 +391,11 @@ priv fn App.foe(mut a: App, i: u64, k: f64) {
     let n = if pose is .Some(p) { p.n } else if f.frozen { own % 4 } else { a.beat(if f.chilled { ms * 1.7 } else if f.hasted { ms * 0.7 } else { ms }, own) }
     let look = Look { flip: f.left }
     let foot = y
+    if f.kind.home() is .Carnival {
+        let (m, up) = a.fair_pose(i, k, ms)
+        n = m
+        y -= up
+    }
     if pose is .Some(p) {
         look.flip = p.left
         y -= p.hop
@@ -391,7 +410,8 @@ priv fn App.foe(mut a: App, i: u64, k: f64) {
         a.brush.light(x, y - 10.0, 54.0, 0xff3040, 0.8)
     }
     if f.struck {
-        look.flash = 0.85
+        // Whoever bears many blows is struck all the time, and would never be seen but in white.
+        look.flash = if f.boss { 0.3 } else if f.kind.home() is .Carnival { 0.4 } else { 0.85 }
     } else if f.frozen {
         look.flash = 0.5
         look.tint = 0x9fe0ff
@@ -420,7 +440,8 @@ priv fn App.foe(mut a: App, i: u64, k: f64) {
         match f.kind {
             .Digger => a.brush.light(x + if f.left { 22.0 } else { -22.0 }, y - 33.0, 80.0, 0xffb060, 1.0)
             .Countess => a.brush.light(x + if f.left { -25.0 } else { 25.0 }, y - 54.0, 90.0, 0xff4050, 1.0)
-            _ => a.brush.light(x, y - 20.0, 80.0, 0xd08090, 0.6)
+            .Choir => a.brush.light(x, y - 20.0, 80.0, 0xd08090, 0.6)
+            _ => a.limelight(f.kind, x, y, f.left)
         }
     }
     if f.elite && f.life < 1.0 { a.life_bar(x, y - high - 5.0, 18.0, f.life, 0xd8202c) }
@@ -494,11 +515,11 @@ priv fn App.flying(mut a: App) {
         let (x, y) = a.placed(i, k)
         // The own shots begin where the own hunter is seen, and are where the server has them soon after.
         if mine {
-            let hold = if s.form is .Skull | .Ray | .Moon { 1.0 } else if s.form is .Raven | .Spit | .Drop | .Shard | .Bone | .Goose { 0.0 } else { std.f64.max(1.0 - s.age * 2.5, 0.0) }
+            let hold = if s.form is .Skull | .Ray | .Moon { 1.0 } else if s.form.foul() || s.form is .Raven | .Shard | .Bone | .Goose { 0.0 } else { std.f64.max(1.0 - s.age * 2.5, 0.0) }
             x += sx * hold
             y += sy * hold
         }
-        let alpha = if mine || !a.playing || s.form is .Spit | .Drop { 1.0 } else { 0.6 }
+        let alpha = if mine || !a.playing || s.form.foul() { 1.0 } else { 0.6 }
         let own = s.id.to_u64()
         match s.form {
             .Fang => a.brush.put(.Fang, 0, x, y - 8.0, Look { turn: s.turn, alpha, scale: std.f64.clamp(s.size / 4.0, 1.0, 2.5), lit: 0.35 })
@@ -546,6 +567,7 @@ priv fn App.flying(mut a: App) {
                 a.brush.put(.Bloodball, a.beat(90.0, own), x, y - 7.0, Look { lit: 0.0 })
                 a.brush.light(x, y - 7.0, 26.0, 0xff3040, 0.8)
             }
+            .Club | .Pie | .Bulb | .Flare => a.fair_shot(s, x, y)
             .Drill | .Coffin | .Bat | .Goose | .Bread | .Moon | .Note | .Flame => a.odd_shot(s, x, y, alpha)
             _ => {}
         }
@@ -596,6 +618,7 @@ priv fn App.effects(mut a: App) {
             }
             .Wreck => a.brush.put(.Piano, 1, s.x, s.y, Look { scale: s.size, alpha: std.f64.min((1.0 - t) * 3.0, 1.0) })
             .Link => a.draw_link(s)
+            .Lash => a.lash(s, t)
             .Beam => a.ray(s.x, s.y, s.a, s.b, 2.0 * (1.0 - t) + 0.5, 1.0 - t * 0.5)
             _ => {}
         }
@@ -697,7 +720,10 @@ priv fn App.finish(mut a: App, dt: f64) needs { Page } {
     let night: [f64; 3] = if hour < 0.55 { blend([0.36, 0.43, 0.64], [0.43, 0.35, 0.62], hour / 0.55) } else { blend([0.43, 0.35, 0.62], [0.58, 0.28, 0.36], (hour - 0.55) / 0.45) }
     let day = a.over && a.phase is .Dawn
     a.dawn = std.f64.clamp(a.dawn + if day { dt / 5.0 } else { -dt }, 0.0, 1.0)
-    let light = blend(night, [1.05, 0.93, 0.8], a.dawn)
+    let fair = a.at_fair()
+    if fair { night = a.fair_night() }
+    // The sun over the graves, or all the lights of the house.
+    let light = blend(night, if fair { [1.15, 1.0, 0.88] } else { [1.05, 0.93, 0.8] }, a.dawn)
     if a.over && a.phase is .Lost { light = [0.36, 0.14, 0.18] }
     let (hush, flash) = a.hush_light()
     light = blend(light, [0.2, 0.16, 0.34], hush * 0.9)
@@ -705,7 +731,7 @@ priv fn App.finish(mut a: App, dt: f64) needs { Page } {
     let dark = if a.playing && (a.offer.len() > 0 || a.paused || a.over) && a.own.fallen < 0.0 { 0.72 } else if !a.playing || a.over { 0.12 } else if a.own.fallen >= 0.0 { 0.35 } else { 0.0 }
     a.dim += (dark - a.dim) * (1.0 - std.f64.exp(-dt * 14.0))
     // The title lies over a graveyard in the moonlight.
-    if a.present == 0 && !a.over { light = blend(light, [0.62, 0.7, 0.98], 0.8) }
+    if !a.playing && !a.watching() && !a.over && !fair { light = blend(light, [0.62, 0.7, 0.98], 0.8) }
     let frame: Vec<f32> = [a.brush.wide.to_f32(), a.brush.high.to_f32(), light[0].to_f32(), light[1].to_f32(), light[2].to_f32(), a.hurt.to_f32(), a.dim.to_f32(), 0.03, 0.02, 0.06]
     Page.draw(a.brush.sprites, a.brush.lights, frame)
 }

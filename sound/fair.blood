@@ -1,0 +1,376 @@
+/// The sounds of the Red Carnival: its acts, its people and its machines. What has a pitch is in D, like everywhere else.
+namespace bloodshot.survivor
+
+pub fn fair_names() -> Vec<str> { ["act", "whip", "boing", "hoof", "motor", "wheel", "breath", "burst", "topple", "applause"] }
+
+/// LUFS of the loudest 400 ms.
+pub fn fair_loudness(name: str) -> f32 {
+    match name {
+        "burst" => -34.0
+        "boing" => -31.0
+        "whip" => -27.0
+        "breath" => -27.0
+        "topple" => -25.0
+        "hoof" => -25.0
+        "motor" => -23.0
+        "wheel" => -22.0
+        "applause" => -19.0
+        _ => -17.5
+    }
+}
+
+pub fn play_fair(name: str) -> audio.Buffer {
+    match name {
+        "whip" => whip()
+        "boing" => boing()
+        "hoof" => hoof()
+        "motor" => motor()
+        "wheel" => wheel()
+        "breath" => fire_breath()
+        "burst" => burst()
+        "topple" => topple()
+        "applause" => applause()
+        _ => act()
+    }
+}
+
+/// Something dry that sticks and slips, `slow` to `fast` times a second, and three resonances that sing with it: a hinge, a beam, an axle.
+@derive(Copy)
+pub struct Creak {
+    pub slow: f32 = 30.0
+    pub fast: f32 = 90.0
+    pub body: [f32; 3] = [540.0, 1130.0, 1980.0]
+    pub q: f32 = 8.0
+    /// How far the resonances climb, as a part of themselves.
+    pub climb: f32 = 0.2
+    /// How long a jolt lasts, as what is left of it after one frame.
+    pub grip: f32 = 0.985
+    pub gain: f32 = 0.3
+    pub hall: f32 = 0.2
+    pub seed: u64 = 1
+}
+
+pub fn Desk.creak(mut d: Desk, at: u64, long: u64, v: Creak) {
+    let dice = v.seed * 0x9E37_79B1u64 + 0xC0FFu64
+    let r1 = audio.CytomicSvf.new(v.body[0], v.q)
+    let r2 = audio.CytomicSvf.new(v.body[1], v.q)
+    let r3 = audio.CytomicSvf.new(v.body[2], v.q)
+    let phase: f32 = 0.9
+    let jolt: f32 = 0.0
+    for i in 0..long {
+        let u = i.to_f32() / long.to_f32()
+        let rate = v.slow + (v.fast - v.slow) * u * u + 0.2 * v.slow * audio.fast_sin01(audio.wrap01(u * 2.3))
+        phase = phase + rate / RATE
+        if phase >= 1.0 {
+            phase = phase - 1.0 + 0.18 * audio.rng_bipolar(mut dice)
+            jolt = 0.7 + 0.5 * audio.rng_u01(mut dice)
+        }
+        jolt = jolt * v.grip
+        let x = jolt * (0.7 + 0.5 * audio.rng_bipolar(mut dice))
+        if (i & 63) == 0 {
+            let bend = 1.0 + v.climb * u + 0.05 * audio.fast_sin01(audio.wrap01(u * 3.1))
+            r1.set_params(v.body[0] * bend, v.q)
+            r2.set_params(v.body[1] * bend, v.q)
+            r3.set_params(v.body[2] * bend, v.q)
+        }
+        let e = audio.clamp_f32(u * 20.0, 0.0, 1.0) * audio.clamp_f32((1.0 - u) * 6.0, 0.0, 1.0)
+        let y = (r1.step(.BandPass, x) * 0.50 + r2.step(.BandPass, x) * 0.30 + r3.step(.BandPass, x) * 0.16) * e * v.gain
+        d.add(at + i, y, y, v.hall, 0.0)
+    }
+}
+
+/// A new act: the drum rolls, and then ta-daa. The last of it is a little too pleased with itself.
+priv fn act() -> audio.Buffer {
+    let d = Desk.shot(2.15)
+    let out = Place { hall: 0.3 }
+    d.roll(0, ms(760.0), 0.10, 0.85)
+    let blow = Brass { env: Env { attack: 0.008, decay: 0.10, sustain: 0.72, release: 0.035 }, open: 7.0, bell: 1500.0, ring: 0.45, cents: 7.0, bend: -0.7, slide: 0.03, gain: 0.11, place: out }
+    let ta = ms(800.0)
+    for n in [50.0f32, 57.0, 62.0, 66.0, 69.0, 74.0] { d.brass(ta, ms(95.0), n, 0.85, blow) }
+    d.side(ta, 0.9)
+    let daa = ms(960.0)
+    let held = Brass { env: Env { attack: 0.010, decay: 0.35, sustain: 0.66, release: 0.16 }, vibrato: 26.0, wait: 0.16, ..blow }
+    for n in [38.0f32, 50.0, 57.0, 62.0, 66.0, 69.0, 74.0, 78.0, 81.0] { d.brass(daa, ms(640.0), n, if n > 80.0 { 1.0 } else { 0.72 }, held) }
+    d.clash(daa, 1.1, 1.2)
+    d.boom(daa, 1.1)
+    for n in [86.0f32, 90.0, 93.0] { d.ring(daa, hz(n), 1.1, 0.045, STEEL, out) }
+    d.mix(YARD)
+}
+
+/// First the air, and then the end of it.
+priv fn whip() -> audio.Buffer {
+    let d = Desk.shot(0.36)
+    let out = Place { hall: 0.35 }
+    d.gust(0, Gust { from: 420.0, to: 3000.0, q: 2.2, attack: 0.078, hold: 0.0, decay: 0.008, gain: 0.34, seed: 501 })
+    let end = ms(88.0)
+    d.gust(end, Gust { from: 2700.0, to: 1100.0, q: 0.6, attack: 0.0003, hold: 0.0012, decay: 0.0080, drive: 1.8, gain: 0.80, seed: 502, place: out })
+    d.gust(end, Gust { from: 1300.0, to: 700.0, q: 0.8, attack: 0.0005, decay: 0.016, gain: 0.70, seed: 503, place: out })
+    d.thump(end, Thump { from: 900.0, to: 240.0, fall: 0.004, decay: 0.011, attack: 0.0004, gain: 0.35, place: out })
+    // The tent gives it back.
+    d.gust(end + ms(52.0), Gust { from: 2100.0, to: 1100.0, q: 0.7, attack: 0.001, decay: 0.014, gain: 0.20, seed: 504, place: out })
+    d.gust(end + ms(97.0), Gust { from: 1500.0, to: 800.0, q: 0.7, attack: 0.002, decay: 0.018, gain: 0.10, seed: 505, place: out })
+    d.mix(NEAR)
+}
+
+/// The lid, and the spring under it: it wobbles faster the less it wobbles.
+priv fn boing() -> audio.Buffer {
+    let d = Desk.shot(0.37)
+    strike(mut d, 0, audio.sfx.ModalMaterial.Wood, 720.0, 30.0, 0.5, 0.30, 0.1)
+    let soft = audio.CytomicSvf.new(1900.0, 0.9)
+    let phase: f32 = 0.0
+    let turn: f32 = 0.0
+    let long = ms(345.0)
+    for i in 0..long {
+        let t = i.to_f32() / RATE
+        let u = i.to_f32() / long.to_f32()
+        turn = audio.wrap01(turn + (13.0 + 26.0 * u) / RATE)
+        let depth = 5.5 * (1.0 - u) * (1.0 - 0.3 * u)
+        let pitch = audio.midi_to_hz(57.0 + 7.0 * u + depth * audio.fast_sin01(turn))
+        phase = audio.wrap01(phase + pitch / RATE)
+        let x = audio.fast_sin01(phase) + 0.55 * audio.fast_sin01(audio.wrap01(phase * 2.0)) + 0.34 * audio.fast_sin01(audio.wrap01(phase * 3.0)) + 0.22 * audio.fast_sin01(audio.wrap01(phase * 5.0))
+        let e = audio.clamp_f32(t / 0.004, 0.0, 1.0) * audio.fast_exp(t / -0.13) * (1.0 - u) * (0.72 + 0.28 * audio.fast_sin01(audio.wrap01(turn + 0.25)))
+        let y = soft.step(.LowPass, x) * e * 0.3
+        d.add(ms(6.0) + i, y, y, 0.15, 0.0)
+    }
+    d.mix(NEAR)
+}
+
+/// Half a coconut on a board, as it is done in the theatre.
+priv const SHELL: [Partial; 4] = [Partial { ratio: 1.0, amp: 0.90, ring: 1.0 }, Partial { ratio: 1.63, amp: 0.42, ring: 0.62 }, Partial { ratio: 2.71, amp: 0.26, ring: 0.34 }, Partial { ratio: 4.3, amp: 0.10, ring: 0.18 }]
+priv fn Desk.clop(mut d: Desk, at: u64, pitch: f32, gain: f32) {
+    let place = Place { hall: 0.22 }
+    d.ring(at, pitch, 0.105, 0.34 * gain, SHELL, place)
+    d.gust(at, Gust { from: 2300.0, to: 1200.0, q: 0.8, attack: 0.0006, decay: 0.0042, gain: 0.42 * gain, seed: at / 700 + 515, place })
+    d.thump(at, Thump { from: 230.0, to: 130.0, fall: 0.008, decay: 0.016, gain: 0.20 * gain })
+}
+
+/// It is made of wood, but nobody has told it. A neigh, and it gallops off.
+priv fn hoof() -> audio.Buffer {
+    let d = Desk.shot(0.84)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let r1 = audio.CytomicSvf.new(900.0, 2.2)
+    let r2 = audio.CytomicSvf.new(1750.0, 3.0)
+    let r3 = audio.CytomicSvf.new(2900.0, 3.5)
+    let dice: u64 = 0x4055E
+    let long = ms(450.0)
+    let shake: f32 = 0.62
+    let wild: f32 = 0.0
+    let want: f32 = 0.0
+    for i in 0..long {
+        let u = i.to_f32() / long.to_f32()
+        let laugh = audio.clamp_f32((u - 0.14) * 7.0, 0.0, 1.0)
+        // A horse laughs: every beat leaps up and falls back, and between two of them there is only air.
+        shake = audio.wrap01(shake + (14.5 - 4.5 * u) / RATE)
+        let beat = 0.5 + 0.5 * audio.fast_sin01(shake)
+        if (i & 255) == 0 { want = audio.rng_bipolar(mut dice) }
+        wild = wild + 0.01 * (want - wild)
+        let line = if u < 0.14 { 71.0 + 12.5 * std.f32.sqrt(u / 0.14) } else { 83.5 - 15.0 * (u - 0.14) / 0.86 }
+        let pitch = audio.midi_to_hz(line + 2.6 * (beat - 0.5) * laugh + (0.5 + 0.7 * u) * wild)
+        // Towards the end the voice breaks in two.
+        let broken = audio.clamp_f32((u - 0.55) * 2.6, 0.0, 0.8)
+        let x = saw(mut a, pitch / RATE) + broken * saw(mut b, pitch * 0.5 / RATE)
+        let air = audio.rng_bipolar(mut dice) * (0.30 + 0.35 * laugh * (1.0 - beat))
+        let e = audio.clamp_f32(u * 16.0, 0.0, 1.0) * audio.clamp_f32((1.0 - u) * 2.6, 0.0, 1.0)
+        let voice = 1.0 - laugh * 0.86 * (1.0 - beat * beat)
+        if (i & 63) == 0 {
+            let mouth = 1.06 - 0.26 * u + 0.10 * (beat - 0.5)
+            r1.set_params(900.0 * mouth, 2.2)
+            r2.set_params(1750.0 * mouth, 3.0)
+            r3.set_params(2900.0 * mouth, 3.5)
+        }
+        let z = x * voice + air * (0.35 + 0.65 * voice)
+        let y = (r1.step(.BandPass, z) * 0.55 + r2.step(.BandPass, z) * 0.36 + r3.step(.BandPass, z) * 0.13) * e * 0.17
+        d.add(i, y, y, 0.3, 0.0)
+    }
+    // Three feet and a breath, three feet and a breath, and further off once more.
+    let when = [150.0f32, 218.0, 282.0, 392.0, 460.0, 524.0, 634.0, 702.0, 766.0]
+    for k in 0..9 {
+        let foot = k % 3
+        let far = if k < 6 { 1.0 - 0.05 * k.to_f32() } else { 0.66 - 0.13 * foot.to_f32() }
+        d.clop(ms(when[k]), if foot == 0 { 690.0 } else if foot == 1 { 810.0 } else { 560.0 }, far * if foot == 2 { 1.0 } else { 0.72 })
+    }
+    d.mix(NEAR)
+}
+
+/// A rubber bulb and a brass mouth. The note sinks as the bulb gives out.
+priv fn Desk.bulb(mut d: Desk, at: u64, held: u64, midi: f32, gain: f32) {
+    d.reed(at, held, midi, 1.0, Reed { env: Env { attack: 0.010, decay: 0.08, sustain: 0.8, release: 0.016 }, width: 0.16, cut: 2500.0, bite: 0.5, cents: 14.0, bend: 2.2, slide: 0.05, gain, place: Place { hall: 0.25 } })
+    d.reed(at, held, midi + 0.3, 0.8, Reed { env: Env { attack: 0.014, decay: 0.08, sustain: 0.7, release: 0.016 }, width: 0.42, cut: 1500.0, cents: 9.0, bend: 2.2, slide: 0.05, gain: gain * 0.8, place: Place { hall: 0.25 } })
+    d.gust(at, Gust { from: 900.0, to: 1300.0, q: 2.0, attack: 0.008, hold: 0.03, decay: 0.03, gain: gain * 0.7, seed: at / 100 + 511 })
+}
+
+/// Twelve of them, and one of them is driving.
+priv fn motor() -> audio.Buffer {
+    let d = Desk.shot(1.15)
+    let dice: u64 = 0xCA2
+    let body = audio.CytomicSvf.new(230.0, 1.6)
+    let tin = audio.CytomicSvf.new(1250.0, 2.0)
+    let long = ms(640.0)
+    let phase: f32 = 0.0
+    let bang: f32 = 0.0
+    let strong: f32 = 1.0
+    for i in 0..long {
+        let t = i.to_f32() / RATE
+        let u = i.to_f32() / long.to_f32()
+        // Two goes at it: it nearly has it, chokes, and then it has it.
+        let rate = if u < 0.42 { 24.0 + 46.0 * u / 0.42 } else if u < 0.56 { 15.0 } else { 30.0 + 62.0 * (u - 0.56) / 0.44 }
+        phase = phase + rate / RATE
+        if phase >= 1.0 {
+            phase = phase - 1.0 + 0.10 * audio.rng_bipolar(mut dice)
+            strong = 0.7 + 0.5 * audio.rng_u01(mut dice)
+            bang = strong
+        }
+        bang = bang * 0.9958
+        let x = bang * (0.55 + 0.75 * audio.rng_bipolar(mut dice))
+        let e = audio.clamp_f32(t / 0.01, 0.0, 1.0) * audio.clamp_f32((1.0 - u) * 5.0, 0.0, 1.0)
+        let y = audio.tanh7((body.step(.BandPass, x) * 1.5 + tin.step(.BandPass, x) * 0.55) * 1.3) * e * 0.42
+        d.add(i, y, y, 0.15, 0.0)
+    }
+    // It misfires.
+    for k in 0..2 {
+        let at = ms(286.0 + 62.0 * k.to_f32())
+        d.gust(at, Gust { from: 1900.0, to: 420.0, q: 0.6, attack: 0.0006, decay: 0.016, drive: 1.4, gain: 0.55 - 0.15 * k.to_f32(), seed: 521 + k, place: Place { hall: 0.25 } })
+        d.thump(at, Thump { from: 210.0, to: 90.0, fall: 0.012, decay: 0.028, drive: 0.6, gain: 0.40 })
+    }
+    d.bulb(ms(660.0), ms(120.0), 65.0, 0.20)
+    d.bulb(ms(850.0), ms(215.0), 62.0, 0.22)
+    d.mix(NEAR)
+}
+
+/// As high as a house, and off its stand.
+priv fn wheel() -> audio.Buffer {
+    let d = Desk.shot(1.25)
+    let out = Place { hall: 0.3 }
+    d.gust(0, Gust { from: 150.0, to: 105.0, q: 0.7, attack: 0.10, hold: 0.62, decay: 0.11, flutter: 0.9, gain: 1.1, seed: 531, place: Place { hall: 0.1 } })
+    d.gust(0, Gust { from: 420.0, to: 300.0, q: 0.9, attack: 0.10, hold: 0.60, decay: 0.10, flutter: 1.0, gain: 0.45, seed: 532, place: Place { hall: 0.1 } })
+    d.creak(ms(20.0), ms(620.0), Creak { slow: 26.0, fast: 60.0, body: [587.0, 1245.0, 2093.0], q: 22.0, climb: 0.26, grip: 0.990, gain: 0.75, hall: 0.35, seed: 5 })
+    d.creak(ms(560.0), ms(520.0), Creak { slow: 48.0, fast: 22.0, body: [740.0, 1480.0, 2350.0], q: 24.0, climb: -0.20, grip: 0.990, gain: 0.60, hall: 0.35, seed: 9 })
+    // Spoke after spoke comes down.
+    let parts = [Partial { ratio: 1.0, amp: 0.8, ring: 1.0 }, Partial { ratio: 2.31, amp: 0.6, ring: 0.7 }, Partial { ratio: 3.87, amp: 0.4, ring: 0.45 }, Partial { ratio: 5.2, amp: 0.25, ring: 0.3 }]
+    for k in 0..4 {
+        let at = ms(70.0 + 265.0 * k.to_f32())
+        d.ring(at, if (k & 1) == 0 { 146.8 } else { 130.8 }, 0.55, 0.17, parts, out)
+        d.thump(at, Thump { from: 130.0, to: 58.0, fall: 0.02, decay: 0.05, drive: 0.5, gain: 0.34, place: out })
+        d.gust(at, Gust { from: 1900.0, to: 700.0, q: 0.8, attack: 0.001, decay: 0.010, gain: 0.30, seed: 541 + k, place: out })
+    }
+    d.mix(YARD)
+}
+
+/// He has something in his mouth, and a torch in front of it.
+priv fn fire_breath() -> audio.Buffer {
+    let d = Desk.shot(0.54)
+    let out = Place { hall: 0.2 }
+    let dice: u64 = 0xF12E
+    d.gust(0, Gust { from: 1500.0, to: 2400.0, q: 1.2, attack: 0.030, hold: 0.0, decay: 0.020, gain: 0.16, seed: 551 })
+    d.gust(ms(28.0), Gust { from: 260.0, to: 980.0, q: 0.6, attack: 0.050, hold: 0.15, decay: 0.065, flutter: 0.5, drive: 0.7, gain: 1.0, seed: 554, place: out })
+    d.gust(ms(34.0), Gust { from: 900.0, to: 2100.0, q: 0.6, attack: 0.060, hold: 0.12, decay: 0.055, flutter: 0.5, grain: 5200.0, grain_to: 9000.0, gain: 0.26, seed: 553, place: out })
+    d.thump(ms(30.0), Thump { from: 95.0, to: 62.0, fall: 0.05, decay: 0.07, attack: 0.02, gain: 0.25 })
+    for k in 0..9 { d.gust(ms(90.0 + 330.0 * audio.rng_u01(mut dice)), Gust { from: 2100.0, to: 1300.0, q: 1.0, decay: 0.0032, gain: 0.5 * audio.rng_u01(mut dice), seed: 560 + k }) }
+    d.mix(NEAR)
+}
+
+/// A balloon, and its last word. It is heard hundreds of times, so there is no whistle in it: what flaps is the rubber.
+priv fn burst() -> audio.Buffer {
+    let d = Desk.shot(0.20)
+    d.gust(0, Gust { from: 2100.0, to: 800.0, q: 0.6, attack: 0.0004, decay: 0.0070, gain: 0.70, seed: 571 })
+    d.thump(0, Thump { from: 640.0, to: 250.0, fall: 0.006, decay: 0.013, attack: 0.0005, gain: 0.50 })
+    let lips = audio.CytomicSvf.new(700.0, 2.4)
+    let dice: u64 = 0xBA11
+    let long = ms(135.0)
+    let flap: f32 = 0.0
+    let puff: f32 = 0.0
+    for i in 0..long {
+        let u = i.to_f32() / long.to_f32()
+        flap = flap + (74.0 - 34.0 * u) / RATE
+        if flap >= 1.0 { flap = flap - 1.0 + 0.12 * audio.rng_bipolar(mut dice); puff = 0.75 + 0.25 * audio.rng_u01(mut dice) }
+        puff = puff * 0.9966
+        if (i & 63) == 0 { lips.set_params(820.0 - 330.0 * u, 2.4) }
+        let e = audio.clamp_f32(u * 12.0, 0.0, 1.0) * (1.0 - u) * (1.0 - u)
+        let y = lips.step(.BandPass, puff * (0.65 + 0.55 * audio.rng_bipolar(mut dice))) * e * 0.34
+        d.add(ms(24.0) + i, y, y, 0.1, 0.0)
+    }
+    d.mix(NEAR)
+}
+
+/// It leans, it complains, it lies down.
+priv fn topple() -> audio.Buffer {
+    let d = Desk.shot(0.76)
+    let out = Place { hall: 0.25 }
+    d.creak(0, ms(340.0), Creak { slow: 24.0, fast: 120.0, body: [430.0, 920.0, 1560.0], q: 8.0, climb: 0.22, grip: 0.984, gain: 1.1, hall: 0.2, seed: 21 })
+    d.gust(ms(200.0), Gust { from: 260.0, to: 900.0, q: 1.0, attack: 0.16, hold: 0.0, decay: 0.014, gain: 0.34, seed: 581 })
+    let down = ms(385.0)
+    d.gust(down, Gust { from: 2400.0, to: 500.0, q: 0.5, attack: 0.0006, decay: 0.018, drive: 1.0, gain: 0.70, seed: 582, place: out })
+    d.thump(down, Thump { from: 170.0, to: 64.0, fall: 0.018, decay: 0.055, drive: 0.8, gain: 0.46, place: out })
+    strike(mut d, down, audio.sfx.ModalMaterial.Wood, 205.0, 130.0, 0.5, 0.75, 0.25)
+    strike(mut d, down + ms(7.0), audio.sfx.ModalMaterial.Wood, 318.0, 90.0, 0.6, 0.55, 0.25)
+    strike(mut d, down + ms(104.0), audio.sfx.ModalMaterial.Wood, 262.0, 80.0, 0.5, 0.34, 0.25)
+    strike(mut d, down + ms(168.0), audio.sfx.ModalMaterial.Wood, 288.0, 60.0, 0.5, 0.17, 0.25)
+    d.mix(NEAR)
+}
+
+/// The last curtain. They clap with what they have left, some of them with bare bones, and somebody in the back can still whistle.
+priv fn applause() -> audio.Buffer {
+    let d = Desk.shot(3.55)
+    let dice: u64 = 0xA991A
+    let out = Place { hall: 0.3 }
+    let bones = [Partial { ratio: 1.0, amp: 0.8, ring: 1.0 }, Partial { ratio: 2.57, amp: 0.4, ring: 0.5 }]
+    // So many hands, each with a sound and a speed of its own.
+    for k in 0..54 {
+        let near = 0.32 + 0.68 * audio.rng_u01(mut dice) * audio.rng_u01(mut dice)
+        let tone = 720.0 + 1000.0 * audio.rng_u01(mut dice)
+        let every = 0.165 + 0.085 * audio.rng_u01(mut dice)
+        let begin = 0.34 * audio.rng_u01(mut dice)
+        let stop = 1.9 + 1.45 * audio.rng_u01(mut dice)
+        let t = begin
+        let n: u64 = 0
+        while t < stop {
+            let late = audio.clamp_f32((t - 1.7) / 1.75, 0.0, 1.0)
+            let loud = near * audio.clamp_f32(0.45 + t * 1.6, 0.0, 1.0) * (1.0 - late) * (1.0 - 0.35 * late) * (0.75 + 0.25 * audio.rng_u01(mut dice))
+            if k % 9 == 4 {
+                d.ring(frames(t), tone * 1.1, 0.05, 0.10 * loud, bones, out)
+            } else {
+                d.gust(frames(t), Gust { from: tone * 1.15, to: tone * 0.75, q: 0.9, attack: 0.0008, decay: 0.0070, gain: 0.55 * loud, seed: 600 + k * 40 + n, place: out })
+            }
+            t += every * (0.93 + 0.14 * audio.rng_u01(mut dice)) * (1.0 + 0.5 * late)
+            n += 1
+        }
+    }
+    // They cheer: a house full of throats, more breath than voice, each opening its mouth on its own way from O to A.
+    for k in 0..22 {
+        let at = ms(20.0 + 520.0 * audio.rng_u01(mut dice))
+        let size = 0.88 + 0.30 * audio.rng_u01(mut dice)
+        let base = (if k % 3 == 0 { 64.0f32 } else { 53.0f32 }) + 7.0 * audio.rng_u01(mut dice)
+        let leap = 3.0 + 4.0 * audio.rng_u01(mut dice)
+        let near = 0.45 + 0.55 * audio.rng_u01(mut dice)
+        let a: f32 = audio.rng_u01(mut dice)
+        let r1 = audio.CytomicSvf.new(450.0 * size, 3.2)
+        let r2 = audio.CytomicSvf.new(850.0 * size, 3.6)
+        let r3 = audio.CytomicSvf.new(2500.0 * size, 3.0)
+        let long = ms(900.0 + 1100.0 * audio.rng_u01(mut dice))
+        let wild: f32 = 0.0
+        let want: f32 = 0.0
+        for i in 0..long {
+            let u = i.to_f32() / long.to_f32()
+            let t = i.to_f32() / RATE
+            if (i & 1023) == 0 { want = audio.rng_bipolar(mut dice) }
+            wild = wild + 0.002 * (want - wild)
+            let way = audio.clamp_f32(u * 2.6, 0.0, 1.0)
+            if (i & 127) == 0 {
+                r1.set_params((450.0 + 300.0 * way - 120.0 * u) * size, 3.2)
+                r2.set_params((850.0 + 420.0 * way - 160.0 * u) * size, 3.6)
+            }
+            let pitch = audio.midi_to_hz(base + leap * audio.fast_sin01(0.5 * std.f32.sqrt(u)) - 2.0 * u + 0.8 * wild)
+            let x = saw(mut a, pitch / RATE) * (0.55 + 0.2 * wild) + audio.rng_bipolar(mut dice) * 0.75
+            let e = audio.clamp_f32(t * 6.0, 0.0, 1.0) * (1.0 - u) * near
+            let y = (r1.step(.BandPass, x) * 0.60 + r2.step(.BandPass, x) * 0.42 + r3.step(.BandPass, x) * 0.07) * e * 0.022
+            d.add(at + i, y, y, 0.6, 0.0)
+        }
+    }
+    // Two fingers between the teeth, where there are teeth.
+    d.swoop(ms(520.0), ms(150.0), 86.0, 95.0, 0.020, out)
+    d.swoop(ms(690.0), ms(330.0), 95.0, 84.0, 0.020, out)
+    d.swoop(ms(1330.0), ms(120.0), 89.0, 97.0, 0.013, out)
+    d.swoop(ms(1470.0), ms(380.0), 97.0, 86.0, 0.013, out)
+    d.mix(YARD)
+}

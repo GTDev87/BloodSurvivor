@@ -15,7 +15,7 @@ pub fn World.move_shots(mut w: World) {
             .Ring => w.spread(i)
             .Mist => w.reek(i)
             .Grave => w.wait(i)
-            .Spit | .Drop => w.rain(i)
+            .Spit | .Drop | .Club | .Pie | .Bulb | .Flare => w.rain(i)
             .Drill => w.bore(i)
             .Coffin => w.roll(i)
             .Bat => w.flutter(i)
@@ -515,8 +515,10 @@ pub fn World.wait(mut w: World, i: u64) {
 
 /// What the dead throw at heroes.
 pub fn World.rain(mut w: World, i: u64) {
-    w.shots[i].x += w.shots[i].vx * STEP
-    w.shots[i].y += w.shots[i].vy * STEP
+    // A club goes slower and slower, and then comes back.
+    let by = if w.shots[i].form is .Club { 1.0 - 2.0 * w.shots[i].age / w.shots[i].life } else { 1.0 }
+    w.shots[i].x += w.shots[i].vx * by * STEP
+    w.shots[i].y += w.shots[i].vy * by * STEP
     let s = w.shots[i]
     // Nothing they throw gets into a house.
     if s.age >= s.life || w.housed(s.x, s.y) { w.shots[i].gone = true }

@@ -1,4 +1,4 @@
-/// One graveyard, one night, everyone in it. `World.step` moves all of it by a thirtieth of a second.
+/// One world, one night, everyone in it. `World.step` moves all of it by a thirtieth of a second.
 namespace game
 
 /// Where the night stands.
@@ -64,6 +64,8 @@ pub enum Sign {
     Order
     /// A safe house; a: 0 opens, 1 somebody is in, 2 closes soon, 3 closes, b: seconds
     House
+    /// Somebody at the carnival shows what he can do (carnival.blood); a: kind, b: which way, in degrees
+    Stunt
 }
 @derive(Copy)
 pub struct Event { what: Sign, x: f64, y: f64, a: f64 = 0.0, b: f64 = 0.0 }
@@ -201,6 +203,10 @@ pub struct Foe {
     /// The way it looks.
     dx: f64 = 0.0
     dy: f64 = 0.0
+    /// The way it has chosen and keeps to, and seconds it still flies through the air.
+    way_x: f64 = 0.0
+    way_y: f64 = 0.0
+    aloft: f64 = 0.0
     burn: f64 = 0.0
     burn_for: f64 = 0.0
     venom: f64 = 0.0
@@ -234,13 +240,16 @@ pub struct Foe {
 pub enum Form {
     Fang, Stake, Ice, Shard, Flask, Fire, Skull, Raven, Ray, Ring, Mist, Cloud, Grave, Bone, Spit, Drop
     Drill, Coffin, Bat, Piano, Teeth, Goose, Bread, Candle, Flame, Moon, Hands, Note, Fuse
+    Club, Pie, Bulb, Flare
 }
+/// What the dead throw at the hunters. It belongs to nobody.
+pub fn Form.foul(f: Form) -> bool { f is .Spit | .Drop | .Club | .Pie | .Bulb | .Flare }
 
 @derive(Copy)
 pub struct Shot {
     id: u32
     form: Form
-    /// Slot of the hero, or for Spit and Drop nobody.
+    /// Slot of the hero, or for what is foul nobody.
     by: u64
     weapon: Weapon
     x: f64
@@ -307,9 +316,10 @@ pub struct World {
     dice: Dice
     /// Steps in which something moved.
     ticks: u64
-    /// Seconds of this night.
+    /// Seconds of this night. At the carnival it goes on from the end of the graveyard, however anyone got there.
     clock: f64
     night: u32
+    place: Place
     phase: Phase
     since: f64
     /// Everyone is choosing or away: nothing moves.
@@ -323,7 +333,12 @@ pub struct World {
     events: Vec<Event>
     found: Vec<u32>
     ids: u32
+    /// How many of `BOSSES` have come; at the carnival those of the graveyard count as gone by.
     bosses: u64
+    /// Has the ringmaster had his encore?
+    encore: bool
+    /// Did this night begin here? Whoever has come to the carnival all the way through the graveyard is stronger, and meets stronger dead.
+    fresh: bool
     ball: Ball
     /// The safe houses that stand, how many times they have opened, and when the next may.
     houses: Vec<House>
@@ -332,7 +347,9 @@ pub struct World {
     calls: Vec<Call>
 }
 
+/// How long it is until the last boss comes: in the graveyard, and after it at the carnival.
 pub const NIGHT: f64 = 900.0
+pub const SHOW: f64 = 600.0
 /// Never more foes than this, however many play.
 pub const CROWD: u64 = 2600
 priv const SHOTS: u64 = 3000
@@ -346,6 +363,7 @@ pub fn World.new(seed: u32) -> World {
         ticks: 0
         clock: 0.0
         night: 1
+        place: .Graveyard
         phase: .Night
         since: 0.0
         asleep: true
@@ -359,6 +377,8 @@ pub fn World.new(seed: u32) -> World {
         found: []
         ids: 1
         bosses: 0
+        encore: false
+        fresh: true
         ball: Ball {}
         houses: []
         doors: 0
@@ -437,6 +457,9 @@ pub fn World.step(mut w: World) {
 /// Seconds in which something moved. Unlike the night's clock it goes on while everybody is in a house.
 pub fn World.time(w: World) -> f64 { w.ticks.to_f64() * STEP }
 
+/// Minutes since the carnival has opened.
+pub fn World.show_time(w: World) -> f64 { (w.clock - NIGHT) / 60.0 }
+
 /// Is the night over?
 pub fn World.judge(mut w: World) {
     if w.present() == 0 || w.phase is .Dawn { return }
@@ -446,13 +469,16 @@ pub fn World.judge(mut w: World) {
     }
 }
 
-/// A new night for all who are still here: everyone at level one again.
-pub fn World.next_night(mut w: World) {
+/// An empty place at its first hour.
+priv fn World.clear(mut w: World, place: Place) {
     w.night += 1
+    w.place = place
     w.phase = .Night
     w.since = 0.0
-    w.clock = 0.0
-    w.bosses = 0
+    w.clock = if place is .Carnival { NIGHT } else { 0.0 }
+    w.bosses = if place is .Carnival { 3 } else { 0 }
+    w.encore = false
+    w.fresh = true
     // Another hour every night, without a throw of the dice.
     w.ball = Ball { next: 95.0 + 30.0 * place_hash(w.dice.state.to_i64(), w.night.to_i64(), 94) }
     w.foes.clear()
@@ -463,6 +489,46 @@ pub fn World.next_night(mut w: World) {
     w.calls.clear()
     w.doors = 0
     w.next_door = 0.0
+}
+
+/// The graveyard is won: everybody goes on to the carnival with all they have, as the same hunters in the same run.
+pub fn World.go_on(mut w: World) {
+    let before = w.clock
+    w.clear(.Carnival)
+    w.fresh = false
+    let n: u64 = 0
+    for i in 0..w.heroes.len() {
+        if !w.heroes[i].here { continue }
+        let a = n.to_f64() * 2.4
+        let far = 12.0 + 9.0 * std.f64.sqrt(n.to_f64())
+        n += 1
+        let (x, y) = clear_of(Place.Carnival.middle() + std.f64.cos(a) * far, std.f64.sin(a) * far, HERO_SIZE)
+        // Carried there is not walked there.
+        w.heroes[i].from_x += x - w.heroes[i].x
+        w.heroes[i].from_y += y - w.heroes[i].y
+        w.heroes[i].x = x
+        w.heroes[i].y = y
+        w.heroes[i].paces.clear()
+        w.heroes[i].walking = false
+        // The gates open at the same moment for all: how long somebody has been out there stays as it was.
+        w.heroes[i].came = NIGHT - (before - w.heroes[i].came)
+        w.heroes[i].fallen = -1.0
+        w.heroes[i].raised = 0.0
+        w.heroes[i].life = w.heroes[i].traits.life
+        w.heroes[i].ward = 4.0
+        w.heroes[i].shelter = SHELTER
+        w.heroes[i].idle = 0.0
+        w.heroes[i].on = 0
+        w.heroes[i].house = 0
+        w.heroes[i].last_house = 0
+        w.gather(i)
+        w.tell(.Enter, x, y, i.to_f64(), 0.0)
+    }
+}
+
+/// A new night for all who are still here: everyone begins anew.
+pub fn World.next_night(mut w: World, place: Place = .Graveyard) {
+    w.clear(place)
     // Nobody from last night is one to begin beside.
     for i in 0..w.heroes.len() { w.heroes[i].fallen = 0.0 }
     for i in 0..w.heroes.len() {

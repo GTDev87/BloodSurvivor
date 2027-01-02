@@ -1,0 +1,459 @@
+/// The second place: how one gets there, who works there, and when the show is over (carnival.blood).
+namespace game
+
+/// One hunter at the carnival who cannot fall and strikes nobody, and nobody else.
+priv fn stage() -> World {
+    let w = World.new(21)
+    let _ = w.join("test", .Carnival)
+    w.heroes[0].owed = 0
+    w.heroes[0].offer.clear()
+    w.learn(0, .Weapon(.Fang))
+    w.heroes[0].traits.life = 1000000.0
+    w.heroes[0].life = 1000000.0
+    w.events.clear()
+    w
+}
+/// Only those who are there already, and what they throw: nobody else comes, and nobody strikes at them.
+priv fn alone(mut w: World, seconds: f64) -> Vec<Event> {
+    let all: Vec<Event> = []
+    for _ in 0..(seconds * 30.0).to_u64() {
+        w.ticks += 1
+        w.clock += STEP
+        w.live(0)
+        w.move_foes()
+        w.grid.fill(w.foes)
+        w.touch(0)
+        w.move_shots()
+        w.settle()
+        w.foes.retain { f => !f.gone }
+        w.shots.retain { s => !s.gone }
+        for e in w.events { all.push(e) }
+        w.events.clear()
+    }
+    all
+}
+priv fn stand(mut w: World, kind: Kind, dx: f64, dy: f64) -> u64 {
+    w.spawn(kind, w.heroes[0].x + dx, w.heroes[0].y + dy, false)
+    w.foes.len() - 1
+}
+priv fn tricks(events: [Event], kind: Kind) -> u64 { events.count { e => e.what is .Stunt && e.a == kind.tag().to_f64() } }
+
+test "whoever has won the graveyard goes on to the carnival with all they have" {
+    let w = squad(3)
+    w.heroes[1].fallen = 2.0
+    w.heroes[0].life = 5.0
+    w.heroes[0].level = 61
+    w.heroes[0].tally[Deed.Far.place()] = 4
+    w.spawn(.Shambler, 50.0, 0.0, false)
+    w.spawn(.Countess, 50.0, 0.0, false)
+    w.clock = 930.0
+    w.bosses = 3
+    w.die(1, 0, .Fang, 9)
+    assert w.phase is .Dawn
+    let (night, slain) = (w.night, w.heroes[0].slain)
+    let before = w.heroes[2].build.weapons.clone()
+    w.heroes[1].came = 915.0
+    w.go_on()
+    // How long they have been out there is how long they have been out there.
+    assert w.clock - w.heroes[0].came == 930.0 && w.clock - w.heroes[1].came == 15.0
+    assert w.phase is .Night && w.place is .Carnival && w.clock == NIGHT && w.night == night + 1 && w.foes.len() == 0
+    assert w.standing() == 3 && w.heroes[0].level == 61 && w.heroes[0].slain == slain && w.heroes[2].build.weapons == before && w.heroes[0].life == w.heroes[0].traits.life
+    for h in w.heroes { assert place_of(h.x) is .Carnival && std.f64.hypot(h.x - Place.Carnival.middle(), h.y) < 60.0 }
+    let _ = calm(mut w, 1.0)
+    // Carried there is not walked there.
+    assert w.heroes[0].account()[Deed.Far.place()] == 4 && w.heroes[0].account()[Deed.Acts.place()] == 1
+    for f in w.foes { assert f.kind.home() is .Carnival }
+    assert w.foes.len() > 0
+}
+test "whoever begins at the carnival does not come with empty hands" {
+    let w = World.new(3)
+    let _ = w.join("one", .Carnival)
+    let _ = w.join("two", .Graveyard)
+    assert w.place is .Carnival && w.clock == NIGHT && w.heroes[1].owed == ARMED
+    assert w.heroes[0].owed == ARMED && w.heroes[0].level == ARMED && w.heroes[0].offer.len() == 3
+    w.choose(0, w.heroes[0].offer_number, 0)
+    assert w.heroes[0].armed() && w.heroes[0].shelter > 10.0
+    w.fate(0)
+    assert w.heroes[0].owed == 0 && !w.heroes[0].sheltered()
+    // After that a night among graves is as it always was.
+    w.next_night()
+    assert w.place is .Graveyard && w.clock == 0.0 && w.heroes[0].level == 1 && place_of(w.heroes[0].x) is .Graveyard && w.bosses == 0
+}
+test "the three of the carnival come at their hours, and with the ringmaster the show ends" {
+    let w = stage()
+    for kind in [Kind.ClownCar, .BigWheel, .Ringmaster] {
+        w.fate(0)
+        // What fate has taught them may have taken the life away that they have here.
+        w.heroes[0].ward = 1000.0
+        w.clock = kind.hour() - 0.1
+        w.houses.clear()
+        let seen = false
+        for e in run(mut w, 0.3) { if e.what is .Boss && e.a == kind.tag().to_f64() { seen = true } }
+        must(seen, kind.name())
+        let shown: u64 = 0
+        let at = w.foes.find_index { f => f.kind == kind } ?? 0
+        // At half his life the ringmaster calls the car back, once.
+        w.foes[at].life = w.foes[at].most * 0.45
+        for _ in 0..18 {
+            for e in run(mut w, 1.0) { if e.what is .Stunt && e.a == kind.tag().to_f64() { shown += 1 } }
+            w.fate(0)
+        }
+        must(shown >= 4, "${kind.name()} $shown")
+        if kind is .Ringmaster { assert w.encore && w.foes.count { f => f.kind is .ClownCar } <= 1 } else { assert !w.encore && w.phase is .Night }
+        for i in 0..w.foes.len() { if w.foes[i].boss { w.die(i, 0, .Fang, 9) } }
+    }
+    assert w.phase is .Dawn && w.place is .Carnival && w.boss_hour() > 100000.0
+}
+test "twelve acts, each with a title and with stars of its own" {
+    assert act_at(NIGHT) == 0 && act_at(NIGHT + 49.9) == 0 && act_at(NIGHT + 50.1) == 1 && act_at(NIGHT + SHOW - 0.1) == 11 && act_at(NIGHT + SHOW + 200.0) == 12 && act_at(3.0) == 0
+    let seen: Vec<str> = []
+    for n in 0u64..13 {
+        must(act_title(n).len() > 4 && !seen.contains(act_title(n)) && act_stars(n).len() > 0, act_title(n))
+        seen.push(act_title(n))
+        for k in act_stars(n) {
+            // By then they have arrived.
+            must(k.home() is .Carnival && !k.breed().boss && k.comes().0 <= 15.0 + (n.to_f64() * ACT + 0.1) / 60.0, k.name())
+        }
+    }
+    for k in Kind.values() {
+        if k.home() is .Carnival && !k.breed().boss {
+            let starred = false
+            for n in 0u64..12 { if act_stars(n).contains(k) { starred = true } }
+            must(starred, k.name())
+        }
+    }
+}
+test "at each place only those come who are at home there" {
+    for place in Place.values() {
+        let w = World.new(9)
+        let _ = w.join("test", place)
+        w.fate(0)
+        w.heroes[0].traits.life = 1000000.0
+        for act in 0u64..4 {
+            w.heroes[0].life = 1000000.0
+            w.clock = (if place is .Carnival { NIGHT } else { 0.0 }) + act.to_f64() * 180.0 + 20.0
+            let _ = calm(mut w, 9.0)
+            for f in w.foes { must(f.kind.home() == place, "${place.name()}: ${f.kind.name()}") }
+            assert w.foes.len() > 10
+        }
+    }
+}
+
+test "the page walks like the server at the carnival, and a promenade carries whoever stands on it" {
+    let w = stage()
+    let (x, y) = (w.heroes[0].x, w.heroes[0].y)
+    let carried: u64 = 0
+    for s in 0..3600 {
+        let a = s.to_f64() * 0.0035
+        // Every other second they only stand there.
+        let (dx, dy): (f64, f64) = if s / 30 % 2 == 0 { (std.f64.cos(a), std.f64.sin(a)) } else { (0.0, 0.0) }
+        w.pace(0, (s % 65536).to_u16(), dx, dy)
+        w.live(0)
+        let on = belt(x, y)
+        let (nx, ny) = walk(x, y, dx, dy, w.heroes[0].legs())
+        if dx == 0.0 && on != 0.0 {
+            carried += 1
+            assert std.f64.abs(nx - x - on * STEP) < 0.000001 && ny == y
+        }
+        x = nx
+        y = ny
+        assert x == w.heroes[0].x && y == w.heroes[0].y
+        if plot(plot_of(x), plot_of(y)) is .Some(p) { assert p.size == 0.0 || std.f64.hypot(x - p.x, y - p.y) > p.size + HERO_SIZE - 0.001 }
+    }
+    must(carried > 100, "$carried")
+}
+test "the stalls keep away from the edge of their plot, and nothing stands on a promenade" {
+    let many: u64 = 0
+    let posts: u64 = 0
+    for px in 9960i64..10040 { for py in -40i64..40 {
+        let .Some(p) = plot(px, py) else { continue }
+        many += 1
+        if p.kind is .Pole { posts += 1 }
+        must(plot_of(p.x - 14.0) == px && plot_of(p.x + 14.0) == px && plot_of(p.y - 14.0) == py && plot_of(p.y + 14.0) == py, "${p.kind.tag()}")
+        // Whoever is pushed out of it is still on its plot, or the next stall would not know of them.
+        assert p.size == 0.0 || (plot_of(p.x - p.size - HERO_SIZE) == px && plot_of(p.x + p.size + HERO_SIZE) == px && plot_of(p.y - p.size - HERO_SIZE) == py && plot_of(p.y + p.size + HERO_SIZE) == py)
+        for dy in [-p.size, 0.0, p.size] { assert belt(p.x, p.y + dy) == 0.0 }
+    } }
+    must(many > 1500 && many < 3600 && posts > 500, "$many $posts")
+    // One goes to the east, the next to the west, and none in the graveyard.
+    let m = Place.Carnival.middle()
+    assert belt(m, 2.5 * PLOT) == BELT_PACE && belt(m, 7.5 * PLOT) == -BELT_PACE && belt(m, -2.5 * PLOT) == -BELT_PACE && belt(m, 20.0) == 0.0 && belt(0.0, 2.5 * PLOT) == 0.0
+}
+test "the caravan stands between two promenades" {
+    for seed in 0u32..12 {
+        let w = World.new(seed * 77 + 5)
+        let _ = w.join("test", .Carnival)
+        w.fate(0)
+        w.heroes[0].traits.life = 1000000.0
+        w.heroes[0].life = 1000000.0
+        w.heroes[0].y = seed.to_f64() * 61.0
+        w.clock = 951.0
+        let _ = calm(mut w, 0.6)
+        must(w.houses.len() == 1, "${w.houses.len()}")
+        for a in 0..24 {
+            let way = std.f64.TAU * a.to_f64() / 24.0
+            assert belt(w.houses[0].x + std.f64.cos(way) * LIGHT, w.houses[0].y + std.f64.sin(way) * LIGHT) == 0.0
+        }
+    }
+}
+
+test "everybody at the carnival shows what they can do" {
+    for (kind, far) in [(Kind.Horse, 120.0f64), (.Juggler, 110.0), (.FireEater, 80.0), (.Stilts, 90.0), (.Strongman, 120.0), (.Balloon, 30.0)] {
+        let w = stage()
+        let _ = stand(mut w, kind, far, 0.0)
+        if kind is .Strongman { for j in 0..6 { let _ = stand(mut w, .Clown, far + 14.0, j.to_f64() * 6.0) } }
+        let (shown, hurt, clubs) = (0u64, 0u64, 0u64)
+        for _ in 0..28 {
+            for e in alone(mut w, 0.5) {
+                if e.what is .Stunt && e.a == kind.tag().to_f64() { shown += 1 }
+                if e.what is .Wound { hurt += 1 }
+            }
+            clubs = std.num.max(clubs, w.shots.len())
+            for i in 0..w.foes.len() {
+                assert std.f64.hypot(w.foes[i].x - w.heroes[0].x, w.foes[i].y - w.heroes[0].y) < 620.0
+                let (pose, up) = w.foes[i].pose()
+                assert pose < 4 && up >= 0.0 && up <= 30.0
+            }
+        }
+        must(shown > 0 && hurt > 0, "${kind.name()}: $shown $hurt")
+        assert (kind is .Juggler | .FireEater) == (clubs > 0)
+    }
+}
+test "whoever sees it coming can step aside" {
+    for (kind, far) in [(Kind.Horse, 150.0f64), (.Stilts, 36.0)] {
+        for aside in [false, true] {
+            let w = stage()
+            let i = stand(mut w, kind, far, 0.0)
+            w.foes[i].act = 0.0
+            w.foes[i].speed = kind.breed().speed
+            let hurt: u64 = 0
+            // From the moment in which it can be seen what it is about to do, half a second is left.
+            for s in 0..44 {
+                for e in alone(mut w, STEP * 1.01) { if e.what is .Wound { hurt += 1 } }
+                if aside && s > 4 && s < 20 { w.pace(0, 0, 0.0, 1.0) }
+            }
+            must((hurt > 0) != aside, "${kind.name()} $aside $hurt")
+        }
+    }
+}
+test "a mime walks only while nobody stands still" {
+    let w = stage()
+    let i = stand(mut w, .Mime, 120.0, 0.0)
+    let x = w.foes[i].x
+    let _ = alone(mut w, 1.0)
+    assert w.foes[0].x == x && w.foes[0].pose().0 == 1
+    for _ in 0..30 {
+        w.pace(0, 0, 0.0, -0.3)
+        let _ = alone(mut w, STEP * 1.01)
+    }
+    assert w.foes[0].x < x - 30.0 && w.foes[0].pose().0 == 0
+}
+test "a jack is in the air or stands still" {
+    let w = stage()
+    let _ = stand(mut w, .Jack, 200.0, 0.0)
+    let (high, low) = (0.0f64, 0u64)
+    for _ in 0..90 {
+        let x = w.foes[0].x
+        let _ = alone(mut w, STEP * 1.01)
+        let (pose, up) = w.foes[0].pose()
+        high = std.f64.max(high, up)
+        if pose == 0 {
+            low += 1
+            assert up == 0.0
+        }
+        assert (std.f64.abs(w.foes[0].x - x) > 0.5) == (pose == 1)
+    }
+    must(high > 12.0 && low > 30 && low < 70, "$high $low")
+}
+test "one balloon takes the next one along" {
+    let w = stage()
+    for j in 0..8 {
+        let i = stand(mut w, .Balloon, 300.0, 20.0 * j.to_f64())
+        w.foes[i].life = 10.0
+        w.foes[i].most = 10.0
+    }
+    w.grid.fill(w.foes)
+    w.die(0, 0, .Fang, 0)
+    w.settle()
+    assert w.foes.all { f => f.gone }
+}
+test "a pyramid comes apart into three" {
+    let w = stage()
+    let _ = stand(mut w, .Pyramid, 200.0, 0.0)
+    w.die(0, 0, .Fang, 0)
+    w.foes.retain { f => !f.gone }
+    assert w.foes.len() == 3 && w.foes.all { f => f.kind is .Acrobat && f.aloft > 0.0 }
+    // In the air they touch nobody, and then they land.
+    let _ = alone(mut w, FLIGHT + 0.1)
+    assert w.foes.all { f => f.aloft == 0.0 }
+}
+test "a ring of fire has a way out" {
+    let w = stage()
+    let i = stand(mut w, .Ringmaster, 150.0, 0.0)
+    let f = w.foes[i]
+    w.hoop(.Flare, f, 24, 5.0, 1.0, 98.0, 5.5, 3.4)
+    for s in w.shots {
+        let off = std.f64.abs(std.f64.rem_euclid(s.turn - 1.0 + std.f64.PI, std.f64.TAU) - std.f64.PI)
+        // A hunter's width at the place where he stands, and some more.
+        assert std.f64.sin(std.f64.min(off, 1.5)) * 60.0 > s.size + HERO_SIZE
+    }
+    assert w.shots.len() > 15 && w.shots.len() < 24
+}
+test "blood flows along with the promenade, a coffin does not" {
+    let w = stage()
+    let x = w.heroes[0].x + 300.0
+    w.put(.Gem, x, 2.5 * PLOT, 1.0)
+    w.put(.Chest, x, 2.5 * PLOT, 0.0)
+    for _ in 0..30 { w.move_finds() }
+    assert std.f64.abs(w.finds[0].x - x - BELT_PACE) < 0.01 && w.finds[1].x == x
+}
+test "nobody dances at the carnival" {
+    let w = stage()
+    w.clock = 1000.0
+    w.ball.next = 0.0
+    for _ in 0..20 {
+        w.heroes[0].life = 1000000.0
+        let _ = calm(mut w, 0.5)
+    }
+    assert w.ball.since == 0
+}
+
+test "whoever begins there meets weaker dead than those who have won the graveyard" {
+    let w = stage()
+    for kind in [Kind.Clown, .Strongman, .Ringmaster] {
+        w.fresh = true
+        let weak = w.foes[stand(mut w, kind, 300.0, 0.0)]
+        w.fresh = false
+        let strong = w.foes[stand(mut w, kind, 300.0, 0.0)]
+        must(weak.most < strong.most * 0.5 && weak.harm < strong.harm * 0.75, kind.name())
+    }
+}
+test "in every act its stars come on, out of sight and as a troupe" {
+    for n in 0u64..13 {
+        let w = stage()
+        w.clock = NIGHT + n.to_f64() * ACT + 1.0
+        w.enter_stars(0)
+        let stars = act_stars(n)
+        must(w.foes.len() >= 5, "${act_title(n)}: ${w.foes.len()}")
+        for f in w.foes {
+            assert stars.contains(f.kind) || (f.kind is .Clown && stars.contains(.Strongman))
+            assert std.f64.abs(f.x - w.heroes[0].x) > 240.0 || std.f64.abs(f.y - w.heroes[0].y) > 135.0
+        }
+        // Horses that are already running say where.
+        assert tricks(w.events, .Horse) == w.foes.count { f => f.kind is .Horse }
+    }
+}
+test "the rings of the wheel and of the ringmaster have a way out as well" {
+    for (kind, plan) in [(Kind.BigWheel, 6u8), (.Ringmaster, 4)] {
+        let w = stage()
+        let i = stand(mut w, kind, 200.0, 0.0)
+        w.foes[i].plan = plan
+        w.foes[i].act = 0.0
+        let rings: u64 = 0
+        for _ in 0..50 {
+            let _ = alone(mut w, STEP * 1.01)
+            let turns: Vec<f64> = []
+            for s in w.shots { if s.form is .Bulb | .Flare && s.age < STEP * 1.5 { turns.push(std.f64.rem_euclid(s.turn, std.f64.TAU)) } }
+            if turns.len() < 10 { continue }
+            turns.sort()
+            rings += 1
+            let widest = turns[0] + std.f64.TAU - turns[turns.len() - 1]
+            for j in 1..turns.len() { widest = std.f64.max(widest, turns[j] - turns[j - 1]) }
+            must(widest > 0.95, "${kind.name()} $widest")
+        }
+        must(rings >= 2, "${kind.name()} $rings")
+    }
+}
+test "the whip strikes where it was shown" {
+    for far in [95.0f64, 115.0, 135.0, 160.0] {
+        let w = stage()
+        let i = stand(mut w, .Ringmaster, far, 0.0)
+        w.foes[i].plan = 0
+        w.foes[i].act = 0.0
+        let (x, y) = (w.heroes[0].x, w.heroes[0].y)
+        let inside = false
+        let hurt = false
+        for e in alone(mut w, 0.7) {
+            if e.what is .Stunt && e.b < 360.0 { inside = std.f64.hypot(e.x - x, e.y - y) < LASH }
+            if e.what is .Wound { hurt = true }
+        }
+        must(inside == hurt, "$far $inside $hurt")
+    }
+}
+test "the promenade carries nobody off who has shown where he is going to strike, but whoever has fallen" {
+    let w = stage()
+    let y = 2.5 * PLOT
+    let _ = stand(mut w, .Horse, 0.0, 0.0)
+    w.foes[0].x = w.heroes[0].x
+    w.foes[0].y = y
+    w.foes[0].plan = 1
+    w.foes[0].act = 0.5
+    w.foes[0].way_y = -1.0
+    let x = w.foes[0].x
+    let _ = alone(mut w, 0.4)
+    assert std.f64.abs(w.foes[0].x - x) < 0.5
+    w.foes.clear()
+    // Two of them, one on the ground and one standing beside them: three seconds are enough.
+    let _ = w.join("friend")
+    w.fate(1)
+    for i in 0..2 {
+        w.heroes[i].x = x
+        w.heroes[i].y = y
+        w.heroes[i].paces.clear()
+    }
+    w.heroes[1].fallen = 0.0
+    for n in 0..94 {
+        // Whoever stands still on a page steps on the spot, and the boards take them along.
+        w.heroes[0].paces.push(Pace { number: n.to_u16() + 1, x: 0.0, y: 0.0 })
+        for i in 0..2 { w.live(i) }
+    }
+    assert w.heroes[1].fallen < 0.0 && w.heroes[0].x > x + 90.0
+}
+test "acts count from the moment one came, and a caravan opens on top of nobody" {
+    let w = stage()
+    w.clock = NIGHT + 11.0 * ACT + 2.0
+    let _ = w.join("late")
+    w.fate(1)
+    w.count_time(1)
+    assert w.heroes[1].account()[Deed.Acts.place()] == 1
+    for s in 0..60 {
+        let v = World.new(s.to_u32() + 1)
+        let _ = v.join("one", .Carnival)
+        v.fate(0)
+        v.heroes[0].y = s.to_f64() * 5.0 - 150.0
+        v.open_houses()
+        assert v.houses.len() == 1 && std.f64.hypot(v.houses[0].x - v.heroes[0].x, v.houses[0].y - v.heroes[0].y) > LIGHT
+    }
+}
+test "whoever is frozen while they are about to strike, or while they do, shows it anew before they go on" {
+    for (kind, plan) in [(Kind.Horse, 1u8), (.Horse, 2), (.FireEater, 1), (.FireEater, 2), (.Stilts, 1), (.ClownCar, 1), (.ClownCar, 4), (.BigWheel, 1), (.BigWheel, 3), (.Ringmaster, 1)] {
+        let w = stage()
+        let i = stand(mut w, kind, 120.0, 0.0)
+        w.foes[i].plan = plan
+        w.foes[i].act = 0.3
+        w.foes[i].way_x = -1.0
+        w.foes[i].frozen = 0.5
+        // While the ice holds nothing is shown and nobody is hurt; then it is first shown, and only then done.
+        let told = false
+        for e in alone(mut w, 2.6) {
+            if e.what is .Stunt && e.a == kind.tag().to_f64() && e.b < 360.0 || (e.what is .Stunt && e.b >= 1800.0) { told = true }
+            must(!(e.what is .Wound) || told, "${kind.name()} $plan")
+        }
+        must(told, "${kind.name()} $plan shows nothing")
+    }
+}
+test "a boss that has lost the scent does not strike where somebody was" {
+    for (kind, plan) in [(Kind.ClownCar, 1u8), (.ClownCar, 2), (.BigWheel, 1), (.BigWheel, 2), (.Ringmaster, 1)] {
+        let w = stage()
+        let i = stand(mut w, kind, 120.0, 0.0)
+        w.foes[i].plan = plan
+        w.foes[i].act = 0.3
+        w.foes[i].way_x = -1.0
+        w.heroes[0].owed = 1
+        w.deal(0)
+        w.heroes[0].shelter = 1.0
+        assert w.heroes[0].hidden()
+        for _ in 0..20 { w.move_foes() }
+        must(!w.foes[i].winds() && !(w.events.any { e => e.what is .Wound }), "${kind.name()} $plan")
+    }
+}

@@ -3,7 +3,11 @@ namespace trial
 priv fn arg(args: Vec<str>, i: u64, other: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? other } else { other } }
 priv fn mean(sum: f64, n: f64) -> str { if n == 0.0 { "-" } else { "${(sum / n * 10.0).to_i64().to_f64() / 10.0}" } }
 
-priv fn boss(kind: f64) -> u64 { kind.to_u64() - game.Kind.Digger.tag() }
+/// Which of the six this is, if it is one.
+priv fn boss(kind: f64) -> u64 {
+    for i in 0..game.BOSSES.len() { if game.BOSSES[i].tag() == kind.to_u64() { return i } }
+    99
+}
 
 /// Many nights, one table: how far they come, what the weapons do.
 pub fn main() fails { std.sys.IoError } {
@@ -14,6 +18,9 @@ pub fn main() fails { std.sys.IoError } {
         let seed = arg(args, 2, 1)
         // What they do in safe houses: 0 nothing, 1 fuse one pair in each, 2 fuse whatever they can.
         let fusing = arg(args, 3, 1)
+        // Where: 0 the graveyard, 1 the carnival straight away, 2 first one and then, if it is won, the other. Of these only the second half is counted by minutes.
+        let way = arg(args, 4, 0)
+        let dawns: f64 = 0.0
         let links: f64 = 0.0
         // By minute: how many nights came so far, and sums over them.
         let reached = Vec.filled<f64>(26, 0.0)
@@ -37,14 +44,16 @@ pub fn main() fails { std.sys.IoError } {
         let crowded = ""
         let shots_most: u64 = 0
         let falls: f64 = 0.0
-        // How long each of the three bosses lasted.
-        let fights: Vec<Vec<f64>> = [[], [], []]
+        // How long each of the bosses lasted.
+        let fights: Vec<Vec<f64>> = [[], [], [], [], [], []]
+        let acts = Vec.filled<f64>(13, 0.0)
         for n in 0..nights {
-            let came = [-1.0f64, -1.0, -1.0]
+            let came = [-1.0f64, -1.0, -1.0, -1.0, -1.0, -1.0]
             let w = game.World.new(((n + seed * 1000) * 7919 + 17).to_u32())
-            for _ in 0..players { let _ = w.join("bot") }
+            for _ in 0..players { let _ = w.join("bot", if way == 1 { .Carnival } else { .Graveyard }) }
             let first: Option<u64> = .None
-            while w.phase is .Night && w.clock < 1500.0 {
+            let begins = w.ticks
+            while w.phase is .Night && w.clock < if w.place is .Carnival { 2200.0 } else { 1500.0 } {
                 for h in 0..players {
                     pick(mut w, h)
                     visit(mut w, h, fusing)
@@ -65,14 +74,19 @@ pub fn main() fails { std.sys.IoError } {
                 for e in w.events {
                     if e.what is .Fall { falls += 1.0 }
                     if e.what is .Boss { came[boss(e.a)] = w.clock }
-                    if e.what is .Die && e.a >= game.Kind.Digger.tag().to_f64() && came[boss(e.a)] >= 0.0 {
+                    if e.what is .Die && boss(e.a) < 6 { if came[boss(e.a)] >= 0.0 {
                         fights[boss(e.a)].push(w.clock - came[boss(e.a)])
                         came[boss(e.a)] = -1.0
-                    }
+                    } }
                 }
                 w.events.clear()
-                if w.ticks % 1800 == 0 {
-                    let m = w.ticks / 1800
+                if way == 2 && w.phase is .Dawn && w.place is .Graveyard {
+                    dawns += 1.0
+                    w.go_on()
+                    begins = w.ticks
+                }
+                if (w.ticks - begins) % 1800 == 0 && (way != 2 || w.place is .Carnival) {
+                    let m = std.num.min((w.ticks - begins) / 1800, 25)
                     reached[m] += 1.0
                     foes[m] += w.foes.len().to_f64()
                     for h in w.heroes {
@@ -83,6 +97,7 @@ pub fn main() fails { std.sys.IoError } {
             }
             let is_won = if w.phase is .Dawn { 1.0 } else { 0.0 }
             won += is_won
+            if w.place is .Carnival && !(w.phase is .Dawn) { acts[game.act_at(w.clock)] += 1.0 }
             if first is .Some(k) {
                 begun[k] += 1.0
                 begun_won[k] += is_won
@@ -106,9 +121,14 @@ pub fn main() fails { std.sys.IoError } {
                 }
             }
         }
-        let out = "$nights nights with $players: won ${mean(won * 100.0, nights.to_f64())}%, falls ${mean(falls, nights.to_f64())} a night, longest chain ${mean(links, nights.to_f64())}, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
+        let out = "$nights nights with $players: won ${mean(won * 100.0, if way == 2 { dawns } else { nights.to_f64() })}%${if way == 2 { " of the ${dawns.to_i64()} that got to the carnival" } else { "" }}, falls ${mean(falls, nights.to_f64())} a night, longest chain ${mean(links, nights.to_f64())}, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
         for m in 1..26 { if reached[m] > 0.0 { out.push("  $m\t${reached[m].to_i64()}\t${mean(level[m], reached[m])}\t${mean(foes[m], reached[m])}\t${mean(life[m] * 100.0, reached[m])}\n") } }
-        for i in 0..3 {
+        if way > 0 {
+            out.push("lost in act:")
+            for n in acts { out.push(" ${n.to_i64()}") }
+            out.push("\n")
+        }
+        for i in 0..6 {
             fights[i].sort()
             let n = fights[i].len()
             if n > 0 { out.push("boss ${i + 1}: slain $n times, after ${mean(fights[i][0], 1.0)} to ${mean(fights[i][n - 1], 1.0)} s, half within ${mean(fights[i][n / 2], 1.0)} s\n") }

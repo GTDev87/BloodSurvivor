@@ -14,8 +14,27 @@ pub fn steer(w: game.World, h: u64) -> (f64, f64) {
         ax += dx / d * force
         ay += dy / d * force
     }
+    // Out of the way of whoever has made up his mind to come along here.
+    for f in w.foes {
+        if !f.heads() { continue }
+        let (reach, half): (f64, f64) = match f.kind {
+            .Horse => (190.0f64, 9.0f64)
+            .Stilts => (game.LONG, 8.0)
+            .ClownCar => (260.0, 18.0)
+            .BigWheel => (320.0, 28.0)
+            .FireEater => (105.0, 30.0)
+            _ => (game.LASH, 56.0)
+        }
+        let (dx, dy) = (x - f.x, y - f.y)
+        let along = dx * f.way_x + dy * f.way_y
+        let across = dx * -f.way_y + dy * f.way_x
+        if along < -12.0 || along > reach + 10.0 || std.f64.abs(across) > half + 10.0 { continue }
+        let side = if across < 0.0 { -2.5 } else { 2.5 }
+        ax += -f.way_y * side
+        ay += f.way_x * side
+    }
     for s in w.shots {
-        if !(s.form is .Spit | .Drop) { continue }
+        if !s.form.foul() { continue }
         let dx = x - s.x
         let dy = y - s.y
         let d = std.f64.max(std.f64.hypot(dx, dy), 4.0)

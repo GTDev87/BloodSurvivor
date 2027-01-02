@@ -7,6 +7,8 @@ priv const EDGE: f64 = 48.0
 priv const MOST: u64 = 900
 /// So far away a safe house and a call are still told, for the arrows at the edge of the view.
 priv const CALLING: f64 = 1100.0
+/// Pixels to one step of the height at which somebody is told to be.
+pub const LIFT: f64 = 2.0
 /// And no more links that go off than these in one picture: a long chain would fill it.
 priv const LINKS: u64 = 36
 
@@ -48,7 +50,7 @@ pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
     out.push_byte((flag(hero is .Some(_), 0) | flag(news, 1) | flag(names, 2) | flag(h.world.asleep, 3) | flag(over, 4) | flag(h.visitors[v].again, 5) | flag(tally, 6) | flag(ball, 7)).to_u8())
     let houses = h.world.houses.any { o => heard(o.x - x, o.y - y) }
     let calls = h.world.calls.any { c => heard(c.x - x, c.y - y) }
-    out.push_byte((flag(houses, 0) | flag(calls, 1)).to_u8())
+    out.push_byte((flag(houses, 0) | flag(calls, 1) | flag(h.world.place is .Carnival, 2) | flag(h.next_place() is .Carnival, 3)).to_u8())
     out.push_u32_le(h.beats.to_u32())
     out.push_byte(h.world.phase.tag().to_u8())
     out.push_byte(if h.next < 0.0 { 255 } else { std.f64.ceil(h.next).to_u8() })
@@ -56,6 +58,11 @@ pub fn Hall.picture(mut h: Hall, v: u64, mut out: std.bytes.Bytes) {
     out.push_u16_le(h.world.night.to_u16())
     out.push_u16_le(std.num.max(h.many, 1).to_u16())
     out.push_u16_le(h.present.to_u16())
+    out.push_byte(h.number)
+    for c in h.crowds {
+        out.push_u16_le(c.present.to_u16())
+        out.push_u16_le(if c.hour < 0.0 { 65535 } else { std.f64.min(c.hour, 60000.0).to_u16() })
+    }
     out.push_u32_le(x.to_i32().to_u32())
     out.push_u32_le(y.to_i32().to_u32())
     if hero is .Some(slot) {
@@ -155,6 +162,11 @@ priv fn tell_foes(w: game.World, x: f64, y: f64, rx: f64, ry: f64, mut out: std.
         place(mut out, dx)
         place(mut out, dy)
         out.push_byte((flag(w.foes[i].burn_for > 0.0, 0) | flag(w.foes[i].venom_for > 0.0, 1) | flag(w.foes[i].chill > 0.15, 2) | flag(w.foes[i].frozen > 0.0, 3) | flag(w.foes[i].mark_for > 0.0, 4) | flag(w.foes[i].struck < 0.09, 5) | flag(w.foes[i].hasted > 0.0, 6) | flag(w.foes[i].boss && w.foes[i].kind is .Digger && w.foes[i].plan == 1, 7)).to_u8())
+        if w.foes[i].kind.home() is .Carnival {
+            // What it is doing, and how high it is.
+            let (pose, up) = w.foes[i].pose()
+            out.push_byte((pose.to_u32() | std.f64.clamp(std.f64.round(up / LIFT), 0.0, 15.0).to_u32() << 4).to_u8())
+        }
         if known { part(mut out, w.foes[i].life / w.foes[i].most) }
     }
     set_count(mut out, at, n)
@@ -174,7 +186,7 @@ priv fn tell_shots(w: game.World, faded: [u64], x: f64, y: f64, rx: f64, ry: f64
         // What only waits to happen again is not to be seen.
         if form is .Fuse { continue }
         // Whoever is not shown does not shoot either.
-        if !(form is .Spit | .Drop) && (faded.any { f => f == w.shots[i].by }) { continue }
+        if !form.foul() && (faded.any { f => f == w.shots[i].by }) { continue }
         n += 1
         out.push_u16_le(w.shots[i].id.to_u16())
         out.push_byte(form.tag().to_u8())
@@ -214,11 +226,14 @@ priv fn tell_events(w: game.World, faded: [u64], ripe: u64, x: f64, y: f64, rx: 
     let links: u64 = 0
     for i in 0..ripe {
         let e = w.events[i]
-        // What concerns one hunter is told in any case.
-        if n >= if personal(e.what) { 400 } else { 220 } { continue }
+        // What concerns one hunter is told in any case, and so is what one has to get out of the way of.
+        if n >= if personal(e.what) || e.what is .Stunt { 400 } else { 220 } { continue }
         if personal(e.what) && (faded.any { f => f.to_f64() == e.a }) { continue }
         if e.what is .House | .Order {
             if !heard(e.x - x, e.y - y) { continue }
+        } else if e.warns() {
+            // They come from further than an upright telephone shows.
+            if !inside(e.x - x, e.y - y, std.f64.max(rx + 40.0, 420.0), std.f64.max(ry + 40.0, 420.0)) { continue }
         } else if !(e.what is .Boss) && !inside(e.x - x, e.y - y, rx + 40.0, ry + 40.0) { continue }
         if e.what is .Weld {
             links += 1

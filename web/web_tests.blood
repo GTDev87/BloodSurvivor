@@ -20,6 +20,8 @@ test "the best night is read back, and nonsense is nothing" {
     assert b.slain == 2041
     assert b.dawns == 2
     assert read_best("").level == 0
+    // Before there was a carnival nobody had seen its last curtain.
+    assert b.shows == 0 && read_best("27.5 91 42041 2 3").shows == 3 && read_best("27.5 91 42041 2 3").dawns == 2
     assert read_best("a b c d").slain == 0
 }
 
@@ -46,6 +48,59 @@ test "numbers and times read well" {
     assert clock(605.0) == "10:05"
 }
 
+test "the title leads to one of two places, and what comes after a night depends on how it went" {
+    let a = App.new("", read_best("15.4 62 12041 1"), game.Record.new(), true, 1, 0.0)
+    assert a.onwards() is .Graveyard
+    a.going = .Carnival
+    assert a.onwards() is .Carnival
+    a.playing = true
+    a.over = true
+    for (place, won, on) in [(game.Place.Graveyard, true, game.Place.Carnival), (.Graveyard, false, .Graveyard), (.Carnival, true, .Graveyard), (.Carnival, false, .Carnival)] {
+        a.place = place
+        a.phase = if won { .Dawn } else { .Lost }
+        assert a.onwards() == on && a.elsewhere() != on
+    }
+    assert roman(1) == "I" && roman(4) == "IV" && roman(9) == "IX" && roman(12) == "XII"
+}
+test "the carnival is locked until the graveyard has been won, and then it stays open" {
+    let a = App.new("", read_best("9.5 40 2041 0 0 0"), game.Record.new(), true, 1, 0.0)
+    assert a.may_enter(.Graveyard) && !a.may_enter(.Carnival)
+    let says = a.places()
+    assert says.contains("aria-disabled='true'") && says.contains("Win a night in the graveyard") && !says.contains("${game.ARMED} levels")
+    // Friends who are there do not open it either.
+    a.crowds[1] = wire.Crowd { present: 3, hour: 250.0 }
+    assert !a.may_enter(.Carnival) && !a.places().contains("3 hunters")
+    a.best.open = true
+    assert a.may_enter(.Carnival) && a.places().contains("3 hunters there, 4:10 in") && !a.places().contains("disabled")
+    a.best = read_best(a.best.write())
+    assert a.may_enter(.Carnival) && a.best.slain == 2041 && a.best.minutes == 9.5
+    // Whoever had won before there was a lock has won.
+    for old in ["15.4 62 12041 2", "15.4 62 12041 2 0", "27.5 91 42041 0 1"] {
+        a.best = read_best(old)
+        assert a.may_enter(.Carnival)
+    }
+    for old in ["", "a b c d", "14.9 62 12041 0", "1 2 3 0 0 0 0"] {
+        a.best = read_best(old)
+        assert !a.may_enter(.Carnival)
+    }
+    // What another tab of this browser has won counts here as well.
+    a.record.total[game.Deed.Dawns.place()] = 1
+    assert a.may_enter(.Carnival)
+}
+test "what one has to get out of the way of is shown however much goes on, and waits while the world does" {
+    let a = App.new("", Best {}, game.Record.new(), true, 1, 0.0)
+    for _ in 0..500 { a.show(Show { what: .Wave, x: 0.0, y: 0.0, life: 0.3 }) }
+    let full = a.shows.len()
+    a.show(Show { what: .Lane, x: 0.0, y: 0.0, life: 0.6 })
+    a.show(Show { what: .Cone, x: 0.0, y: 0.0, life: 0.6 })
+    assert a.shows.len() == full + 2
+    a.asleep = true
+    for _ in 0..60 { a.age(1.0 / 60.0) }
+    assert a.shows.len() == 2
+    a.asleep = false
+    for _ in 0..60 { a.age(1.0 / 60.0) }
+    assert a.shows.len() == 0
+}
 test "a picture is put down with its anchor on the place, mirrored or not" {
     let b = Brush.new()
     b.left = 100.0
@@ -115,7 +170,7 @@ test "after a long silence the world stands, and then catches up without going b
     assert t.at > 150.0 && t.at <= 160.0
 }
 
-priv fn seen(id: u16, x: f64) -> wire.SeenFoe { wire.SeenFoe { id, kind: .Shambler, x, y: 50.0, left: false, elite: false, boss: false, burning: false, envenomed: false, chilled: false, frozen: false, marked: false, struck: false, hasted: false, buried: false, life: 1.0 } }
+priv fn seen(id: u16, x: f64) -> wire.SeenFoe { wire.SeenFoe { id, kind: .Shambler, x, y: 50.0, left: false, elite: false, boss: false, burning: false, envenomed: false, chilled: false, frozen: false, marked: false, struck: false, hasted: false, buried: false, pose: 0, up: 0.0, life: 1.0 } }
 test "what is guessed goes on as it was going, and nothing happens in it" {
     let a = wire.Picture.new()
     a.beat = 10

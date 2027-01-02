@@ -246,6 +246,20 @@ pub fn Kind.title(k: Kind) -> str {
         .Digger => "The Grave Digger"
         .Choir => "The Choir"
         .Countess => "Countess of the Blood Moon"
+        .Clown => "Clown"
+        .Acrobat => "Acrobat"
+        .Balloon => "Grinning Balloon"
+        .Mime => "Mime"
+        .Jack => "Jack-in-the-Box"
+        .Horse => "Carousel Horse"
+        .Juggler => "Juggler"
+        .Pyramid => "Human Pyramid"
+        .FireEater => "Fire Eater"
+        .Stilts => "Man on Stilts"
+        .Strongman => "Strongman"
+        .ClownCar => "The Clown Car"
+        .BigWheel => "The Big Wheel"
+        .Ringmaster => "The Ringmaster"
     }
 }
 /// Things as one number: weapons first, then gifts.

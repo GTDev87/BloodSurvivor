@@ -7,11 +7,11 @@ let messages = 0, bytes = 0, counting = false;
 
 /** Opens one line. It resolves when the visitor is in, or has been turned away. */
 const come = (n) => new Promise((done) => {
-  const v = { ws: new WebSocket(url), on: false, step: 0, angle: Math.random() * 7, name: Buffer.concat([Buffer.of(2), Buffer.from(`Walker ${n}`)]) };
+  const v = { ws: new WebSocket(url), on: false, step: 0, angle: Math.random() * 7, name: Buffer.concat([Buffer.of(2, 0), Buffer.from(`Walker ${n}`)]) };
   crowd.push(v); v.ws.binaryType = 'arraybuffer';
   v.ws.onopen = () => {
     v.on = true;
-    v.ws.send(Uint8Array.of(1, 2, 480 & 255, 480 >> 8, 270 & 255, 270 >> 8));
+    v.ws.send(Uint8Array.of(1, 3, 480 & 255, 480 >> 8, 270 & 255, 270 >> 8));
     v.ws.send(v.name);
     done();
   };

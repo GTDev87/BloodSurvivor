@@ -1,0 +1,473 @@
+/// The carnival as it is seen and heard: its ground and its lights, who walks there, what they are about to do, and the programme (game/carnival.blood).
+namespace web
+
+/// The bulbs on the strings.
+priv const BULBS: [u32; 5] = [0xffd84a, 0xff4a5a, 0x5aa8ff, 0x6ae07a, 0xff8ad0]
+/// The colour of the night in each act, in percent, and of the ringmaster's own.
+priv const MOODS: [[f64; 3]; 13] = [
+    [66.0, 50.0, 68.0], [50.0, 54.0, 78.0], [72.0, 48.0, 62.0], [52.0, 52.0, 60.0], [74.0, 56.0, 50.0], [56.0, 46.0, 78.0], [46.0, 60.0, 72.0], [72.0, 50.0, 72.0], [50.0, 62.0, 62.0], [80.0, 46.0, 42.0], [56.0, 50.0, 80.0], [76.0, 58.0, 62.0]
+    [78.0, 36.0, 44.0]
+]
+
+/// What the page remembers of the show from one moment to the next.
+@derive(Copy)
+pub struct Fair {
+    /// The act that was announced last, counted from one; 0 is none.
+    act: u64 = 0
+    /// How far the promenades have rolled, in pixels.
+    rolled: f64 = 0.0
+    /// The colour of the night by now.
+    red: f64 = 0.5
+    green: f64 = 0.45
+    blue: f64 = 0.6
+    /// Seconds to the next rocket, and how many are still to come.
+    fuse: f64 = 0.0
+    rockets: i64 = 0
+    /// The beat on which the jacks hopped last.
+    hop: i64 = 0
+}
+
+/// What is looked at is at the carnival.
+pub fn App.at_fair(a: App) -> bool { game.place_of(a.camera_x) is .Carnival }
+pub fn roman(n: u64) -> str {
+    let tens = ["", "X", "XX"]
+    let ones = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"]
+    "${tens[n / 10 % 3]}${ones[n % 10]}"
+}
+/// The time as it is shown: of a place that one has just come to, from its own beginning.
+pub fn App.hour(a: App) -> f64 { if a.place is .Carnival { a.clock - game.NIGHT } else { a.clock } }
+
+// ---- what happens ----
+
+pub fn App.fair(mut a: App, dt: f64) needs { Page } {
+    if !a.at_fair() {
+        a.show_is.act = 0
+        a.show_is.rockets = 0
+        return
+    }
+    let on = (a.playing || a.watching()) && a.place is .Carnival
+    if !a.asleep || !on { a.show_is.rolled += dt * game.BELT_PACE }
+    let act = if on { game.act_at(a.clock) } else { (a.now / 9000.0).to_u64() % 12 }
+    let (r, g, b) = (MOODS[act][0] / 100.0, MOODS[act][1] / 100.0, MOODS[act][2] / 100.0)
+    let k = 1.0 - std.f64.exp(-dt * 1.5)
+    a.show_is.red += (r - a.show_is.red) * k
+    a.show_is.green += (g - a.show_is.green) * k
+    a.show_is.blue += (b - a.show_is.blue) * k
+    // Not between two cards.
+    if a.playing && !a.over && a.own.owed == 0 && a.show_is.act != act + 1 {
+        a.show_is.act = act + 1
+        // The last number announces itself.
+        if act < 12 { a.playbill(act) }
+    }
+    if a.over && a.playing && a.phase is .Dawn && a.show_is.rockets == 0 { a.show_is.rockets = 1 }
+    if a.show_is.rockets > 0 {
+        a.show_is.fuse -= dt
+        if a.show_is.fuse <= 0.0 {
+            a.show_is.fuse = a.dice.between(0.25, 0.7)
+            a.show_is.rockets -= 1
+            a.rocket()
+        }
+    }
+    // Hundreds of springs at once are one.
+    let hop = (a.now / 475.0).to_i64()
+    if hop != a.show_is.hop && a.shelf.len() > 1 {
+        a.show_is.hop = hop
+        for i in 0..a.shelf[0].foes.len() {
+            let f = a.shelf[0].foes[i]
+            if !(f.kind is .Jack) || f.pose == 0 || !a.brush.sees(f.x, f.y, 0.0) { continue }
+            a.hear_at("boing", f.x, f.y, 0.22, a.dice.between(0.85, 1.2))
+            break
+        }
+    }
+}
+priv fn App.playbill(mut a: App, act: u64) needs { Page } {
+    let stars = game.act_stars(act)
+    let who = if stars.len() > 2 { "Everybody at once, for the last time tonight" } else {
+        let names = ""
+        for k in stars { names.push("${if names.len() > 0 { " and " } else { "" }}${k.crowd()}") }
+        "Starring $names"
+    }
+    a.tell(.Big, "<div class='note bill'><em>Act ${roman(act + 1)}</em><b>${game.act_title(act)}</b><span>$who</span></div>", 4.5)
+    a.say("act", 0.8, 0.0, 1.0)
+    a.show_is.rockets = 3
+    a.show_is.fuse = 0.5
+}
+/// Fireworks, somewhere over the heads of all.
+priv fn App.rocket(mut a: App) needs { Page } {
+    let x = a.brush.left + a.brush.wide * a.dice.between(0.12, 0.88)
+    let y = a.brush.top + a.brush.high * a.dice.between(0.12, 0.5)
+    let tint = BULBS[a.dice.below(5)]
+    let other = BULBS[a.dice.below(5)]
+    let all: i64 = 26
+    for i in 0..all {
+        let way = std.f64.TAU * i.to_f64() / all.to_f64()
+        let far = if i % 2 == 0 { a.dice.between(64.0, 78.0) } else { a.dice.between(30.0, 46.0) }
+        // It hangs in the air, so its feet are far below.
+        let life = a.dice.between(0.7, 1.15)
+        a.bit(Bit { art: .Dot, n: 0, x, y: y + 200.0, z: 200.0, vx: std.f64.cos(way) * far, vy: 0.0, vz: -std.f64.sin(way) * far + 16.0, life, tint: if i % 2 == 0 { tint } else { other }, lit: 0.0, fall: 46.0 })
+    }
+    a.show(Show { what: .Flash, x, y, life: 0.5, size: 130.0, tint })
+    a.hear_at("blast", x, y, 0.22, a.dice.between(1.3, 1.8))
+}
+
+/// Coloured paper: where somebody falls at the fair there is more of it than blood.
+pub fn App.paper(mut a: App, many: i64, x: f64, y: f64, force: f64) {
+    for _ in 0..many {
+        let way = a.dice.between(0.0, std.f64.TAU)
+        let far = a.dice.between(0.2, 1.0) * force
+        let life = a.dice.between(0.6, 1.3)
+        let tint = BULBS[a.dice.below(5)]
+        a.bit(Bit { art: if a.dice.chance(0.6) { .Dot } else { .Splinter }, n: 0, x, y, z: 10.0, vx: std.f64.cos(way) * far, vy: std.f64.sin(way) * far * 0.7, vz: a.dice.between(0.5, 1.3) * force, turn: way, spin: a.dice.between(-12.0, 12.0), life, tint, lit: 0.4, fall: 130.0 })
+    }
+}
+
+/// Somebody shows what he can do, or is about to.
+pub fn App.on_stunt(mut a: App, e: game.Event) needs { Page } {
+    let k = game.Kind.values()[std.num.min(e.a.to_u64(), game.Kind.count() - 1)]
+    let trick = e.b.to_u64() / 360
+    let way = (e.b - 360.0 * trick.to_f64()) / 360.0 * std.f64.TAU
+    let (x, y) = (e.x, e.y)
+    let pitch = a.dice.between(0.9, 1.1)
+    match k {
+        .Horse => {
+            // A rank of them comes running from outside the view. All lanes are as long as the quickest of their kind can run.
+            a.show(Show { what: .Lane, x, y, a: way, b: if trick == 0 { 325.0 } else { 690.0 }, size: 8.0, life: if trick == 0 { 0.6 } else { 1.1 }, tint: 0xffb04a })
+            a.hear_at("hoof", x, y, 0.4, pitch)
+        }
+        .FireEater => if trick == 0 { a.show(Show { what: .Cone, x, y: y - 6.0, a: way, b: game.FIRE, size: 0.36, life: 0.6, tint: 0xff7a3a }) } else { a.hear_at("breath", x, y, 0.5, pitch) }
+        .Stilts => if trick == 0 { a.show(Show { what: .Lane, x, y, a: way, b: game.LONG, size: 8.0, life: 0.62, tint: 0xff5a4a }) } else {
+            a.smoke(5, x + std.f64.cos(way) * 34.0, y, 20.0, 0xc8a878)
+            a.quake(x, y, 1.2, 1.6)
+            a.hear_at("topple", x, y, 0.55, pitch)
+        }
+        .Juggler | .Strongman => a.hear_at("bats", x, y, 0.3, pitch * 1.2)
+        .Balloon => {
+            a.show(Show { what: .Wave, x, y: y - 6.0, a: game.POP, life: 0.22, tint: 0xffb0c8 })
+            a.paper(3, x, y, 60.0)
+            a.hear_at("burst", x, y, 0.4, pitch)
+        }
+        .ClownCar => match trick {
+            0 | 5 => {
+                a.show(Show { what: .Lane, x, y, a: way, b: 365.0, size: 20.0, life: if trick == 0 { 0.66 } else { 0.43 }, tint: 0xff5a4a })
+                a.hear_at("motor", x, y, 0.9, 1.0)
+            }
+            1 => a.hear_at("honk", x, y, 0.8, 0.7)
+            2 => {
+                a.smoke(9, x, y - 10.0, 22.0, 0xb8b0c0)
+                a.hear_at("door", x, y, 0.8, 1.3)
+            }
+            _ => a.hear_at("honk", x, y, 0.9, 1.2)
+        }
+        .BigWheel => match trick {
+            0 | 5 => {
+                a.show(Show { what: .Lane, x, y, a: way, b: 410.0, size: 30.0, life: if trick == 0 { 0.83 } else { 0.53 }, tint: 0xff5a4a })
+                a.hear_at("wheel", x, y, 0.9, 1.0)
+            }
+            1 => a.quake(x, y, 3.0, 3.0)
+            2 => a.hear_at("organ", x, y, 0.8, 0.8)
+            3 => a.hear_at("bats", x, y, 0.8, 0.8)
+            _ => a.hear_at("warn", x, y, 0.7, 1.0)
+        }
+        .Ringmaster => match trick {
+            0 | 5 => a.show(Show { what: .Cone, x, y: y - 4.0, a: way, b: game.LASH, size: game.LASH_ARC, life: if trick == 0 { 0.53 } else { 0.33 }, tint: 0xff3a4a })
+            1 => {
+                a.show(Show { what: .Lash, x, y: y - 20.0, a: way, b: game.LASH, life: 0.24, seed: a.dice.below(999).to_i64() })
+                a.hear_at("whip", x, y, 0.95, pitch)
+            }
+            2 => a.hear_at("breath", x, y, 0.9, 0.7)
+            3 => a.hear_at("applause", x, y, 0.5, 1.0)
+            _ => {
+                a.show(Show { what: .Flash, x, y: y - 20.0, life: 0.6, size: 150.0, tint: 0xfff0c0 })
+                a.hear_at("act", x, y, 0.6, 1.15)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What lies on the ground as a warning: whoever still stands there when it is gone is hit.
+pub fn App.warning(mut a: App, s: Show, t: f64) {
+    let (ux, uy) = (std.f64.cos(s.a), std.f64.sin(s.a))
+    let blink = if (s.age * 14.0).to_u64() % 2 == 0 { 1.0 } else { 0.65 }
+    if s.what is .Lane {
+        let (x2, y2) = (s.x + ux * s.b, s.y + uy * s.b)
+        a.brush.line(s.x, s.y, x2, y2, s.size * 2.0, s.tint, (0.1 + 0.16 * t) * blink, 1.0)
+        for side in [-1.0f64, 1.0] { a.brush.line(s.x - uy * s.size * side, s.y + ux * s.size * side, x2 - uy * s.size * side, y2 + ux * s.size * side, 1.0, s.tint, 0.75 * blink, 0.0) }
+        // It fills up, and then it happens.
+        a.brush.line(s.x, s.y, s.x + ux * s.b * t, s.y + uy * s.b * t, s.size * 2.0, s.tint, 0.2, 1.0)
+        return
+    }
+    let n: i64 = 12
+    for j in 0..=n {
+        let w = s.a + s.size * (2.0 * j.to_f64() / n.to_f64() - 1.0)
+        let (wx, wy) = (std.f64.cos(w), std.f64.sin(w))
+        let wide = s.b * s.size * 2.0 / n.to_f64()
+        a.brush.line(s.x + wx * 14.0, s.y + wy * 14.0, s.x + wx * s.b, s.y + wy * s.b, std.f64.max(wide * 0.6, 2.0), s.tint, 0.13 * blink, 1.0)
+        if j < n {
+            let v = s.a + s.size * (2.0 * (j + 1).to_f64() / n.to_f64() - 1.0)
+            for r in [s.b, s.b * t] { a.brush.line(s.x + wx * r, s.y + wy * r, s.x + std.f64.cos(v) * r, s.y + std.f64.sin(v) * r, 1.0, s.tint, 0.85 * blink, 0.0) }
+        }
+    }
+    for w in [s.a - s.size, s.a + s.size] { a.brush.line(s.x, s.y, s.x + std.f64.cos(w) * s.b, s.y + std.f64.sin(w) * s.b, 1.0, s.tint, 0.75 * blink, 0.0) }
+}
+/// The lash goes over its whole field, from one side to the other, its tip first.
+pub fn App.lash(mut a: App, s: Show, t: f64) {
+    let (px, py) = (s.x, s.y)
+    let to = std.f64.min(t * 1.8, 1.0)
+    for i in 1..=10 {
+        let k = i.to_f64() / 10.0
+        let w = s.a + game.LASH_ARC * (1.0 - 2.0 * std.f64.clamp(to * (0.55 + 0.45 * k), 0.0, 1.0)) * (if s.seed % 2 == 0 { 1.0 } else { -1.0 })
+        let (x, y) = (s.x + std.f64.cos(w) * s.b * k, s.y + 18.0 * k + std.f64.sin(w) * s.b * k)
+        a.brush.line(px, py, x, y, if i < 5 { 3.0 } else { 2.0 }, 0x2a1014, 1.0 - t * 0.4, 0.0)
+        a.brush.line(px, py, x, y, 1.0, 0xffd8a0, 1.0 - t * 0.6, 0.0)
+        px = x
+        py = y
+    }
+    a.brush.put(.Spark, (t * 3.99).to_u64(), px, py, Look { lit: 0.0, scale: 2.0 })
+    a.brush.light(px, py, 60.0, 0xffe0b0, 1.0 - t)
+}
+
+// ---- the place ----
+
+pub fn App.fair_ground(mut a: App) {
+    let x0 = std.f64.floor(a.brush.left / 16.0).to_i64()
+    let y0 = std.f64.floor(a.brush.top / 16.0).to_i64()
+    let nx = (a.brush.wide / 16.0).to_i64() + 2
+    let ny = (a.brush.high / 16.0).to_i64() + 2
+    for y in y0..y0 + ny {
+        for x in x0..x0 + nx {
+            let r = game.place_hash(x, y, 86)
+            let mud = hills(x, y, 8, 87) + (r - 0.5) * 0.1
+            let floor = hills(x + 900, y, 10, 88)
+            let n: u64 = if floor > 0.7 { 10 + ((x + y) % 2).to_u64() + if r > 0.8 { 2 } else { 0 } } else if mud > 0.72 { 6 + (r * 3.99).to_u64() } else if r > 0.972 { 5 } else if r > 0.93 { 4 } else { (r * 4.0).to_u64() }
+            a.brush.put(.Sawdust, n, x.to_f64() * 16.0, y.to_f64() * 16.0, Look {})
+        }
+    }
+    // The promenades, and the little lights that run along them.
+    for py in game.plot_of(a.brush.top)..=game.plot_of(a.brush.top + a.brush.high) {
+        if !game.is_belt(py) { continue }
+        let top = py.to_f64() * game.PLOT + game.BELT_EDGE
+        let way = game.belt_way(py)
+        let n = std.f64.floor(a.show_is.rolled / 4.0).to_u64() % 4
+        // The pictures go on by four pixels; what is between two of them they are moved.
+        let on = on_grid(std.f64.rem_euclid(a.show_is.rolled, 4.0) * way)
+        // The arrows are drawn for the way to the right.
+        let look = Look { flip: way < 0.0 }
+        for row in 0u64..3 { for x in x0 - 1..x0 + nx + 2 { a.brush.put(.Belt, if row == 0 { 4 + n } else if row == 2 { 8 + n } else { n }, x.to_f64() * 16.0 + on, top + 16.0 * row.to_f64(), look) } }
+        let first = std.f64.floor(a.brush.left / 24.0).to_i64()
+        for i in first..first + (a.brush.wide / 24.0).to_i64() + 3 {
+            let x = i.to_f64() * 24.0 + 12.0
+            let lit = std.f64.rem_euclid(i.to_f64() * way - std.f64.floor(a.now / 110.0), 5.0) < 1.5
+            for y in [top + 1.0, top + game.PLOT - 2.0 * game.BELT_EDGE - 3.0] {
+                a.brush.bar(x - 1.0, y, 3.0, 2.0, if lit { 0xfff0b0 } else { 0x8a5a2a }, 1.0)
+                if lit { a.brush.light(x, y, 24.0, 0xffc060, 0.5) }
+            }
+        }
+    }
+}
+
+/// How dark it is there: light that changes with the act, and two beams that sweep over the ground.
+pub fn App.fair_night(mut a: App) -> [f64; 3] {
+    let (x, y) = (a.brush.left + a.brush.wide / 2.0, a.brush.top + a.brush.high / 2.0)
+    let t = a.now / 1000.0
+    for i in 0..2 {
+        let own = i.to_f64()
+        let (sx, sy) = (x + std.f64.sin(t * (0.43 + 0.13 * own) + own * 2.6) * a.brush.wide * 0.42, y + std.f64.sin(t * (0.61 - 0.17 * own) + own) * a.brush.high * 0.38)
+        a.brush.light(sx, sy, 62.0, 0xffffff, 0.22)
+        a.brush.light(sx, sy, 48.0, BULBS[i * 2], 0.3)
+    }
+    [a.show_is.red, a.show_is.green, a.show_is.blue]
+}
+
+/// What stands there. Whatever is high lets the own hunter shine through.
+pub fn App.stall(mut a: App, p: game.Prop) {
+    let n = p.look.to_u64()
+    let seed = p.x.to_i64() * 7 + p.y.to_i64()
+    let (kind, wide, high): (art.Art, f64, f64) = match p.kind {
+        .Tent => (.Tent, 27.0, 50.0)
+        .Booth => (.Booth, 15.0, 40.0)
+        .Cart => (.Cart, 17.0, 34.0)
+        .Pole => (.Pole, 5.0, 44.0)
+        .Podium => (.Podium, 16.0, 18.0)
+        .Striker => (.Striker, 9.0, 52.0)
+        _ => (.Cage, 21.0, 34.0)
+    }
+    let (hx, hy) = a.here()
+    let look = Look { flip: p.kind is .Cart | .Cage | .Tent && n > 127 }
+    if a.playing && high > 30.0 && std.f64.abs(hx - p.x) < wide && hy < p.y && hy > p.y - high { look.alpha = 0.5 }
+    a.shadow(p.x, p.y, std.f64.max(p.size, 5.0))
+    a.brush.put(kind, if p.kind is .Cart { a.beat(210.0, n) } else { n }, p.x, p.y, look)
+    match p.kind {
+        .Tent => a.brush.light(p.x, p.y - 14.0, 88.0, if n % 2 == 0 { 0xff9a6a } else { 0xffc870 }, 0.7 * a.flicker(seed))
+        .Booth => a.brush.light(p.x, p.y - 20.0, 52.0, 0xff8a5a, 0.55)
+        .Cart => a.brush.light(p.x, p.y - 20.0, 70.0, 0xffd060, 0.95 * a.flicker(seed))
+        .Striker => a.brush.light(p.x, p.y - 44.0, 40.0, 0xff5a7a, 0.6)
+        .Pole => {
+            a.brush.light(p.x, p.y - 40.0, 60.0, 0xffe0a0, 0.8)
+            a.string(p.x, p.y - 42.0)
+        }
+        _ => {}
+    }
+}
+/// A string of bulbs from one post to the next on its right. They take turns.
+priv fn App.string(mut a: App, x: f64, y: f64) {
+    let far = game.PLOT * 2.0
+    let turn = (a.now / 260.0).to_i64()
+    for i in 1i64..12 {
+        let k = i.to_f64() / 12.0
+        let bx = std.f64.round(x + far * k)
+        let by = std.f64.round(y + 46.0 * k * (1.0 - k) + std.f64.sin(a.now / 900.0 + x) * 0.8)
+        if !a.brush.sees(bx, by, 30.0) { continue }
+        let tint = BULBS[(i % 5).to_u64()]
+        let lit = (i + turn) % 3 != 0
+        a.brush.bar(bx, by - 2.0, 1.0, 2.0, 0x2a2030, 1.0)
+        a.brush.bar(bx - 1.0, by, 3.0, 3.0, tint, if lit { 1.0 } else { 0.45 })
+        if lit { a.brush.bar(bx, by, 1.0, 1.0, 0xffffff, 0.9) }
+        // A third of them light the ground; that is as many as there is room for.
+        if i % 3 == 1 { a.brush.light(bx, by + 30.0, 44.0, tint, if lit { 0.5 } else { 0.2 }) }
+    }
+}
+
+/// Who wanders over the title while nobody is there.
+pub fn stroller(n: u64) -> art.Art {
+    match n % 6 {
+        0 | 3 => .Clown
+        1 => .Acrobat
+        2 => .Juggler
+        4 => .Mime
+        _ => .FireEater
+    }
+}
+
+// ---- who walks there ----
+
+/// The picture of one of them, and how long each of its walk is shown.
+pub fn fair_picture(k: game.Kind) -> (art.Art, f64) {
+    match k {
+        .Clown => (.Clown, 150.0)
+        .Acrobat => (.Acrobat, 85.0)
+        .Balloon => (.Balloon, 210.0)
+        .Mime => (.Mime, 110.0)
+        .Jack => (.Jack, 110.0)
+        .Horse => (.Horse, 95.0)
+        .Juggler => (.Juggler, 130.0)
+        .Pyramid => (.Pyramid, 190.0)
+        .FireEater => (.FireEater, 150.0)
+        .Stilts => (.Stilts, 210.0)
+        .Strongman => (.Strongman, 200.0)
+        .ClownCar => (.ClownCar, 85.0)
+        .BigWheel => (.BigWheel, 130.0)
+        _ => (.Ringmaster, 170.0)
+    }
+}
+/// Which picture of it is to be seen now, and how high: where it goes and how fast says what the numbers alone do not.
+pub fn App.fair_pose(a: App, i: u64, k: f64, ms: f64) -> (u64, f64) {
+    let f = a.shelf[0].foes[i]
+    let own = f.id.to_u64()
+    let up = f.up
+    let fast = false
+    if a.shelf.len() > 1 {
+        let j = a.foe_at[f.id.to_u64()].to_u64()
+        if j < a.shelf[1].foes.len() && a.shelf[1].foes[j].id == f.id {
+            up += (a.shelf[1].foes[j].up - up) * k
+            fast = std.f64.hypot(a.shelf[1].foes[j].x - f.x, a.shelf[1].foes[j].y - f.y) > 7.0
+        }
+    }
+    if f.kind is .Balloon { up += 9.0 + 2.5 * std.f64.sin(a.now / 420.0 + own.to_f64()) }
+    let n = if f.pose > 0 { 3 + f.pose } else if f.frozen { own % 4 } else { a.beat(if fast { ms * 0.45 } else if f.chilled { ms * 1.7 } else { ms }, own) % 4 }
+    (n, up)
+}
+/// What shines on the three who are too large.
+pub fn App.limelight(mut a: App, k: game.Kind, x: f64, y: f64, left: bool) {
+    match k {
+        .ClownCar => {
+            a.brush.light(x, y - 14.0, 70.0, 0xffd0a0, 0.7)
+            a.brush.light(x + if left { -46.0 } else { 46.0 }, y - 8.0, 52.0, 0xfff0b0, 0.9)
+        }
+        .BigWheel => {
+            a.brush.light(x, y - 38.0, 110.0, 0xffe0a0, 0.8)
+            for i in 0..5 {
+                let w = a.now / 900.0 + std.f64.TAU * i.to_f64() / 5.0
+                a.brush.light(x + std.f64.cos(w) * 34.0, y - 38.0 + std.f64.sin(w) * 34.0, 34.0, BULBS[i], 0.8)
+            }
+        }
+        // He is never without.
+        _ => {
+            a.brush.light(x, y - 6.0, 58.0, 0xffffff, 0.9)
+            a.brush.light(x, y - 24.0, 96.0, 0xffd890, 0.6)
+        }
+    }
+}
+
+/// What is thrown there.
+pub fn App.fair_shot(mut a: App, s: wire.SeenShot, x: f64, y: f64) {
+    let own = s.id.to_u64()
+    match s.form {
+        .Club => {
+            a.shadow(x, y, 4.0)
+            a.brush.put(.Club, a.beat(55.0, own), x, y - 9.0, Look { lit: 0.25 })
+            a.brush.light(x, y - 9.0, 24.0, 0xffb0a0, 0.6)
+        }
+        .Pie => {
+            a.shadow(x, y, 4.0)
+            a.brush.put(.Pie, a.beat(120.0, own), x, y - 9.0, Look { lit: 0.25, flip: std.f64.cos(s.turn) < 0.0 })
+            a.brush.light(x, y - 9.0, 24.0, 0xfff0d0, 0.6)
+        }
+        .Bulb => {
+            a.brush.put(.Bulb, own % 5, x, y - 7.0, Look { lit: 0.0 })
+            if own % 2 == 0 { a.brush.light(x, y - 7.0, 26.0, BULBS[own % 5], 0.8) }
+        }
+        _ => {
+            a.brush.put(.Flare, (s.age * 2.99).to_u64(), x, y - 7.0, Look { lit: 0.0, scale: if s.age > 0.3 { 1.5 } else { 1.0 }, flip: own % 2 == 0, alpha: if s.age > 0.8 { 0.6 } else { 1.0 } })
+            if own % 2 == 0 { a.brush.light(x, y - 7.0, 34.0, 0xff8a3a, 0.8 * (1.0 - s.age * 0.6)) }
+        }
+    }
+}
+
+// ---- before and after ----
+
+/// The carnival opens to whoever was out there when the sun rose over the graveyard, and stays open.
+pub fn App.may_enter(a: App, place: game.Place) -> bool {
+    place is .Graveyard || a.best.open || a.best.dawns > 0 || a.best.shows > 0 || a.record.total[game.Deed.Dawns.place()] > 0 || a.record.total[game.Deed.Acts.place()] > 0
+}
+/// Is somebody out there at the place the title points at, and are they what we look at?
+pub fn App.watching(a: App) -> bool { a.present > 0 && a.place == a.going }
+
+/// Where the next night is to be if nobody says anything else: on from a graveyard that was won, back to it from a carnival that was, and there again after a night that was lost.
+pub fn App.onwards(a: App) -> game.Place {
+    if !a.playing || !a.over { return a.going }
+    if a.phase is .Dawn { return if a.place is .Graveyard { .Carnival } else { .Graveyard } }
+    a.place
+}
+pub fn App.elsewhere(a: App) -> game.Place { if a.onwards() is .Graveyard { .Carnival } else { .Graveyard } }
+/// Another place for the night is pointed at on the title.
+pub fn App.point_at(mut a: App, place: game.Place) needs { Page } {
+    if a.going == place { return }
+    if !a.may_enter(place) {
+        a.say("click", 0.6, 0.0, 0.6)
+        return
+    }
+    a.going = place
+    a.over = false
+    a.say("click", 1.0, 0.0, 1.0)
+    a.say_where()
+    a.look_there()
+}
+pub fn App.look_there(mut a: App) {
+    a.camera_x = a.going.middle() + 40.0
+    a.camera_y = 30.0
+    a.dim = 1.0
+}
+/// The two places on the title, and who is there.
+pub fn App.places(a: App) -> str {
+    if a.again { return "" }
+    let out = ""
+    for (place, name, begins) in [(game.Place.Graveyard, "The Graveyard", "Start here. You begin at level 1"), (.Carnival, "The Red Carnival", "Harder. You begin with ${game.ARMED} levels")] {
+        let c = a.crowds[place.tag()]
+        let there = if c.present == 0 { "" } else if c.hour < 0.0 { "${many(c.present, "hunter", "hunters")} there, between nights" } else { "${many(c.present, "hunter", "hunters")} there, ${clock(c.hour)} in" }
+        let open = a.may_enter(place)
+        let says = if open { if there.len() > 0 { there } else { begins.clone() } } else { "Win a night in the graveyard to get in" }
+        out.push("<button data-do='${place.name()}' class='${if place == a.going { "open" } else if !open { "locked" } else { "" }}' aria-pressed='${place == a.going}'${if open { "" } else { " aria-disabled='true'" }}><b>$name</b><span>$says</span></button>")
+    }
+    out
+}

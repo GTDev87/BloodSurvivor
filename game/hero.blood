@@ -5,6 +5,9 @@ namespace game
 pub const SHARING: f64 = 420.0
 /// So long whoever has new cards before them is safe, unless they choose sooner.
 pub const SHELTER: f64 = 4.0
+/// Nobody comes to the carnival with empty hands: whoever did not fight their way there has so many levels to spend at the gate, and more time for it.
+pub const ARMED: i64 = 40
+priv const GATE: f64 = 12.0
 /// Seconds until the fallen rise by themselves, and that a friend needs to raise them.
 pub const RISING: f64 = 20.0
 pub const RAISING: f64 = 3.0
@@ -17,7 +20,7 @@ pub fn need(level: i64) -> f64 {
 
 pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
     // Beside someone who stands, or where the night began.
-    let x: f64 = 0.0
+    let x: f64 = w.place.middle()
     let y: f64 = 0.0
     let standing = w.standing()
     if standing > 0 {
@@ -53,9 +56,9 @@ pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
         traits: Traits {}
         arms: []
         bonds: Vec.filled(Bond.count(), false)
-        level: 1
+        level: w.first_level()
         blood: 0.0
-        owed: 1
+        owed: w.first_level()
         offer: []
         offer_number: 0
         ward: 0.0
@@ -87,11 +90,14 @@ pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
     h
 }
 
-/// Someone walks in. Gives the slot.
-pub fn World.join(mut w: World, move name: str) -> u64 {
+/// With what a hunter begins here.
+priv fn World.first_level(w: World) -> i64 { if w.place is .Carnival { ARMED } else { 1 } }
+
+/// Someone walks in. Gives the slot. `place`: where the night is to be if nobody else is there yet.
+pub fn World.join(mut w: World, move name: str, place: Place = .Graveyard) -> u64 {
     // The first to come finds a night that has just begun.
     if w.present() == 0 {
-        w.next_night()
+        w.next_night(place)
         w.night -= 1
     }
     let sum: f64 = 0.0
@@ -104,7 +110,7 @@ pub fn World.join(mut w: World, move name: str) -> u64 {
     }
     let h = w.fresh_hero(move name)
     // Whoever is late gets most of what the others have learnt, as levels to choose.
-    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), 1) }
+    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), w.first_level()) }
     h.level = h.owed
     let slot = w.heroes.len()
     for i in 0..w.heroes.len() {
@@ -127,7 +133,7 @@ pub fn World.leave(mut w: World, slot: u64) {
     for k in 0..w.heroes.len() { if w.heroes[k].on == slot + 1 { w.get_down(k) } }
     w.heroes[slot].on = 0
     w.calls.retain { c => c.by != slot }
-    for i in 0..w.shots.len() { if w.shots[i].by == slot && !(w.shots[i].form is .Spit | .Drop) { w.shots[i].gone = true } }
+    for i in 0..w.shots.len() { if w.shots[i].by == slot && !w.shots[i].form.foul() { w.shots[i].gone = true } }
     w.shots.retain { s => !s.gone }
     for i in 0..w.finds.len() { if w.finds[i].to == slot + 1 { w.finds[i].to = 0 } }
 }
@@ -139,7 +145,8 @@ priv const BREATH: f64 = 15.0
 
 /// The page tells of one step walked.
 pub fn World.pace(mut w: World, slot: u64, number: u16, x: f64, y: f64) {
-    w.heroes[slot].idle = 0.0
+    // On a belt the page tells of steps that lead nowhere by themselves.
+    if x != 0.0 || y != 0.0 { w.heroes[slot].idle = 0.0 }
     // More than this only comes from a bad line that has just recovered, or from someone who wants to run.
     let waiting = w.heroes[slot].paces.len()
     if waiting < WAITING { w.heroes[slot].paces.push(Pace { number, x, y }) } else {
@@ -161,6 +168,8 @@ pub fn World.live(mut w: World, i: u64) {
         w.heroes[i].on = 0
         w.heroes[i].fallen += STEP
         w.heroes[i].paces.clear()
+        // The promenade carries whoever lies there, too, or nobody could stand beside them.
+        w.heroes[i].x += belt(w.heroes[i].x, w.heroes[i].y) * STEP
         let friend = false
         for k in 0..w.heroes.len() { if k != i && w.beside(k, i) { friend = true } }
         w.heroes[i].raised = std.f64.clamp(w.heroes[i].raised + if friend { STEP / RAISING } else { -STEP / RAISING }, 0.0, 1.0)
@@ -255,7 +264,7 @@ pub fn World.touch(mut w: World, i: u64) {
     let all: f64 = 0.0
     for k in 0..w.found.len() {
         let f = w.found[k].to_u64()
-        if w.foes[f].frozen > 0.0 || w.foes[f].dances { continue }
+        if w.foes[f].frozen > 0.0 || w.foes[f].dances || w.foes[f].aloft > 0.0 { continue }
         worst = std.f64.max(worst, w.foes[f].harm)
         all += w.foes[f].harm
     }
@@ -395,8 +404,8 @@ pub fn World.choose(mut w: World, i: u64, number: u8, card: u64) {
     let t = w.heroes[i].offer[card]
     w.heroes[i].idle = 0.0
     // Four seconds in all, however many cards follow one another. Only a first weapon begins them anew: until then
-    // the dead did not mind whoever held it.
-    let left = if w.heroes[i].armed() { w.heroes[i].shelter } else { SHELTER }
+    // the dead did not mind whoever held it. At the gate of the carnival there is more to choose, and more time.
+    let left = if w.heroes[i].armed() { w.heroes[i].shelter } else if w.place is .Carnival { GATE } else { SHELTER }
     w.heroes[i].offer.clear()
     w.heroes[i].owed -= 1
     w.learn(i, t)

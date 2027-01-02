@@ -15,7 +15,7 @@ function dial(first) {
   if (first) s.write(first); return line;
 }
 const until = async (what, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await rest(5)) if (await what()) return; throw Error(`waited in vain: ${what}`); };
-const UPGRADE = 'GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n', HELLO = [1, 2, 224, 1, 14, 1];
+const UPGRADE = 'GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n', HELLO = [1, 3, 224, 1, 14, 1];
 const frame = (content, op = 2, last = true) => { const c = Buffer.from(content), mask = randomBytes(4); return Buffer.concat([Buffer.of((last ? 128 : 0) | op, ...(c.length < 126 ? [128 | c.length] : [254, c.length >> 8, c.length & 255])), mask, c.map((b, i) => b ^ mask[i % 4])]); };
 const visit = async () => { const v = dial(UPGRADE); await until(() => v.bytes.includes('\r\n\r\n')); assert.match(v.bytes.toString('latin1'), /^HTTP\/1.1 101 .*s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/s); v.bytes = v.bytes.subarray(v.bytes.indexOf('\r\n\r\n') + 4); v.s.write(frame(HELLO)); return v; };
 /** All frames that have come: [op, content]. */
@@ -59,7 +59,7 @@ const trials = {
     await rest(100); const again = from('203.0.113.7'); assert.equal(await answered(again), 101); again.s.destroy();
   },
   async 'a talk'() {
-    const v = await visit(); v.s.write(Buffer.concat([frame([2, ...Buffer.from('Nobody')]), frame([8, 1, 2, 3, 4]), frame('knock', 9)]));
+    const v = await visit(); v.s.write(Buffer.concat([frame([2, 0, ...Buffer.from('Nobody')]), frame([8, 1, 2, 3, 4]), frame('knock', 9)]));
     await until(() => heard(v).some(([op, c]) => op === 10 && c.equals(Buffer.from('knock')))); await until(() => heard(v).some(([op, c]) => op === 2 && c.equals(Buffer.of(8, 1, 2, 3, 4))));
     for (const b of Buffer.concat([frame([8, 9], 2, false), frame('between', 9), frame([9, 9], 0, false), frame([9], 0)])) { v.s.write(Buffer.of(b)); await rest(1); }
     await until(() => heard(v).some(([op, c]) => op === 2 && c.equals(Buffer.of(8, 9, 9, 9, 9)))); v.s.write(frame(Buffer.of(3, 232), 8)); assert.equal(await farewell(v), 1000);

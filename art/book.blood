@@ -122,6 +122,10 @@ pub fn Book.new() -> Book {
     draw_odd(mut b)
     draw_effects(mut b)
     draw_icons(mut b)
+    draw_fair_folk(mut b)
+    draw_fair_beasts(mut b)
+    draw_fair_bosses(mut b)
+    draw_fair_world(mut b)
     draw_letters(mut b)
     b
 }

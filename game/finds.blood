@@ -45,6 +45,8 @@ pub fn World.move_finds(mut w: World) {
         if w.finds[i].gone { continue }
         w.finds[i].age += STEP
         if w.finds[i].to == 0 {
+            // Blood flows along with the promenade, the rest is too heavy for that.
+            if w.place is .Carnival && w.finds[i].kind is .Gem { w.finds[i].x += belt(w.finds[i].x, w.finds[i].y) * STEP }
             if (i + w.ticks) % 3 != 0 { continue }
             for h in 0..w.heroes.len() {
                 if !w.heroes[h].standing() { continue }

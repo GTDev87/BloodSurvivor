@@ -140,7 +140,7 @@ priv fn App.hud(mut a: App) needs { Page } {
     if a.changed("hud", "night") { Page.html("hud", "<div id='blood'><i></i></div><div id='level'></div><div id='own'></div><div id='clock'></div><div id='count'></div><div id='bosses'></div><div id='roster'></div><div id='orders'></div><button id='bench-open' data-do='bench'>Open the bench</button><button id='halt' data-do='escape' aria-label='Pause'><i></i></button>") }
     a.part("blood", a.own.blood)
     a.words("level", "Level ${a.own.level}")
-    a.words("clock", clock(a.clock))
+    a.words("clock", if a.place is .Carnival { "Act ${roman(std.num.min(game.act_at(a.clock), 11) + 1)}  ${clock(a.hour())}" } else { clock(a.clock) })
     a.words("count", "${game.grouped(a.own.slain.to_i64())} slain")
     if a.changed("own?", a.things()) {
         let out = "<div>"
@@ -283,23 +283,36 @@ priv fn App.down(mut a: App) needs { Page } {
 
 priv fn App.title(mut a: App) needs { Page } {
     let others = if a.visitors > 1 { a.visitors - 1 } else { 0 }
-    let who = if a.present > 0 { "${many(a.present, "hunter is", "hunters are")} out there, ${clock(a.clock)} into the night" } else { "Nobody is out there yet" }
-    let best = if a.best.level > 0 { "<p class='best'>Your best: ${clock(a.best.minutes * 60.0)}, level ${a.best.level}, ${game.grouped(a.best.slain)} slain${if a.best.dawns > 0 { ", ${many(a.best.dawns.to_u64(), "dawn", "dawns")} seen" } else { "" }}</p>" } else { "" }
+    let there = a.crowds[a.going.tag()]
+    let who = if there.present == 0 { if a.going is .Carnival { "Nobody is at the carnival yet" } else { "Nobody is out there yet" } } else {
+        let they = many(there.present, "hunter is", "hunters are")
+        if there.hour < 0.0 { "$they about to ${if a.going is .Carnival { "go to the carnival" } else { "begin a new night" }}" } else if a.going is .Carnival { "$they at the Red Carnival, ${clock(there.hour)} into the show" } else { "$they out there, ${clock(there.hour)} into the night" }
+    }
+    let best = if a.best.level > 0 { "<p class='best'>Your best: ${clock(a.best.minutes * 60.0)}, level ${a.best.level}, ${game.grouped(a.best.slain)} slain${if a.best.dawns > 0 { ", ${many(a.best.dawns.to_u64(), "dawn", "dawns")} seen" } else { "" }}${if a.best.shows > 0 { ", ${many(a.best.shows.to_u64(), "last curtain", "last curtains")}" } else { "" }}</p>" } else { "" }
     if a.changed("screen", "title") {
-        Page.html("screen", "<div class='front'><h1 class='title'>BloodSurvivor</h1><p class='lead'>You walk. Everything else attacks by itself.</p><div class='enter'><input id='name' maxlength='16' placeholder='Your name' autocomplete='off' autocapitalize='words' spellcheck='false' aria-label='Your name' value='${escape(a.name)}'><button class='main' data-do='enter' id='go'></button></div><p id='souls'></p>$best<button class='quiet' data-do='feats' id='feats-go'></button><p class='keys'>W A S D, arrows, a gamepad or your thumb</p></div>")
+        Page.html("screen", "<div class='front'><h1 class='title'>BloodSurvivor</h1><p class='lead'>You walk. Everything else attacks by itself.</p><div id='places'></div><div class='enter'><input id='name' maxlength='16' placeholder='Your name' autocomplete='off' autocapitalize='words' spellcheck='false' aria-label='Your name' value='${escape(a.name)}'><button class='main' data-do='enter' id='go'></button></div><p id='souls'></p>$best<button class='quiet' data-do='feats' id='feats-go'></button><p class='keys'>W A S D, arrows, a gamepad or your thumb</p></div>")
         a.forget("souls")
+        a.forget("places")
         a.forget("go")
         a.forget("feats-go")
     }
     a.words("souls", "$who${if others > 0 { ". ${many(others, "other", "others")} on this page" } else { "" }}.")
-    a.words("go", if a.again { if a.next is .Some(n) { "The next night begins in $n" } else { "Wait for the next night" } } else if a.over { "Join the next night" } else if a.present > 0 { "Join them" } else { "Enter the night" })
+    a.html("places", a.places())
+    a.words("go", if a.again { if a.next is .Some(n) { a.soon(n) } else { "Wait for the next night" } } else if there.present > 0 { if there.hour < 0.0 { if a.going is .Carnival { "Join them at the carnival" } else { "Join the next night" } } else { "Join them" } } else if a.going is .Carnival { "Enter the carnival" } else { "Enter the night" })
     a.words("feats-go", a.book_name())
 }
+/// What begins in so many seconds.
+priv fn App.soon(a: App, n: i64) -> str { if a.then is .Carnival { "The carnival opens in $n" } else { "The next night begins in $n" } }
 pub fn App.forget(mut a: App, key: str) { a.painted.retain { p => p.0 != key } }
 
 priv fn App.end(mut a: App) needs { Page } {
     let won = a.phase is .Dawn
-    let out = "<div class='sheet end ${if won { "dawn" } else { "lost" }}'><h2>${if won { "The sun rises" } else { "The night has won" }}</h2><p>${if won { "The countess is dust. " } else { "" }}You held out ${clock(a.held)}, reached level ${a.own.level} and slew ${game.grouped(a.own.slain.to_i64())}.${if won { "" } else { a.beckon() }}</p>"
+    let fair = a.place is .Carnival
+    let title = if won { if fair { "The last curtain falls" } else { "The sun rises" } } else if fair { "The show goes on without you" } else { "The night has won" }
+    let first = if !won { "" } else if fair { "The ringmaster has taken his bow, and the audience has survived. " } else { "The countess is dust. " }
+    let out = "<div class='sheet end ${if won { "dawn" } else { "lost" }}${if fair { " fair" } else { "" }}'><h2>$title</h2><p>${first}You held out ${clock(a.held)}, reached level ${a.own.level} and slew ${game.grouped(a.own.slain.to_i64())}.${if won { "" } else { a.beckon() }}</p>"
+    // Winning is not the end of it.
+    if won && !fair { out.push("<p class='fork'>Down the road a fair has been pitched overnight. There is music, and everybody who works there is dead.<br><b>You keep everything you have learnt.</b> It is a good deal harder.${if !a.again && a.next is .Some(_) { "<br><b>Whoever does not answer in time stays behind.</b>" } else { "" }}</p>") }
     let most = 1.0f64
     for d in a.deeds { most = std.f64.max(most, d) }
     out.push("<div class='deeds'>")
@@ -314,7 +327,8 @@ priv fn App.end(mut a: App) needs { Page } {
     out.push(a.masterpiece())
     out.push(a.honours())
     let book = "<button class='quiet' data-do='feats'>${a.book_name()}</button>"
-    out.push(if a.again { "<p class='wait'>The next night begins${if a.next is .Some(n) { " in $n" } else { "" }}&hellip;</p><div class='row'>$book</div>" } else { "<div class='row'><button class='main' data-do='enter'>Into the next night</button>$book${if a.next is .Some(n) { "<span class='soon'>begins in $n</span>" } else { "" }}</div>" })
+    let (main, other) = if won && !fair { ("On to the Red Carnival", "Another night among graves") } else if won { ("Begin a new night", "Once more at the carnival") } else if fair { ("Back to the carnival", "Begin again among graves") } else { ("Into the next night", "To the Red Carnival instead") }
+    out.push(if a.again { "<p class='wait'>${if a.next is .Some(n) { a.soon(n) } else { "The next night begins" }}&hellip;</p><div class='row'>$book</div>" } else { "<div class='row'><button class='main' data-do='join'>$main</button>${if a.may_enter(a.elsewhere()) { "<button class='quiet${if a.pick == 1 { " pick" } else { "" }}' data-do='other'>$other</button>" } else { "" }}$book${if a.next is .Some(n) { "<span class='soon'>${a.soon(n)}</span>" } else { "" }}</div>" })
     out.push("</div>")
     a.html("screen", out)
 }
@@ -335,25 +349,29 @@ priv fn App.keep(mut a: App) needs { Page } {
     if a.playing && !a.over { a.ended = false }
     if !a.over || !a.playing || a.ended { return }
     a.ended = true
+    a.pick = 0
     a.write_down()
     let won = a.phase is .Dawn
     a.say(if won { "win" } else { "dead" }, 1.0, 0.0, if won { 1.0 } else { 0.8 })
     let best = a.best
     // What counts is the own time out there: nobody earns a dawn by coming shortly before it.
-    if won && a.held >= 300.0 { best.dawns += 1 }
+    if won && a.held >= 300.0 { if a.place is .Carnival { best.shows += 1 } else { best.dawns += 1 } }
     if a.held / 60.0 > best.minutes || (a.held / 60.0 == best.minutes && a.own.slain.to_i64() > best.slain) {
         best.minutes = a.held / 60.0
         best.level = a.own.level
         best.slain = a.own.slain.to_i64()
     }
     a.best = best
-    Page.save("best", "${best.minutes} ${best.level} ${best.slain} ${best.dawns}")
+    a.keep_best()
 }
+pub fn App.keep_best(a: App) needs { Page } { Page.save("best", a.best.write()) }
+pub fn Best.write(b: Best) -> str { "${b.minutes} ${b.level} ${b.slain} ${b.dawns} ${b.shows} ${if b.open { "1" } else { "0" }}" }
 pub fn read_best(text: str) -> Best {
     let parts: Vec<str> = []
     for p in text.split(" ") { parts.push(p.clone()) }
-    if parts.len() != 4 { return Best {} }
-    Best { minutes: std.num.parse_f64(parts[0]) ?? 0.0, level: std.num.parse_i64(parts[1]) ?? 0, slain: std.num.parse_i64(parts[2]) ?? 0, dawns: std.num.parse_i64(parts[3]) ?? 0 }
+    // Before there was a carnival there were four of them.
+    if parts.len() < 4 || parts.len() > 6 { return Best {} }
+    Best { minutes: std.num.parse_f64(parts[0]) ?? 0.0, level: std.num.parse_i64(parts[1]) ?? 0, slain: std.num.parse_i64(parts[2]) ?? 0, dawns: std.num.parse_i64(parts[3]) ?? 0, shows: if parts.len() > 4 { std.num.parse_i64(parts[4]) ?? 0 } else { 0 }, open: parts.len() > 5 && parts[5] == "1" }
 }
 
 /// New cards, a new night: whatever belonged to the last is put away.
@@ -368,6 +386,7 @@ pub fn App.learn(mut a: App, p: wire.Picture, entered: bool) needs { Page } {
         a.paused = p.own.paused
         if !a.shown { a.pause(true) }
         a.pick = 0
+        a.show_is.act = 0
         // After a broken line the server goes on counting where it was.
         a.number = p.own.walked
         a.x = p.own.x

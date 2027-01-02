@@ -55,6 +55,14 @@ pub enum Deed {
     /// Orders called out, and the most hunters in one tower.
     Orders
     Tower
+    /// The same as for the three of the graveyard.
+    FacedCar
+    FacedWheel
+    FacedMaster
+    /// The furthest act of the carnival, shows seen to their end, and seconds on a rolling promenade.
+    Acts
+    Curtains
+    Ridden
 }
 
 /// Nobody earns a dawn by coming shortly before it, nor a boss.
@@ -82,6 +90,11 @@ pub fn World.count_time(mut w: World, i: u64) {
     // Whoever is left alone, or not there at all, does not hold still.
     if w.heroes[i].walking { w.heroes[i].still = 0.0 } else if !w.heroes[i].paused && !w.heroes[i].sheltered() { w.heroes[i].still += STEP }
     w.count_most(i, .Still, w.heroes[i].still.to_u64())
+    if w.place is .Carnival {
+        // Only those that one has seen oneself.
+        w.count_most(i, .Acts, act_at(w.clock - std.f64.max(w.heroes[i].came - NIGHT, 0.0)) + 1)
+        if w.ticks % 30 == 0 && belt(w.heroes[i].x, w.heroes[i].y) != 0.0 { w.count(i, .Ridden) }
+    }
     w.count_most(i, .Far, (std.f64.hypot(w.heroes[i].x - w.heroes[i].from_x, w.heroes[i].y - w.heroes[i].from_y) / PLOT).to_u64())
 }
 
@@ -102,6 +115,9 @@ pub fn Kind.faced(k: Kind) -> Option<Deed> {
         .Digger => .Some(.FacedDigger)
         .Choir => .Some(.FacedChoir)
         .Countess => .Some(.FacedCountess)
+        .ClownCar => .Some(.FacedCar)
+        .BigWheel => .Some(.FacedWheel)
+        .Ringmaster => .Some(.FacedMaster)
         _ => .None
     }
 }
@@ -124,6 +140,7 @@ pub fn World.count_slain(mut w: World, by: u64, f: Foe) {
             if !w.heroes[h].standing() { w.count(h, .Prone) } else if w.heroes[h].unhurt >= age { w.count(h, .Clean) }
         }
         if f.kind is .Countess && w.heroes[h].out >= DAWN_EARNED { w.count(h, .Dawns) }
+        if f.kind is .Ringmaster && w.heroes[h].out >= DAWN_EARNED { w.count(h, .Curtains) }
     }
 }
 

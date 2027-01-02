@@ -28,15 +28,24 @@ pub struct App {
     playing: bool
     asleep: bool
     phase: game.Phase
+    place: game.Place
     over: bool
     again: bool
+    /// Seconds until the next night, and where it is going to be.
     next: Option<i64>
+    then: game.Place
+    /// Where the title points to.
+    going: game.Place
+    show_is: Fair
     build: game.Build
     offer: Vec<game.Thing>
     offer_number: u8
     names: Vec<wire.Name>
     visitors: u64
     present: u64
+    /// Which of the nights that go on at once the page looks at, and who is out there at each place.
+    hall: u64
+    crowds: Vec<wire.Crowd>
     clock: f64
     night: u64
     deeds: Vec<f64>
@@ -114,7 +123,7 @@ pub struct App {
 }
 
 @derive(Copy)
-pub struct Best { minutes: f64 = 0.0, level: i64 = 0, slain: i64 = 0, dawns: i64 = 0 }
+pub struct Best { minutes: f64 = 0.0, level: i64 = 0, slain: i64 = 0, dawns: i64 = 0, shows: i64 = 0, open: bool = false }
 
 pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, token: u32, midnight: f64) -> App {
     let a = App {
@@ -138,15 +147,21 @@ pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, tok
         playing: false
         asleep: true
         phase: .Night
+        place: .Graveyard
         over: false
         again: false
         next: .None
+        then: .Graveyard
+        going: .Graveyard
+        show_is: Fair {}
         build: game.Build.new()
         offer: []
         offer_number: 0
         names: []
         visitors: 1
         present: 0
+        hall: 0
+        crowds: Vec.filled(game.Place.count(), wire.Crowd {})
         clock: 0.0
         night: 1
         deeds: []
@@ -192,7 +207,8 @@ pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, tok
         sounded: Vec.filled(64, -1000.0)
         since: 0.0
         slain: 0
-        ended: false
+        // Whoever opens the page after the end has been told of it.
+        ended: true
         feats: game.feats()
         record: move record
         got: []
@@ -216,7 +232,10 @@ pub fn App.say_hello(a: App) needs { Page } {
     m.push_u16_le((a.token & 65535).to_u16())
     m.push_u16_le((a.token >> 16).to_u16())
     Page.send(m)
+    if !a.playing && !(a.going is .Graveyard) { a.say_where() }
 }
+/// Which place the title points at: whoever is out there is to be seen.
+pub fn App.say_where(a: App) needs { Page } { Page.send([10, a.going.tag().to_u8()]) }
 
 pub fn App.linked(mut a: App, state: u32) needs { Page } {
     a.link = state
@@ -249,13 +268,32 @@ pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
     if a.tide.hear(p.beat.to_f64(), now, !a.heard) { a.skip(a.shelf.len()) }
     let first = !a.heard
     a.heard = true
+    // Another night than the one we were in or looked at: nothing goes on from there.
+    let moved = !first && p.hall != a.hall
+    a.hall = p.hall
+    a.crowds = p.crowds.clone()
+    if moved {
+        a.shelf.clear()
+        a.before = .None
+        a.missed.clear()
+        a.names.clear()
+        a.shows.clear()
+        a.bits.clear()
+        a.stains.clear()
+    }
+    // Whoever comes back to the title stands before the place they have been to, and whoever waits before the one they are going to.
+    if p.playing { a.going = p.place } else if p.again && p.over { a.going = p.then }
+    let was_over = a.over
     let was_playing = a.playing
     let was_night = a.night
     a.playing = p.playing
     a.asleep = p.asleep
-    a.over = p.over
+    // A night that is over and that nobody looks back at any more is as good as none.
+    a.over = p.over && (p.playing || (p.present > 0 && p.place == a.going))
     a.again = p.again
     a.next = p.next
+    a.place = p.place
+    a.then = p.then
     a.visitors = p.visitors
     a.present = p.present
     a.clock = p.clock
@@ -268,7 +306,12 @@ pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
         a.held = p.held
     }
     if p.playing {
-        let entered = !was_playing || was_night != p.night
+        let entered = !was_playing || moved || was_night != p.night || (was_over && !p.over)
+        // Whoever was there when the sun rose over the graves may go on, and come back whenever they like.
+        if !a.best.open && (p.place is .Carnival || p.phase is .Dawn) {
+            a.best.open = true
+            a.keep_best()
+        }
         if p.news {
             a.learn(p, entered)
             a.offer = p.offer.clone()
@@ -279,9 +322,15 @@ pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
         a.correct(p.own, entered)
         if p.tally.len() > 0 { a.achieve(p.tally, now) }
     }
-    if first && !p.playing {
-        a.camera_x = p.x
-        a.camera_y = p.y
+    // Friends are at the carnival, and nobody is anywhere else: that is where one would rather go.
+    if first && !p.playing && a.may_enter(.Carnival) && a.crowds[0].present == 0 && a.crowds[1].present > 0 && !(a.going is .Carnival) {
+        a.going = .Carnival
+        a.say_where()
+    }
+    if (first || moved) && !p.playing {
+        // Under the title lies the place that is pointed at, and whoever is out there.
+        a.camera_x = if a.watching() { p.x } else { a.going.middle() + 40.0 }
+        a.camera_y = if a.watching() { p.y } else { 30.0 }
     }
     // The first picture on the shelf is shown as it is; things happen from the second on.
     if a.shelf.len() > 0 && a.missed.len() > 0 {
@@ -289,7 +338,7 @@ pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
         a.missed.clear()
     }
     // So whatever happened in a picture that comes first after a stall is told with the next one.
-    if a.shelf.len() == 0 && !first { a.save(p.events) }
+    if a.shelf.len() == 0 && !first && !moved { a.save(p.events) }
     a.shelf.push(move p)
     // A tab that slept has a pile of old pictures: only the newest matter.
     if a.shelf.len() > 12 { a.skip(a.shelf.len() - 4) }
@@ -363,7 +412,9 @@ priv fn App.walk(mut a: App, dt: f64) needs { Page } {
         a.was_y = a.y
         let x = std.f64.round(a.steer_x * 127.0).to_i8()
         let y = std.f64.round(a.steer_y * 127.0).to_i8()
-        if !can || (x == 0 && y == 0) || a.paces.len() > 90 { continue }
+        // Whoever stands on a promenade goes along, and the server wants to hear of every step.
+        let rolls = !a.own.riding && game.belt(a.x, a.y) != 0.0
+        if !can || (x == 0 && y == 0 && !rolls) || a.paces.len() > 90 { continue }
         a.number = if a.number == 65535 { 0 } else { a.number + 1 }
         // Up on somebody's shoulders the steps only turn the head.
         if !a.own.riding {
@@ -443,6 +494,7 @@ pub fn App.frame(mut a: App, now: f64, wide: u32, high: u32) needs { Page } {
     a.walk(dt)
     a.age(dt)
     a.revel(dt)
+    a.fair(dt)
     a.paint(dt)
     a.front(dt)
     a.listen()
@@ -466,7 +518,17 @@ pub fn App.act(mut a: App, what: str) needs { Page } {
     }
     let title = !a.playing || (a.over && !a.again)
     if title {
-        if what is "enter" | "join" { a.walk_in() }
+        // At the end of a night left and right go from one button to the other, on the title from one place to the other.
+        let fork = a.playing && a.over
+        if fork && what == "left" { a.pick = 0 }
+        if fork && what == "right" && a.may_enter(a.elsewhere()) { a.pick = 1 }
+        if what is "enter" | "join" { a.walk_in(if fork && what == "enter" && a.pick == 1 { a.elsewhere() } else { a.onwards() }) }
+        if what == "other" { a.walk_in(a.elsewhere()) }
+        if !fork && !a.again {
+            if what == "left" { a.point_at(.Graveyard) }
+            if what == "right" { a.point_at(.Carnival) }
+            for p in game.Place.values() { if what == p.name() { a.point_at(p) } }
+        }
         return
     }
     if a.offer.len() > 0 && a.own.fallen < 0.0 && !a.over {
@@ -505,9 +567,9 @@ priv fn App.choose(mut a: App, card: u64) needs { Page } {
     a.offer.clear()
     a.say("choose", 1.0, 0.0, 1.0)
 }
-priv fn App.walk_in(mut a: App) needs { Page } {
-    if a.link != 1 || a.again { return }
-    let m: Vec<u8> = [2]
+priv fn App.walk_in(mut a: App, place: game.Place) needs { Page } {
+    if a.link != 1 || a.again || !a.may_enter(place) { return }
+    let m: Vec<u8> = [2, place.tag().to_u8()]
     m.push_str(a.name)
     Page.send(m)
     a.paused = false

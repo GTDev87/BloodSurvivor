@@ -49,7 +49,7 @@ priv fn loudness(name: str) -> f32 {
     }
 }
 
-pub fn effect(name: str) -> audio.Buffer { if (odd_names().any { n => n == name }) { finish(play_odd(name), odd_loudness(name)) } else { finish(play_effect(name), loudness(name)) } }
+pub fn effect(name: str) -> audio.Buffer { if (odd_names().any { n => n == name }) { finish(play_odd(name), odd_loudness(name)) } else if (fair_names().any { n => n == name }) { finish(play_fair(name), fair_loudness(name)) } else { finish(play_effect(name), loudness(name)) } }
 
 priv fn play_effect(name: str) -> audio.Buffer {
     match name {

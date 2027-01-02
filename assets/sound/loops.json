@@ -2,5 +2,7 @@
   "title": {"start":1,"length":60,"files":["title"]},
   "battle": {"start":1,"length":80,"files":["battle-1","battle-2","battle-3"]},
   "boss": {"start":1,"length":48,"files":["boss-theme"]},
-  "ball": {"once":true,"start":0,"length":24,"files":["ball"]}
+  "ball": {"once":true,"start":0,"length":24,"files":["ball"]},
+  "carnival": {"start":1,"length":84,"files":["carnival-1","carnival-2","carnival-3"]},
+  "carnival-boss": {"start":1,"length":52.8,"files":["carnival-boss"]}
 }

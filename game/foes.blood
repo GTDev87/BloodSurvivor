@@ -53,7 +53,10 @@ pub fn World.move_foes(mut w: World) {
     if standing.len() == 0 { return }
     // Filled before the walk as well: the elbows need to know who stands beside whom.
     w.grid.fill(w.foes)
+    let show = w.place is .Carnival
+    // Some bring others while they walk: those begin with the next step.
     for i in 0..w.foes.len() {
+        if w.foes[i].gone { continue }
         if w.ball.since > 0 && w.joins(i) {
             let f = w.foes[i]
             w.glide(mut f)
@@ -111,8 +114,35 @@ pub fn World.move_foes(mut w: World) {
             f.frozen -= STEP
             f.x += f.vx * STEP * 0.3
             f.y += f.vy * STEP * 0.3
+            // What they were about to do has to be shown anew when they have thawed.
+            if (f.plan == 1 && f.kind is .Stilts) || (f.plan is 1 | 2 && f.kind is .Horse | .FireEater) {
+                f.plan = 0
+                f.act = 0.4
+            }
+            if f.winds() {
+                f.plan -= 1
+                f.act = 0.0
+            }
             w.foes[i] = f
             continue
+        }
+        if f.aloft > 0.0 {
+            w.soar(mut f)
+            w.keep_out(mut f)
+            w.foes[i] = f
+            continue
+        }
+        // Whoever has lost the scent has forgotten what they were about to do.
+        if lost && f.plan != 0 && !f.boss && f.kind.home() is .Carnival {
+            f.plan = 0
+            f.act = 0.8
+            // And a jack comes down.
+            if f.kind is .Jack { f.way_y = 0.0 }
+        }
+        // A boss only forgets where it was going to strike, and shows it anew.
+        if lost && f.boss && f.heads() {
+            if f.winds() { f.plan -= 1 }
+            f.act = 0.0
         }
         f.chill = std.f64.max(f.chill - 0.22 * STEP, 0.0)
         f.held = std.f64.max(f.held - STEP, 0.0)
@@ -130,11 +160,16 @@ pub fn World.move_foes(mut w: World) {
         if lost {
             f.dx = std.f64.cos(stray)
             f.dy = std.f64.sin(stray)
+        } else if f.heads() {
+            f.dx = f.way_x
+            f.dy = f.way_y
         } else if std.f64.abs(hx) > 2.0 {
             f.dx = hx / d
             f.dy = hy / d
         }
-        if !f.boss && !(f.kind is .Wraith) {
+        // The promenade carries them as well, unless they have shown where they are going to strike.
+        if show && !f.boss && !(f.kind is .Balloon) && !f.heads() { f.x += belt(f.x, f.y) * STEP }
+        if !f.boss && !(f.kind is .Wraith | .Balloon | .Stilts) {
             let (x, y) = clear_of(f.x, f.y, std.f64.min(f.size, 6.0))
             f.x = x
             f.y = y
@@ -184,6 +219,7 @@ pub fn World.think(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64, 
         .Digger => w.dig(mut f, ux, uy, d)
         .Choir => w.sing(mut f, ux, uy)
         .Countess => w.dance(mut f, ux, uy)
+        _ => w.perform(mut f, ux, uy, d)
     }
 }
 

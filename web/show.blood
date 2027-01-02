@@ -2,7 +2,7 @@
 namespace web
 
 @derive(Copy, Eq)
-pub enum Act { Blast, Spark, Smoke, Shatter, Thunder, Slash, Halo, Arc, Beam, Wave, Number, Word, Wreck, Link, Pull }
+pub enum Act { Blast, Spark, Smoke, Shatter, Thunder, Slash, Halo, Arc, Beam, Wave, Number, Word, Wreck, Link, Pull, Lane, Cone, Lash, Flash }
 
 @derive(Copy)
 pub struct Show {
@@ -45,7 +45,8 @@ pub struct Bit {
 @derive(Copy)
 pub struct Stain { x: f64, y: f64, n: u64, flip: bool, tint: u32, alpha: f64 }
 
-pub fn App.show(mut a: App, s: Show) { if a.shows.len() < 420 { a.shows.push(s) } }
+/// However much is going on: what one has to get out of the way of finds room.
+pub fn App.show(mut a: App, s: Show) { if a.shows.len() < 420 || s.what is .Lane | .Cone { a.shows.push(s) } }
 pub fn App.bit(mut a: App, b: Bit) { if a.bits.len() < 420 { a.bits.push(b) } }
 pub fn App.stain(mut a: App, x: f64, y: f64, tint: u32) {
     // The oldest go when the ground is full.
@@ -81,6 +82,11 @@ pub fn gore(k: game.Kind) -> u32 {
         .Wraith => 0x8f9fd0
         .Knight => 0x9a7a62
         .Choir => 0xb05a6a
+        // Paint, most of it.
+        .Clown | .Pyramid => 0xc8346a
+        .Mime => 0x6a6470
+        .Horse => 0xb87a3a
+        .Jack | .ClownCar | .BigWheel => 0x8a5a34
         _ => 0xa81824
     }
 }
@@ -162,11 +168,12 @@ pub fn App.happen(mut a: App) needs { Page } {
             }
             .Enter => {
                 a.smoke(6, e.x, e.y - 6.0, 8.0, 0x8f86a0)
-                if who != own && a.playing { a.tell(.Small, "<div class=\'note small'>${escape(a.called(who))} walks into the night</div>", 3.5) }
+                if who != own && a.playing { a.tell(.Small, "<div class=\'note small'>${escape(a.called(who))} ${if a.place is .Carnival { "has bought a ticket" } else { "walks into the night" }}</div>", 3.5) }
             }
             .Boss => {
                 let k = game.Kind.values()[std.num.min(who, game.Kind.count() - 1)]
-                a.tell(.Boss, "<div class=\'note doom'><b>${k.title()}</b><span>${omen(k)}</span></div>", 5.0)
+                a.tell(.Boss, if e.b == 1.0 { "<div class=\'note doom'><b>Encore!</b><span>${k.title()} is back for more</span></div>" } else { "<div class=\'note doom'><b>${k.title()}</b><span>${omen(k)}</span></div>" }, 5.0)
+                if k.home() is .Carnival { a.say("applause", 0.7, 0.0, 1.0) }
                 a.say("boss", 1.0, 0.0, 1.0)
                 a.shake = 4.0
             }
@@ -174,7 +181,11 @@ pub fn App.happen(mut a: App) needs { Page } {
                 a.show(Show { what: .Wave, x: e.x, y: e.y - 8.0, a: e.a, life: 0.6, tint: 0xb48cff })
                 a.hear_at("warn", e.x, e.y, 0.35, 1.25)
             }
-            .Burrow => if e.b == 2.0 { a.smoke(3, e.x, e.y - 4.0, 5.0, 0x8f86a0) } else {
+            .Burrow => if e.b == 2.0 { a.smoke(3, e.x, e.y - 4.0, 5.0, 0x8f86a0) } else if e.a <= 12.0 && a.at_fair() {
+                // Somebody small has landed.
+                a.smoke(3, e.x, e.y, 7.0, 0x8a7360)
+                a.hear_at("thud", e.x, e.y, 0.18, 1.5)
+            } else {
                 a.burst(.Rubble, 5, e.x, e.y, 2.0, 90.0, 0xffffff, 1.0)
                 a.smoke(6, e.x, e.y, e.a * 0.6, 0x8a7360)
                 a.show(Show { what: .Wave, x: e.x, y: e.y, a: e.a, life: 0.3, tint: 0x9a7a55 })
@@ -196,6 +207,7 @@ pub fn App.happen(mut a: App) needs { Page } {
             .Given => a.on_given(e, who == own)
             .Order => a.on_order(e)
             .House => a.on_house(e)
+            .Stunt => a.on_stunt(e)
         }
     }
 }
@@ -203,6 +215,9 @@ priv fn omen(k: game.Kind) -> str {
     match k {
         .Digger => "has a hole ready for you"
         .Choir => "will not stop singing"
+        .ClownCar => "There is always room for one more"
+        .BigWheel => "has come off its stand"
+        .Ringmaster => "Ladies and gentlemen: the last number of your lives"
         _ => "Slay her, and the sun will rise"
     }
 }
@@ -229,8 +244,10 @@ priv fn App.on_death(mut a: App, e: game.Event) needs { Page } {
     let k = game.Kind.values()[std.num.min(e.a.to_u64(), game.Kind.count() - 1)]
     let tint = gore(k)
     let size = k.breed().size
-    if !(k is .Wraith) { a.stain(e.x + a.dice.between(-3.0, 3.0), e.y + a.dice.between(-2.0, 2.0), tint) }
-    if k is .Wraith { a.smoke(4, e.x, e.y - 8.0, 6.0, 0xaab4e8) } else if k is .Bloater | .Spitter { a.burst(.Spit, 4, e.x, e.y, 8.0, 70.0, 0xffffff, 1.0) } else { a.burst(.Drop, 5 + (size / 3.0).to_i64(), e.x, e.y, 9.0, 75.0, 0xffffff, 1.0) }
+    let fair = k.home() is .Carnival
+    if fair { a.paper(if e.b == 1.0 { 26 } else { 2 }, e.x, e.y, if e.b == 1.0 { 130.0 } else { 62.0 }) }
+    if !(k is .Wraith | .Balloon) { a.stain(e.x + a.dice.between(-3.0, 3.0), e.y + a.dice.between(-2.0, 2.0), tint) }
+    if k is .Wraith { a.smoke(4, e.x, e.y - 8.0, 6.0, 0xaab4e8) } else if k is .Bloater | .Spitter { a.burst(.Spit, 4, e.x, e.y, 8.0, 70.0, 0xffffff, 1.0) } else if k is .Balloon { a.burst(.Splinter, 3, e.x, e.y, 14.0, 60.0, 0xff5a7a, 1.0) } else { a.burst(.Drop, 5 + (size / 3.0).to_i64(), e.x, e.y, 9.0, 75.0, 0xffffff, 1.0) }
     a.burst(.Splinter, 2, e.x, e.y, 8.0, 80.0, 0xffffff, 1.0)
     if e.b == 1.0 {
         // Somebody of rank.
@@ -332,7 +349,8 @@ pub fn App.slip(a: App) -> (f64, f64) {
 
 /// Time passes for all that is only show.
 pub fn App.age(mut a: App, dt: f64) {
-    for i in 0..a.shows.len() { a.shows[i].age += dt }
+    // While the world stands still nobody strikes, so what shows where they are going to has to wait as well.
+    for i in 0..a.shows.len() { if !(a.asleep && a.shows[i].what is .Lane | .Cone) { a.shows[i].age += dt } }
     a.shows.retain { s => s.age < s.life }
     for i in 0..a.bits.len() {
         a.bits[i].age += dt

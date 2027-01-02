@@ -59,9 +59,10 @@ pub fn App.house_part(mut a: App, n: u64, part: u64) {
     let (hx, hy) = a.here()
     if a.playing && std.f64.abs(hx - x) < 36.0 && hy < foot && hy > foot - 72.0 { alpha *= 0.45 }
     a.shadow(x, foot, 30.0)
-    a.brush.put(.House, a.beat(260.0, n), x, foot, Look { alpha })
+    let fair = a.at_fair()
+    a.brush.put(if fair { .Caravan } else { .House }, a.beat(260.0, n), x, foot, Look { alpha })
     a.brush.light(x, foot - 24.0, 74.0, 0xffb050, 0.45 * a.flicker(n.to_i64() + 5))
-    if a.dice.chance(0.05) { a.show(Show { what: .Smoke, x: x + 17.0, y: foot - 72.0, life: 1.1, tint: 0xb8b0c0 }) }
+    if !fair && a.dice.chance(0.05) { a.show(Show { what: .Smoke, x: x + 17.0, y: foot - 72.0, life: 1.1, tint: 0xb8b0c0 }) }
 }
 
 /// A lamp is lit, somebody has come, it is about to go out, it is out.
@@ -70,7 +71,7 @@ pub fn App.on_house(mut a: App, e: game.Event) needs { Page } {
     if e.a == 0.0 {
         a.smoke(8, e.x, e.y - 20.0, 26.0, 0xffe0a8)
         if !a.playing || far > 700.0 { return }
-        a.tell(.Big, "<div class='note bond'>${a.icon(.Icon, game.Weapon.count() + game.Gift.Kin.tag())}<div><b>A safe house</b><span>Follow the lamp. It lasts ${game.STAY.to_i64()} seconds from the first step inside: time to fuse things and to share them.</span></div></div>", 6.0)
+        a.tell(.Big, "<div class='note bond'>${a.icon(.Icon, game.Weapon.count() + game.Gift.Kin.tag())}<div><b>${if a.place is .Carnival { "The fortune teller is in" } else { "A safe house" }}</b><span>Follow the lamp${if a.place is .Carnival { " to her caravan, which is as good as a safe house" } else { "" }}. It lasts ${game.STAY.to_i64()} seconds from the first step inside: time to fuse things and to share them.</span></div></div>", 6.0)
         a.say("door", 0.9, 0.0, 1.0)
         return
     }

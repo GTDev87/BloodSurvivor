@@ -150,6 +150,70 @@ pub enum Art {
     Seal
     /// A sun that rises over graves.
     Sun
+    // ---- fair_folk.blood: the carnival. As people.blood: walks to the right, anchor between the feet. First 4 pictures of the walk, then the poses that are named.
+    /// A clown that has been dead for a while: round red nose, tufts of coloured hair, ruff, far too large shoes. About 16 by 22. 5: has tripped and lies flat on his face, about 24 by 10.
+    Clown
+    /// An acrobat in a striped leotard, turning cartwheels: 4 pictures of one whole cartwheel, upright, sideways, on the hands, sideways. About 18 by 20.
+    Acrobat
+    /// White face, black and white striped shirt, suspenders, beret, flat gloved hands feeling along a wall that is not there. About 15 by 22. 5: stands like a statue, one finger to the lips.
+    Mime
+    /// Patched harlequin coat with lozenges, three clubs in the air above. About 18 by 32. 5: has thrown them, both arms stretched out forward.
+    Juggler
+    /// Bare chest, big moustache, a burning torch in one hand. About 18 by 23. 5: cheeks blown up, leaning back. 6: blows, leaning forward, a glow at the mouth; the flames themselves are drawn by the game.
+    FireEater
+    // ---- fair_beasts.blood: the same
+    /// A bunch of three balloons with grinning, stitched faces; the middle one has teeth. Floats: no feet, strings hang down and swing. 4 pictures that bob. About 22 by 34.
+    Balloon
+    /// A jack-in-the-box. 0-3: the closed box, painted, squashed and stretched as it gets ready to hop, about 16 by 16. 5: in the air, lid open, the puppet with a cap and bells flung out on its spring, about 18 by 32.
+    Jack
+    /// A carousel horse that has torn itself loose: painted wood, gilded saddle, the golden pole still through its back, glowing eyes. 4 pictures of a gallop, about 34 by 34. 5: rears up.
+    Horse
+    /// A man on stilts: striped trousers as long as two men, tiny tailcoat, top hat. About 20 by 50. 5: leans forward, about to fall, arms turning. 6: lies flat on the ground to the right of his feet, about 52 by 12, anchor at the stilts' ends on the left.
+    Stilts
+    /// Three acrobats standing on each other's shoulders, wobbling. About 18 by 50.
+    Pyramid
+    /// The strong man: leopard skin, bald, enormous arms, handlebar moustache, stitched together. About 30 by 32. 5: holds something heavy over his head with both arms.
+    Strongman
+    // ---- fair_bosses.blood
+    /// A tiny round car, much too small for the seven dead clowns that look out of it, feet and arms in all directions. 4 pictures of driving, about 52 by 42. 5: has stopped and all its doors are open, smoke from the bonnet.
+    ClownCar
+    /// The big wheel, off its stand, with a grinning painted face on its hub and gondolas around it, bulbs along every spoke. 4 pictures of an eighth of a turn, so that they go round without a seam. About 76 by 76, seen from the front, anchor at its foot.
+    BigWheel
+    /// The ringmaster: top hat, red tailcoat with gold, white gloves, whip, a skull's grin under a waxed moustache. 4 pictures of a strut, about 36 by 58. 5: draws the whip back over his shoulder. 6: cracks it, arm forward; the lash itself is drawn by the game. 7: takes a bow with the hat in his hand.
+    Ringmaster
+    // ---- fair_world.blood
+    /// The ground of the carnival, 16 by 16, anchor 0,0, fits itself on all sides in any order, dark and quiet as Ground. 0-3 trampled sawdust, 4 straw, 5 scraps of paper and a ticket, 6-9 mud with tracks, 10-13 boards painted in faded checks.
+    Sawdust
+    /// The rolling promenade: a belt of wooden slats that runs to the right, 16 by 16, 4 pictures that move the slats by 4 pixels each. 4-7 the same with the upper edge (an iron rail), 8-11 with the lower edge.
+    Belt
+    /// A striped tent with a pennant, 2 kinds: red and cream, blue and gold. About 50 by 54.
+    Tent
+    /// A ticket booth with a small roof and a dark window in which two eyes shine. About 28 by 42.
+    Booth
+    /// A popcorn cart with a lit glass box and a wheel, 2 pictures that flicker. About 32 by 36.
+    Cart
+    /// A lamp post painted like a barber's pole with a ball on top, for the strings of bulbs. About 10 by 44.
+    Pole
+    /// The round stand an elephant stood on: striped drum with stars. About 30 by 20.
+    Podium
+    /// The high striker: a tall board with a scale and a bell on top. About 18 by 54.
+    Striker
+    /// An empty cage on wheels, its door bent open from inside. About 40 by 36.
+    Cage
+    /// Lies flat: a burst balloon, a lost shoe, spilt popcorn. 3 kinds.
+    Litter
+    /// Lies flat: playbills and tickets trodden into the ground. 3 kinds.
+    Playbill
+    /// The caravan of a fortune teller, which is the safe house here: about 74 by 66, warm windows, a crystal ball on the sign, 2 pictures that flicker.
+    Caravan
+    /// What is thrown there, anchor in the middle. A juggler's club, 4 pictures of half a turn each, about 12 by 12.
+    Club
+    /// A custard pie in flight, 2 pictures, about 11 by 9.
+    Pie
+    /// A bulb that shines: yellow, red, blue, green, pink. About 7 by 7.
+    Bulb
+    /// A gust of fire, 3 pictures from hot to spent, about 10 by 10.
+    Flare
     // ---- letters.blood
     /// Three by five, white, in the order of `LETTERS`; anchor 0,0.
     Letter

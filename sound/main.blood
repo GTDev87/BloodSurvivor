@@ -27,6 +27,9 @@ priv fn render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         for name in odd_names() {
             if wanted(names, name) { deliver(folder, name, effect(name))? }
         }
+        for name in fair_names() {
+            if wanted(names, name) { deliver(folder, name, effect(name))? }
+        }
         if wanted(names, "title") { deliver(folder, "title", unroll(title()))? }
         if wanted(names, "battle") {
             deliver(folder, "battle-1", unroll(battle(1)))?
@@ -38,6 +41,12 @@ priv fn render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         if wanted(names, "step") { deliver(folder, "step", in_step())? }
         // "boss" is the horn that announces it, so its music has a name of its own.
         if wanted(names, "boss-theme") { deliver(folder, "boss-theme", unroll(boss_theme()))? }
+        if wanted(names, "carnival") {
+            deliver(folder, "carnival-1", unroll(carnival(1)))?
+            deliver(folder, "carnival-2", unroll(carnival(2)))?
+            deliver(folder, "carnival-3", unroll(carnival(3)))?
+        }
+        if wanted(names, "carnival-boss") { deliver(folder, "carnival-boss", unroll(carnival_boss()))? }
         0
     } catch {
         e => {

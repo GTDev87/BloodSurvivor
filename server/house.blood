@@ -54,7 +54,7 @@ pub fn Caller.waiting(c: Caller) -> u64 { c.tx.len() - c.sent + c.body.end - c.b
 
 pub linear struct House {
     shelf: Shelf
-    hall: wire.Hall
+    hall: wire.Grounds
     poller: std.sys.Poller
     door: std.os.Fd
     /// `lines[i]` is the socket of `callers[i]`.
@@ -77,7 +77,7 @@ pub fn serve(port: u16, move shelf: Shelf, seed: u32) needs { Lines, std.sys.Clo
     let bell = std.sys.Signals.open([.Term, .Int])?
     defer std.sys.Signals.close(move bell) ?? ()
     let poller = std.sys.Poll.open()?
-    let h = House { door: listen(port)?, shelf, hall: wire.Hall.new(seed), poller, lines: Vec.new_linear(), callers: [], now: std.sys.Clock.now(), left: std.sys.Clock.now() }
+    let h = House { door: listen(port)?, shelf, hall: wire.Grounds.new(seed), poller, lines: Vec.new_linear(), callers: [], now: std.sys.Clock.now(), left: std.sys.Clock.now() }
     defer h.close()
     std.sys.Net.set_nonblocking(h.door, true)?
     std.sys.Poll.register_fd(mut h.poller, h.door.borrow(), std.sys.Token { raw: DOOR }, std.sys.Interest.of(.Readable))?

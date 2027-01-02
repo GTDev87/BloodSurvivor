@@ -1,11 +1,12 @@
-/// The one world and all who look at it. The server hands in what it hears and carries out what is said.
+/// One night and all who are in it or look at it. Which hall somebody sits in is decided in grounds.blood.
 namespace wire
 
-pub const VERSION: u8 = 2
+pub const VERSION: u8 = 3
 /// Every this many steps of the world a visitor gets a picture of it.
 priv const BEAT: u64 = 2
-/// Seconds from the first who wants another night until it begins.
+/// Seconds from the first who wants another night until it begins. Longer after a graveyard that was won: whoever does not answer then stays behind, and has much to lose.
 pub const NEXT: f64 = 12.0
+pub const ONWARDS: f64 = 45.0
 /// Whoever does nothing for so long is led out.
 priv const IDLE: f64 = 300.0
 /// The place of someone whose line broke is kept for so long.
@@ -25,14 +26,17 @@ pub struct Visitor {
     name: str
     /// Slot of the hero, if this visitor plays.
     hero: Option<u64>
-    /// Wants to be there when the next night begins.
+    /// Wants to be there when the next night begins, and where it should be.
     again: bool
+    wish: game.Place
     /// Whose steps the picture follows for someone who only watches.
     watch: u64
     x: f64
     y: f64
     due: bool
     pong: Option<u32>
+    /// Their page is so old that it cannot be talked to, nor knows what to do about it.
+    stale: bool
     /// A number only this page knows. Whoever comes back with it goes on where they were; 0 is none.
     token: u32
     /// What was last told of the hero's things, to say it again only when it changes.
@@ -50,10 +54,20 @@ priv struct Away {
     gone: f64
     /// Were they pausing already?
     paused: bool
+    /// Had they already said that they want to go on, and where?
+    again: bool
+    wish: game.Place
 }
+/// What a place looks like from the title: how many hunters would be joined there, and for how many seconds their night has lasted; below 0 they are between two nights.
+@derive(Copy)
+pub struct Crowd { present: u64 = 0, hour: f64 = 0.0 }
 
 pub struct Hall {
     world: game.World
+    /// Which hall this is; a page that is seated in another one knows by it that nothing goes on from where it was.
+    number: u8
+    /// What goes on at each place, for the title.
+    crowds: Vec<Crowd>
     visitors: Vec<Visitor>
     away: Vec<Away>
     /// How many are here and how many are in the night; counted once for each picture of the world.
@@ -70,10 +84,10 @@ pub struct Hall {
     next: f64
 }
 
-pub fn Hall.new(seed: u32) -> Hall { Hall { world: game.World.new(seed), visitors: [], away: [], many: 0, present: 0, ripe: 0, news: false, faded: [], beats: 0, next: -1.0 } }
+pub fn Hall.new(seed: u32) -> Hall { Hall { world: game.World.new(seed), number: 0, crowds: Vec.filled(game.Place.count(), Crowd {}), visitors: [], away: [], many: 0, present: 0, ripe: 0, news: false, faded: [], beats: 0, next: -1.0 } }
 
 priv fn nobody() -> Visitor {
-    Visitor { here: true, greeted: false, since: 0, wide: 480.0, high: 270.0, name: "", hero: .None, again: false, watch: 0, x: 0.0, y: 0.0, due: false, pong: .None, token: 0, told: 0 }
+    Visitor { here: true, greeted: false, since: 0, wide: 480.0, high: 270.0, name: "", hero: .None, again: false, wish: .Graveyard, watch: 0, x: 0.0, y: 0.0, due: false, pong: .None, stale: false, token: 0, told: 0 }
 }
 
 /// Someone opened the page: their number.
@@ -91,7 +105,8 @@ pub fn Hall.leave(mut h: Hall, visitor: u32) {
     let v = visitor.to_u64()
     if v >= h.visitors.len() || !h.visitors[v].here { return }
     if h.visitors[v].hero is .Some(slot) {
-        if h.visitors[v].token != 0 && h.world.phase is .Night && h.world.clock - h.world.heroes[slot].came >= WORTH_KEEPING {
+        // After a dawn the place is kept as well: they may want to go on with all they have.
+        if h.visitors[v].token != 0 && !(h.world.phase is .Lost) && h.world.clock - h.world.heroes[slot].came >= WORTH_KEEPING {
             // They count as pausing, so that the others are not kept waiting nor the world awake.
             let paused = h.world.heroes[slot].paused
             h.world.heroes[slot].paused = true
@@ -99,7 +114,7 @@ pub fn Hall.leave(mut h: Hall, visitor: u32) {
                 h.world.leave(h.away[0].slot)
                 h.away.drop_front(1)
             }
-            h.away.push(Away { token: h.visitors[v].token, slot, left: KEPT, gone: 0.0, paused })
+            h.away.push(Away { token: h.visitors[v].token, slot, left: KEPT, gone: 0.0, paused, again: h.visitors[v].again, wish: h.visitors[v].wish })
         } else { h.world.leave(slot) }
     }
     h.visitors[v].hero = .None
@@ -110,6 +125,9 @@ pub fn Hall.leave(mut h: Hall, visitor: u32) {
 pub fn Hall.rest(mut h: Hall, seconds: f64) {
     for i in 0..h.away.len() { h.away[i].gone += seconds }
     h.forget_away(seconds / 20.0)
+    // Whoever was out there then is not out there now. It is counted again with the next picture of the world.
+    h.present = 0
+    for i in 0..h.crowds.len() { h.crowds[i] = Crowd {} }
 }
 priv fn Hall.give_up_places(mut h: Hall) { h.forget_away(KEPT) }
 priv fn Hall.forget_away(mut h: Hall, seconds: f64) {
@@ -124,7 +142,8 @@ priv fn Hall.forget_away(mut h: Hall, seconds: f64) {
 /// Someone is back, on a new line. The old one may not have noticed yet that it is dead.
 priv fn Hall.welcome_back(mut h: Hall, v: u64) {
     let token = h.visitors[v].token
-    if token == 0 { return }
+    // Whoever has a hunter already would leave that one behind, and nobody could ever send it home.
+    if token == 0 || h.visitors[v].hero is .Some(_) { return }
     let slot: Option<u64> = .None
     // One hunter and no more: a page that was doubled has the same number, and its other hunters stay with whom they belong to.
     // Of several places the one left last: a page that is loaded again has only just gone.
@@ -134,6 +153,9 @@ priv fn Hall.welcome_back(mut h: Hall, v: u64) {
         slot = .Some(h.away[i].slot)
         // Whoever was pausing when the line broke comes back pausing.
         h.world.heroes[h.away[i].slot].paused = h.away[i].paused
+        // And whoever had answered has answered.
+        h.visitors[v].wish = h.away[i].wish
+        if !(h.world.phase is .Night) { h.visitors[v].again = h.away[i].again }
         let _ = try h.away.remove(i)
     } else {
         let oldest: Option<u64> = .None
@@ -148,6 +170,7 @@ priv fn Hall.welcome_back(mut h: Hall, v: u64) {
             // What they wished for on the old line holds on the new one.
             h.visitors[v].again = h.visitors[i].again
             h.visitors[i].again = false
+            h.visitors[v].wish = h.visitors[i].wish
             h.visitors[v].name = h.visitors[i].name.clone()
         }
     }
@@ -164,6 +187,44 @@ priv fn Hall.welcome_back(mut h: Hall, v: u64) {
         // With cards before them the dead keep away for as long.
         if h.world.heroes[mine].choosing() { h.world.heroes[mine].shelter = std.f64.max(h.world.heroes[mine].shelter, 3.0) }
     }
+}
+
+/// Is there a hunter or a wish of somebody with this number?
+pub fn Hall.knows(h: Hall, token: u32) -> bool { token != 0 && ((h.away.any { a => a.token == token }) || (h.visitors.any { v => v.here && v.token == token && (v.again || v.hero is .Some(_)) })) }
+/// For how many seconds a place has been kept for somebody with this number.
+pub fn Hall.keeps(h: Hall, token: u32) -> Option<f64> {
+    let gone: Option<f64> = .None
+    if token != 0 { for a in h.away { if a.token == token { gone = .Some(a.gone) } } }
+    gone
+}
+/// This visitor goes to another place and comes back no more: their hunter goes as well.
+pub fn Hall.give_up(mut h: Hall, visitor: u32) {
+    let v = visitor.to_u64()
+    if h.visitors[v].hero is .Some(slot) { h.world.leave(slot) }
+    h.visitors[v].hero = .None
+    h.visitors[v].again = false
+}
+/// Takes a visitor out, to be seated in another hall.
+pub fn Hall.let_go(mut h: Hall, visitor: u32) -> Visitor {
+    h.give_up(visitor)
+    let v = visitor.to_u64()
+    h.visitors[v].here = false
+    Visitor { here: true, name: h.visitors[v].name.clone(), told: 0, watch: 0, due: h.visitors[v].greeted, ..h.visitors[v] }
+}
+pub fn Hall.take(mut h: Hall, move who: Visitor) -> u32 {
+    for i in 0..h.visitors.len() {
+        if h.visitors[i].here { continue }
+        h.visitors[i] = move who
+        return i.to_u32()
+    }
+    h.visitors.push(move who)
+    (h.visitors.len() - 1).to_u32()
+}
+/// They have said before that they want to be out there.
+pub fn Hall.come_in(mut h: Hall, visitor: u32) {
+    let at_once = h.world.phase is .Night || !h.played()
+    h.visitors[visitor.to_u64()].again = !at_once
+    if at_once { h.walk_in(visitor.to_u64()) }
 }
 
 pub fn Hall.visitors(h: Hall) -> u64 { h.visitors.count { v => v.here } }
@@ -189,7 +250,13 @@ pub fn Hall.hear(mut h: Hall, visitor: u32, message: [u8]) -> bool {
     let n = message.len()
     match message[0] {
         1 => {
-            if (n != 6 && n != 10) || message[1] != VERSION { return false }
+            if n != 6 && n != 10 { return false }
+            // The pages of version 2 and before would only dial again for ever.
+            if message[1] > 0 && message[1] < 3 {
+                h.visitors[v].stale = true
+                return true
+            }
+            if message[1] != VERSION { return false }
             let first = !h.visitors[v].greeted
             h.visitors[v].greeted = true
             if first { h.visitors[v].since = h.beats }
@@ -202,9 +269,10 @@ pub fn Hall.hear(mut h: Hall, visitor: u32, message: [u8]) -> bool {
             }
         }
         2 => {
-            if n > 65 { return false }
-            h.visitors[v].name = clean(message[1..n])
-            if h.world.phase is .Night { h.walk_in(v) } else { h.visitors[v].again = true }
+            if n < 2 || n > 66 || message[1].to_u64() >= game.Place.count() { return false }
+            h.visitors[v].wish = game.Place.values()[message[1].to_u64()]
+            h.visitors[v].name = clean(message[2..n])
+            h.come_in(visitor)
         }
         3 => {
             if n != 5 { return false }
@@ -247,9 +315,9 @@ pub fn Hall.hear(mut h: Hall, visitor: u32, message: [u8]) -> bool {
 priv fn Hall.walk_in(mut h: Hall, v: u64) {
     if h.visitors[v].hero is .Some(_) { return }
     // Nobody plays, and whoever did has been gone for a while: a night of their own for whoever comes now.
-    if (h.visitors.all { o => !o.here || o.hero is .None }) && (h.away.all { a => a.gone > KEPT }) { h.give_up_places() }
+    if !h.played() { h.give_up_places() }
     let name = if h.visitors[v].name.len() == 0 { "Hunter" } else { h.visitors[v].name.clone() }
-    h.visitors[v].hero = .Some(h.world.join(move name))
+    h.visitors[v].hero = .Some(h.world.join(move name, h.visitors[v].wish))
     h.visitors[v].told = 0
 }
 
@@ -270,10 +338,14 @@ pub fn Hall.step(mut h: Hall) {
     h.present = h.visitors.count { v => v.here && v.hero is .Some(_) } + h.away.count { a => a.gone < KEPT }
     h.faded.clear()
     for a in h.away { if a.gone >= KEPT { h.faded.push(a.slot) } }
+    for p in game.Place.values() { h.crowds[p.tag()] = if h.suits(p) { h.crowd() } else { Crowd {} } }
     h.ripe = h.world.events.len()
     h.news = h.world.events.any { e => e.what is .Enter }
     for i in 0..h.visitors.len() { if h.visitors[i].here && h.visitors[i].greeted { h.visitors[i].due = true } }
 }
+
+/// How those who play here look from the title.
+pub fn Hall.crowd(h: Hall) -> Crowd { Crowd { present: h.present, hour: if !(h.world.phase is .Night) { -1.0 } else if h.world.place is .Carnival { h.world.clock - game.NIGHT } else { h.world.clock } } }
 
 priv fn Hall.wake_idle(mut h: Hall) {
     if h.beats % 30 != 0 { return }
@@ -285,30 +357,65 @@ priv fn Hall.wake_idle(mut h: Hall) {
     }
 }
 
+/// Is anybody here who is or was out there this night, or has only just lost the line?
+pub fn Hall.played(h: Hall) -> bool { (h.visitors.any { v => v.here && v.hero is .Some(_) }) || (h.away.any { a => a.gone < KEPT }) }
+/// Is one of those who were out there still on the line, and if asked, have they answered?
+priv fn Hall.in_person(h: Hall, answered: bool) -> bool { h.visitors.any { v => v.here && v.hero is .Some(_) && (v.again || !answered) } }
+
+/// Where the next night of this hall is going to be: on to the carnival from a graveyard that was won, and after everything else there again. Whoever wants something else goes to another hall.
+pub fn Hall.next_place(h: Hall) -> game.Place { if h.won_graveyard() { .Carnival } else { h.world.place } }
+priv fn Hall.won_graveyard(h: Hall) -> bool { h.world.place is .Graveyard && h.world.phase is .Dawn && h.played() }
+
+/// Could somebody who wants to go to this place join those who are here?
+pub fn Hall.suits(h: Hall, place: game.Place) -> bool {
+    if !h.played() { return false }
+    if h.world.phase is .Night { return h.world.place == place }
+    // With winners who have all lost the line there is nobody to go with.
+    h.next_place() == place && (!h.won_graveyard() || h.in_person(false))
+}
+
 /// After dawn or defeat: the next night begins when all who played want it, or a moment after the first does.
 priv fn Hall.wait_for_night(mut h: Hall) {
     let want = h.visitors.count { v => v.here && v.again }
-    if want == 0 {
+    // When the last of the winners has gone elsewhere, whoever waited to go along is seated anew (grounds.blood).
+    let left_alone = h.world.place is .Graveyard && h.world.phase is .Dawn && !h.played()
+    if want == 0 || left_alone {
         h.next = -1.0
         return
     }
-    if h.next < 0.0 { h.next = NEXT }
+    let place = h.next_place()
+    let onwards = h.won_graveyard()
+    if h.next < 0.0 { h.next = if onwards { ONWARDS } else { NEXT } }
     h.next -= game.STEP
     let missing = h.visitors.count { v => v.here && !v.again && v.hero is .Some(_) }
+    // Strangers alone do not take away what winners have who have only just lost the line.
+    if onwards && !h.in_person(true) { missing += h.away.count { a => a.gone < KEPT } }
     if h.next > 0.0 && missing > 0 { return }
     h.next = -1.0
-    h.give_up_places()
+    // Whoever has lost the line only just now goes on as well, but nobody who went long ago.
+    for i in 0..h.away.len() { if !onwards || h.away[i].gone >= KEPT { h.away[i].left = 0.0 } }
+    h.forget_away(0.0)
     for i in 0..h.visitors.len() {
         if h.visitors[i].again { continue }
         if h.visitors[i].hero is .Some(slot) { h.world.leave(slot) }
         h.visitors[i].hero = .None
     }
-    h.world.next_night()
+    // Whoever has just seen the sun rise goes on to the carnival as they are; otherwise all begin anew.
+    if onwards {
+        h.world.go_on()
+        // If none of them goes in person, the dead are those that wait for newcomers.
+        if !h.in_person(true) { h.world.fresh = true }
+    } else { h.world.next_night(place) }
     for i in 0..h.visitors.len() {
         if !h.visitors[i].here || !h.visitors[i].again { continue }
         h.visitors[i].again = false
+        h.visitors[i].wish = place
         h.visitors[i].told = 0
-        if h.visitors[i].hero is .Some(slot) { h.world.deal(slot) } else { h.walk_in(i) }
+        if h.visitors[i].hero is .Some(slot) {
+            // Whoever was pausing while the others won has answered now.
+            h.world.heroes[slot].paused = false
+            h.world.deal(slot)
+        } else { h.walk_in(i) }
     }
 }
 
@@ -316,6 +423,13 @@ priv fn Hall.wait_for_night(mut h: Hall) {
 pub fn Hall.speak(mut h: Hall, visitor: u32, mut out: std.bytes.Bytes) {
     let v = visitor.to_u64()
     if v >= h.visitors.len() || !h.visitors[v].here { return }
+    if h.visitors[v].stale {
+        // A picture that makes no sense: the old page stops over it, and offers to open itself again.
+        h.visitors[v].stale = false
+        out.push_byte(1)
+        for _ in 0..39 { out.push_byte(255) }
+        return
+    }
     if h.visitors[v].pong is .Some(time) {
         h.visitors[v].pong = .None
         out.push_byte(8)
@@ -335,6 +449,8 @@ priv fn Hall.look(mut h: Hall, v: u64) {
         // Watching: stays with one hunter as long as they stand.
         let at = h.visitors[v].watch
         if at >= h.world.heroes.len() || !h.world.heroes[at].standing() {
+            // Rather somebody who has fallen than nobody at all.
+            if at >= h.world.heroes.len() || !h.world.heroes[at].here { for i in 0..h.world.heroes.len() { if h.world.heroes[i].here { h.visitors[v].watch = i } } }
             for i in 0..h.world.heroes.len() {
                 if h.world.heroes[i].standing() {
                     h.visitors[v].watch = i

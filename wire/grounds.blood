@@ -1,0 +1,174 @@
+/// All nights that go on at the same time, and who sits in which. Everybody who wants to go to the same place is out there together. Whoever wants to go elsewhere, or may not yet go to the carnival where the others are, finds a night there too.
+/// The server talks to this as if it were one hall.
+namespace wire
+
+/// Every this many steps whoever only looks on is seated where there is something to see.
+priv const ROUND: u64 = 30
+
+@derive(Copy)
+priv struct Seat {
+    here: bool
+    hall: u64
+    /// Their number in that hall.
+    visitor: u32
+    /// The place their title points at.
+    place: game.Place
+}
+
+pub struct Grounds {
+    halls: Vec<Hall>
+    seats: Vec<Seat>
+    dice: game.Dice
+    beats: u64
+}
+
+pub fn Grounds.new(seed: u32) -> Grounds {
+    let g = Grounds { halls: [], seats: [], dice: game.Dice { state: seed }, beats: 0 }
+    let _ = g.build()
+    g
+}
+/// One more hall. They stay, and whoever needs an empty one takes it: there are never more than were needed at once.
+priv fn Grounds.build(mut g: Grounds) -> u64 {
+    let h = Hall.new(g.dice.below(4294967296).to_u32())
+    h.number = (g.halls.len() % 256).to_u8()
+    // All count the same beats, so that nothing jumps for those who change.
+    h.beats = g.beats
+    g.halls.push(move h)
+    g.halls.len() - 1
+}
+
+/// Someone opened the page: their number.
+pub fn Grounds.enter(mut g: Grounds) -> u32 {
+    let hall = g.seat_for(.Graveyard, 0, false)
+    let seat = Seat { here: true, hall, visitor: g.halls[hall].enter(), place: .Graveyard }
+    for i in 0..g.seats.len() {
+        if g.seats[i].here { continue }
+        g.seats[i] = seat
+        return i.to_u32()
+    }
+    g.seats.push(seat)
+    (g.seats.len() - 1).to_u32()
+}
+pub fn Grounds.leave(mut g: Grounds, visitor: u32) {
+    let s = visitor.to_u64()
+    if s >= g.seats.len() || !g.seats[s].here { return }
+    g.halls[g.seats[s].hall].leave(g.seats[s].visitor)
+    g.seats[s].here = false
+}
+pub fn Grounds.visitors(g: Grounds) -> u64 { g.seats.count { s => s.here } }
+/// Nobody was here for so many seconds.
+pub fn Grounds.rest(mut g: Grounds, seconds: f64) { for i in 0..g.halls.len() { g.halls[i].rest(seconds) } }
+
+/// The hall for somebody who wants to go to that place and sits in hall `now`: with those who are there, the more the better, or else an empty one. For somebody who only looks, every hall where nobody plays is empty enough.
+priv fn Grounds.seat_for(mut g: Grounds, place: game.Place, now: u64, join: bool) -> u64 {
+    if join { if g.elsewhere(place, now) is .Some(i) { return i } }
+    if g.halls[now].suits(place) { return now }
+    if g.crowd_at(place) is .Some(i) { return i }
+    if g.halls[now].free(join) { return now }
+    for i in 0..g.halls.len() { if g.halls[i].free(join) { return i } }
+    g.build()
+}
+priv fn Hall.free(h: Hall, join: bool) -> bool { !h.played() && (!join || h.away.len() == 0) }
+/// Whoever begins anew does so with those who are already out there at that place, and not beside them in a night of their own. Winners who go on keep theirs: nobody else there has what they have.
+priv fn Grounds.elsewhere(g: Grounds, place: game.Place, now: u64) -> Option<u64> {
+    if g.halls[now].world.phase is .Night || g.halls[now].next_place() != g.halls[now].world.place { return .None }
+    if g.crowd_at(place) is .Some(i) { if i != now && g.halls[i].world.phase is .Night { return .Some(i) } }
+    .None
+}
+/// Where most of those are who can be joined at that place; rather in a night that goes on than between two.
+priv fn Grounds.crowd_at(g: Grounds, place: game.Place) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for i in 0..g.halls.len() {
+        if !g.halls[i].suits(place) { continue }
+        let worth = 1 + g.halls[i].world.present() + if g.halls[i].world.phase is .Night { 1000000 } else { 0 }
+        if worth <= most { continue }
+        most = worth
+        best = .Some(i)
+    }
+    best
+}
+
+/// One message of a visitor. False: this is nonsense, hang up.
+pub fn Grounds.hear(mut g: Grounds, visitor: u32, message: [u8]) -> bool {
+    let s = visitor.to_u64()
+    if s >= g.seats.len() || !g.seats[s].here || message.len() == 0 { return false }
+    let n = message.len()
+    match message[0] {
+        // Whoever has a place somewhere goes there.
+        1 => if n == 10 && !g.halls[g.seats[s].hall].visitors[g.seats[s].visitor.to_u64()].greeted {
+            let token = u16_at(message, 6).to_u32() | u16_at(message, 8).to_u32() << 16
+            // A place that is kept comes before a hunter whom another page is leading: that one has the same number because it was doubled.
+            let to: Option<u64> = .None
+            let last = std.f64.INFINITY
+            for i in 0..g.halls.len() {
+                let .Some(gone) = g.halls[i].keeps(token) else { continue }
+                if gone >= last { continue }
+                last = gone
+                to = .Some(i)
+            }
+            if to is .None && !g.halls[g.seats[s].hall].knows(token) { for i in 0..g.halls.len() { if g.halls[i].knows(token) { to = .Some(i) } } }
+            if to is .Some(i) { g.move_to(s, i) }
+        }
+        2 => if n >= 2 && n <= 66 && message[1].to_u64() < game.Place.count() {
+            let place = game.Place.values()[message[1].to_u64()]
+            g.seats[s].place = place
+            let here = g.seats[s].hall
+            if !(g.halls[here].world.phase is .Night && g.halls[here].visitors[g.seats[s].visitor.to_u64()].hero is .Some(_)) && (!g.halls[here].suits(place) || g.elsewhere(place, here) is .Some(_)) {
+                // What they have here they leave behind; alone they may find the same hall empty.
+                g.halls[here].give_up(g.seats[s].visitor)
+                let to = g.seat_for(place, here, true)
+                g.move_to(s, to)
+            }
+        }
+        10 => {
+            if n != 2 || message[1].to_u64() >= game.Place.count() { return false }
+            g.seats[s].place = game.Place.values()[message[1].to_u64()]
+            g.show_around(s)
+            return true
+        }
+        _ => {}
+    }
+    g.halls[g.seats[s].hall].hear(g.seats[s].visitor, message)
+}
+/// Whoever only looks on sees those who are where their title points; whoever waits for a night waits with those who are going to have one.
+priv fn Grounds.show_around(mut g: Grounds, s: u64) {
+    let (here, v) = (g.seats[s].hall, g.seats[s].visitor.to_u64())
+    if g.halls[here].visitors[v].hero is .Some(_) {
+        // Their title will point at where they have been.
+        g.seats[s].place = g.halls[here].world.place
+        return
+    }
+    let waits = g.halls[here].visitors[v].again
+    let to = g.seat_for(g.seats[s].place, here, waits)
+    if to == here && (!waits || g.halls[here].suits(g.seats[s].place)) { return }
+    g.move_to(s, to)
+    if waits { g.halls[to].come_in(g.seats[s].visitor) }
+}
+
+priv fn Grounds.move_to(mut g: Grounds, s: u64, to: u64) {
+    let from = g.seats[s].hall
+    if from == to { return }
+    let who = g.halls[from].let_go(g.seats[s].visitor)
+    g.seats[s].visitor = g.halls[to].take(move who)
+    g.seats[s].hall = to
+}
+
+/// One thirtieth of a second, everywhere.
+pub fn Grounds.step(mut g: Grounds) {
+    g.beats += 1
+    for i in 0..g.halls.len() { g.halls[i].step() }
+    if g.beats % ROUND == 0 { for s in 0..g.seats.len() { if g.seats[s].here { g.show_around(s) } } }
+    if g.beats % BEAT != 0 { return }
+    let many = g.visitors()
+    for p in game.Place.values() {
+        let c = if g.crowd_at(p) is .Some(i) { g.halls[i].crowd() } else { Crowd {} }
+        for i in 0..g.halls.len() { if !g.halls[i].suits(p) { g.halls[i].crowds[p.tag()] = c } }
+    }
+    for i in 0..g.halls.len() { g.halls[i].many = many }
+}
+/// Appends one message for this visitor, or nothing.
+pub fn Grounds.speak(mut g: Grounds, visitor: u32, mut out: std.bytes.Bytes) {
+    let s = visitor.to_u64()
+    if s < g.seats.len() && g.seats[s].here { g.halls[g.seats[s].hall].speak(g.seats[s].visitor, mut out) }
+}

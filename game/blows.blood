@@ -203,6 +203,7 @@ pub fn World.die(mut w: World, i: u64, by: u64, k: Weapon, gen: u8) {
         for h in 0..w.heroes.len() { if w.heroes[h].standing() && std.f64.hypot(w.heroes[h].x - f.x, w.heroes[h].y - f.y) < 34.0 { w.hurt(h, f.harm) } }
         w.around(by, k, f.x, f.y, 34.0, f.most * 0.4, 0.0, std.num.min(gen, 250) + 1, 90.0)
     }
+    w.last_act(f, by, k, gen)
     if gen < 5 && w.dice.chance(t.blast) {
         w.explode(by, .Graves, f.x, f.y, 25.0 * t.blast_size, 8.0 * t.might + std.f64.min(f.most, 900.0) * 0.16, gen)
         if w.heroes[by].bound(.Corpsefire) && gen < 3 {
@@ -234,7 +235,7 @@ pub fn World.die(mut w: World, i: u64, by: u64, k: Weapon, gen: u8) {
     }
     if !f.boss { return }
     for h in 0..w.heroes.len() { if w.heroes[h].here { w.heroes[h].trophies += 1 } }
-    if f.kind is .Countess {
+    if f.kind is .Countess | .Ringmaster {
         w.phase = .Dawn
         w.since = 0.0
     }

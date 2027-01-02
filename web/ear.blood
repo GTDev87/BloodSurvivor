@@ -1,8 +1,8 @@
 /// What is heard, and how loud.
 namespace web
 
-priv const SOUNDS: [str; 47] = ["fang", "stake", "reap", "flask", "rime", "storm", "skull", "raven", "ray", "bell", "miasma", "grave", "blast", "shatter", "hit", "die", "hurt", "gem", "heal", "magnet", "moon", "chest", "level", "choose", "bond", "awaken", "feat", "boss", "warn", "dead", "step", "pop"
-    "honk", "piano", "fall", "thud", "coffin", "drill", "bats", "teeth", "organ", "blunder", "door", "fuse", "order", "clock", "click"]
+priv const SOUNDS: [str; 57] = ["fang", "stake", "reap", "flask", "rime", "storm", "skull", "raven", "ray", "bell", "miasma", "grave", "blast", "shatter", "hit", "die", "hurt", "gem", "heal", "magnet", "moon", "chest", "level", "choose", "bond", "awaken", "feat", "boss", "warn", "dead", "step", "pop"
+    "honk", "piano", "fall", "thud", "coffin", "drill", "bats", "teeth", "organ", "blunder", "door", "fuse", "order", "clock", "click", "act", "whip", "boing", "hoof", "motor", "wheel", "breath", "burst", "topple", "applause"]
 
 /// A hundred of the same at once are one, a little louder. Milliseconds between two of a kind.
 priv fn rest(name: str) -> f64 {
@@ -22,6 +22,10 @@ priv fn rest(name: str) -> f64 {
         "thud" => 90.0
         "fall" => 300.0
         "bats" => 140.0
+        "hoof" => 260.0
+        "boing" => 200.0
+        "burst" => 45.0
+        "breath" => 160.0
         _ => 55.0
     }
 }
@@ -49,7 +53,7 @@ pub fn App.hear_at(mut a: App, name: str, x: f64, y: f64, volume: f64, pitch: f6
 
 /// Which music, and how much of it.
 pub fn App.listen(mut a: App) needs { Page } {
-    let track = if a.quiet || !a.shown { "" } else if !a.playing || a.over { "title" } else if a.bosses_seen.len() > 0 { "boss" } else { "battle" }
+    let track = if a.quiet || !a.shown { "" } else if !a.playing || a.over { "title" } else if a.place is .Carnival { if a.bosses_seen.len() > 0 { "carnival-boss" } else { "carnival" } } else if a.bosses_seen.len() > 0 { "boss" } else { "battle" }
     // The band of the ball plays along with what is seen: it is told where it should be, once a second.
     if track == "battle" {
         if a.ball() is .Some(b) {
@@ -62,7 +66,7 @@ pub fn App.listen(mut a: App) needs { Page } {
         }
     }
     let crowd = if a.shelf.len() > 0 { a.shelf[0].foes.len().to_f64() } else { 0.0 }
-    let heat = if a.asleep || a.paused { 0.0 } else { std.f64.clamp(a.clock / 780.0 * 0.7 + crowd / 160.0 * 0.5, 0.0, 1.0) }
+    let heat = if a.asleep || a.paused { 0.0 } else { std.f64.clamp(if a.place is .Carnival { 0.3 + a.hour() / 600.0 * 0.4 } else { a.clock / 780.0 * 0.7 } + crowd / 160.0 * 0.5, 0.0, 1.0) }
     a.heat += (heat - a.heat) * 0.01
     let level = std.f64.round(a.heat * 40.0) / 40.0
     if a.changed("music", "$track $level") { Page.music(track, level.to_f32()) }

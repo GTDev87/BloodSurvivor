@@ -21,11 +21,11 @@ pub fn App.remember(mut a: App) {
         a.record.total[time] = std.num.max(a.record.total[time], (b.minutes * 60.0).to_u64())
     }
     if b.dawns > 0 { a.record.total[dawns] = std.num.max(a.record.total[dawns], b.dawns.to_u64()) }
-    // A boss that came while they were out there they have met.
-    for k in [game.Kind.Digger, .Choir, .Countess] {
+    // A boss that came while they were out there they have met. Whoever has been to the carnival has records that are newer than this, and a night that did not begin among graves.
+    if a.record.total[game.Kind.Clown.place()] == 0 { for k in [game.Kind.Digger, .Choir, .Countess] {
         let .Some(d) = k.faced() else { continue }
         if a.record.most[time] > k.hour().to_u64() { a.record.most[d.place()] = std.num.max(a.record.most[d.place()], 1) }
-    }
+    } }
     let _ = a.record.weigh(a.feats, game.Build.new(), game.Around {})
     a.reckon()
 }
@@ -104,12 +104,13 @@ pub fn App.proclaim(mut a: App, dt: f64, free: bool, listed: bool) needs { Page 
 
 /// Who would have been next, for whoever did not get there.
 pub fn App.beckon(a: App) -> str {
-    for k in [game.Kind.Digger, .Choir, .Countess] {
+    for k in game.BOSSES {
+        if k.home() != a.place { continue }
         let .Some(d) = k.faced() else { continue }
         let gone = a.record.seen[d.place()]
         if gone >= 100 || (gone == 0 && a.clock > k.hour()) { continue }
         // A name is only told to those who have met it.
-        let name = if a.record.met(k) { k.title() } else if k is .Digger { "Whoever digs down there" } else if k is .Choir { "What sings down there" } else { "She who waits behind the moon" }
+        let name = if a.record.met(k) { k.title() } else if k is .Digger { "Whoever digs down there" } else if k is .Choir { "What sings down there" } else if k is .Countess { "She who waits behind the moon" } else if k is .ClownCar { "Whoever honks behind the tents" } else if k is .BigWheel { "What creaks above the tents" } else { "The one with the whip" }
         let left = k.hour() - a.clock
         return if gone > 0 { "<br><span class='next'>$name had ${if gone >= 50 { "only " } else { "" }}<b>${100 - gone}%</b> life left.</span>" } else { "<br><span class='next'>$name was ${if left <= 90.0 { "only " } else { "" }}<b>${clock(left)}</b> away.</span>" }
     }
@@ -170,7 +171,7 @@ priv fn App.entry(a: App, i: u64) -> str {
     let dark = a.feats[i].dark(a.record)
     let out = "<div class='feat${if a.got[i] { " got" } else { "" }}${if dark { " dark" } else { "" }}${if (a.tonight.any { n => n == i }) { " new" } else { "" }}'>${if dark { a.outline(goal.boss() ?? .Digger) } else { a.emblem(goal) }}<div><b>${a.feats[i].title}</b><span>${a.feats[i].says(a.record)}</span>"
     if a.feats[i].road(a.record) is .Some((so_far, hour)) {
-        out.push(way(so_far, hour, "${clock(so_far.to_f64())} of ${clock(hour.to_f64())}"))
+        out.push(way(so_far, hour, if (goal.boss() ?? .Digger).home() is .Carnival { "act $so_far of $hour" } else { "${clock(so_far.to_f64())} of ${clock(hour.to_f64())}" }))
     } else if !a.got[i] && !dark && goal.grows() {
         let (have, need) = goal.way(a.record, a.build, game.Around {})
         out.push(way(have, need, goal.measure(have, need)))
@@ -243,6 +244,12 @@ priv fn App.emblem_of(a: App, d: game.Deed) -> str {
         .Given => a.icon_of(.Gift(.Kin))
         .Orders => a.icon(.Order, game.Order.Rally.tag())
         .Tower => a.icon(.Order, game.Order.Climb.tag())
+        .FacedCar => a.face(.ClownCar)
+        .FacedWheel => a.face(.BigWheel)
+        .FacedMaster => a.face(.Ringmaster)
+        .Acts => a.cut(.Tent, 0, 14, 0)
+        .Curtains => a.cut(.Tent, 1, 14, 0)
+        .Ridden => a.icon_of(.Gift(.Stride))
     }
 }
 /// The heads of the dead.
@@ -261,11 +268,25 @@ priv fn App.face(a: App, k: game.Kind) -> str {
         .Digger => a.cut(.Digger, 0, 40, 6)
         .Choir => a.cut(.Choir, 0, 18, 20)
         .Countess => a.cut(.Countess, 0, 22, 0)
+        .Clown => a.cut(.Clown, 0, 2, 0)
+        .Acrobat => a.cut(.Acrobat, 0, 0, 0)
+        .Balloon => a.cut(.Balloon, 0, 4, 3)
+        .Mime => a.cut(.Mime, 0, 1, 0)
+        .Jack => a.cut(.Jack, 4, 13, 0)
+        .Horse => a.cut(.Horse, 0, 23, 4)
+        .Juggler => a.cut(.Juggler, 0, 0, 8)
+        .Pyramid => a.cut(.Pyramid, 0, 19, 2)
+        .FireEater => a.cut(.FireEater, 0, 1, 1)
+        .Stilts => a.cut(.Stilts, 0, 5, 2)
+        .Strongman => a.cut(.Strongman, 0, 18, 12)
+        .ClownCar => a.cut(.ClownCar, 0, 14, 4)
+        .BigWheel => a.cut(.BigWheel, 0, 26, 20)
+        .Ringmaster => a.cut(.Ringmaster, 0, 26, 8)
     }
 }
 /// A boss from head to foot, made as small as an icon: its outline is all there is to see of it before it has come.
 priv fn App.outline(a: App, k: game.Kind) -> str {
-    let f = a.brush.book.frame(match k { .Digger => .Digger, .Choir => .Choir, _ => .Countess }, 0)
+    let f = a.brush.book.frame(match k { .Digger => .Digger, .Choir => .Choir, .ClownCar => .ClownCar, .BigWheel => .BigWheel, .Ringmaster => .Ringmaster, _ => .Countess }, 0)
     "<i class='icon whole' style='--x:${f.x};--y:${f.y};--w:${f.w};--h:${f.h};--most:${std.num.max(f.w, f.h)}'></i>"
 }
 /// At most 24 by 24 pixels of a picture, from `x`, `y` in it on.

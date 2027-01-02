@@ -1,0 +1,290 @@
+namespace wire
+
+/// Opens the page, with a number of its own if it is not 0.
+priv fn open_page(mut g: Grounds, token: u8 = 0) -> u32 {
+    let v = g.enter()
+    assert g.hear(v, [1, VERSION, 224, 1, 14, 1, token, 0, 0, 0])
+    v
+}
+priv fn go_to(mut g: Grounds, place: u8, token: u8 = 0) -> u32 {
+    let v = open_page(mut g, token)
+    assert g.hear(v, [2, place, 97]) && g.hear(v, [5])
+    v
+}
+/// Lets time pass and gives the last picture this visitor gets.
+priv fn see(mut g: Grounds, v: u32, steps: u64) -> Picture {
+    let p = Picture.new()
+    for _ in 0..steps {
+        g.step()
+        let out = std.bytes.Bytes.new()
+        g.speak(v, mut out)
+        if out.len() > 0 && out.view_of()[0] == 1 { read(out.view_of(), mut p) }
+    }
+    p
+}
+priv fn Grounds.hall_of(g: Grounds, v: u32) -> u64 { g.seats[v.to_u64()].hall }
+/// Who is in this hall wins their graveyard, or loses whatever they are in.
+priv fn sunrise(mut g: Grounds, hall: u64) {
+    g.halls[hall].world.clock = 920.0
+    g.halls[hall].world.bosses = 3
+    g.halls[hall].world.spawn(.Countess, g.halls[hall].world.heroes[0].x + 60.0, g.halls[hall].world.heroes[0].y, false)
+    g.halls[hall].world.die(g.halls[hall].world.foes.len() - 1, 0, .Fang, 0)
+}
+priv fn defeat(mut g: Grounds, hall: u64) {
+    for i in 0..g.halls[hall].world.heroes.len() {
+        g.halls[hall].world.heroes[i].ward = 0.0
+        g.halls[hall].world.hurt(i, 9000.0)
+    }
+}
+
+test "both places go on at once, and everybody is with those who are where they wanted to go" {
+    let g = Grounds.new(1)
+    let a = go_to(mut g, 1)
+    let b = go_to(mut g, 0)
+    let c = go_to(mut g, 1)
+    let d = go_to(mut g, 0)
+    for (v, place) in [(a, game.Place.Carnival), (b, .Graveyard), (c, .Carnival), (d, .Graveyard)] {
+        let p = see(mut g, v, 4)
+        assert p.playing && p.place == place && p.present == 2 && p.visitors == 4 && p.heroes.len() == 2
+        assert p.own.level == if place is .Carnival { game.ARMED } else { 1 }
+    }
+    assert g.hall_of(a) == g.hall_of(c) && g.hall_of(b) == g.hall_of(d) && g.hall_of(a) != g.hall_of(b)
+}
+test "the title shows who is at each place, and the hunters of the one it points at" {
+    let g = Grounds.new(2)
+    let v = open_page(mut g)
+    assert see(mut g, v, 4).crowds.all { c => c.present == 0 }
+    let a = go_to(mut g, 1)
+    let _ = go_to(mut g, 1)
+    let b = go_to(mut g, 0)
+    let p = see(mut g, v, 90)
+    assert !p.playing && p.place is .Graveyard && p.heroes.len() == 1 && p.crowds[0].present == 1 && p.crowds[1].present == 2 && p.crowds[1].hour > 1.0 && p.crowds[1].hour < 5.0
+    assert g.hear(v, [10, 1])
+    let q = see(mut g, v, 2)
+    assert !q.playing && q.place is .Carnival && q.heroes.len() == 2 && q.hall != p.hall && q.crowds[0].present == 1
+    // Those who play are told the same, and do not go anywhere because somebody looks on.
+    assert see(mut g, a, 2).crowds[0].present == 1 && see(mut g, b, 2).crowds[1].present == 2
+    g.leave(b)
+    assert see(mut g, v, 4).crowds[0].present == 0
+}
+test "after a dawn everybody goes where they want" {
+    let g = Grounds.new(3)
+    let (a, b) = (go_to(mut g, 0), go_to(mut g, 0))
+    let first = g.hall_of(a)
+    g.halls[first].world.heroes[0].level = 44
+    sunrise(mut g, first)
+    assert see(mut g, a, 2).phase is .Dawn
+    // Nobody has to wait for whoever would rather stay among graves.
+    assert g.hear(b, [2, 0, 98])
+    let q = see(mut g, b, 2)
+    assert q.playing && !q.over && q.place is .Graveyard && q.clock < 1.0 && q.own.level == 1 && q.present == 1
+    let p = see(mut g, a, 30)
+    assert p.over && p.playing && p.own.level == 44
+    assert g.hear(a, [2, 1, 97])
+    let r = see(mut g, a, 4)
+    assert r.phase is .Night && r.place is .Carnival && r.own.level == 44 && r.present == 1 && !g.halls[first].world.fresh
+    assert see(mut g, b, 2).present == 1
+}
+test "after a defeat it is tried again together, or elsewhere" {
+    for from in [0u8, 1] {
+        for (one, two) in [(0u8, 0u8), (0, 1), (1, 0), (1, 1)] {
+            let g = Grounds.new(4)
+            let (a, b) = (go_to(mut g, from), go_to(mut g, from))
+            defeat(mut g, g.hall_of(a))
+            assert see(mut g, a, 4).phase is .Lost
+            assert g.hear(a, [2, one, 97]) && g.hear(b, [2, two, 98])
+            let _ = see(mut g, a, 4)
+            for (v, wish) in [(a, one), (b, two)] {
+                let p = see(mut g, v, 2)
+                must(p.playing && !p.over && p.phase is .Night && p.place.tag().to_u8() == wish && p.present == if one == two { 2u64 } else { 1 }, "$from $one $two: ${p.present}")
+                // Nobody comes to the carnival with empty hands, and nobody brings anything along from a night that was lost.
+                assert p.own.level == if wish == 1 { game.ARMED } else { 1 }
+            }
+        }
+    }
+}
+test "whoever lost the line after winning still has everything when a friend goes elsewhere" {
+    let g = Grounds.new(5)
+    let (a, b) = (go_to(mut g, 0, 7), go_to(mut g, 0, 8))
+    let _ = see(mut g, a, 200)
+    g.halls[g.hall_of(a)].world.heroes[0].level = 61
+    sunrise(mut g, g.hall_of(a))
+    g.leave(a)
+    assert g.hear(b, [2, 0, 98]) && see(mut g, b, 60).clock < 3.0
+    let back = open_page(mut g, 7)
+    let p = see(mut g, back, 2)
+    assert p.playing && p.over && p.own.level == 61
+    assert g.hear(back, [2, 1, 97])
+    let q = see(mut g, back, 4)
+    assert q.place is .Carnival && q.own.level == 61 && q.playing
+}
+test "newcomers do not meet the dead that wait for winners who have gone" {
+    let g = Grounds.new(6)
+    let a = go_to(mut g, 0, 7)
+    let _ = see(mut g, a, 200)
+    sunrise(mut g, g.hall_of(a))
+    let old = g.hall_of(a)
+    // One comes while the winner is still there, and waits with them; the other when they have just gone.
+    let c = open_page(mut g)
+    assert g.hear(c, [2, 1, 99]) && see(mut g, c, 10).again && g.hall_of(c) == old
+    g.leave(a)
+    let b = go_to(mut g, 1)
+    for v in [b, c] {
+        let p = see(mut g, v, 60)
+        assert p.playing && p.place is .Carnival && p.present == 2 && g.hall_of(v) != old && g.halls[g.hall_of(v)].world.fresh
+    }
+    // And the winner comes back to what they have won.
+    let p = see(mut g, open_page(mut g, 7), 2)
+    assert p.playing && p.over && p.place is .Graveyard
+}
+test "whoever comes back finds their hunter, wherever that is" {
+    let g = Grounds.new(7)
+    let a = go_to(mut g, 1, 7)
+    let b = go_to(mut g, 0, 8)
+    let _ = see(mut g, a, 200)
+    for (v, token, place) in [(a, 7u8, game.Place.Carnival), (b, 8, .Graveyard)] {
+        g.leave(v)
+        let back = open_page(mut g, token)
+        let p = see(mut g, back, 2)
+        assert p.playing && p.place == place && p.present == 1 && p.clock - (if place is .Carnival { game.NIGHT } else { 0.0 }) > 5.0
+    }
+}
+test "whoever waits for the carnival gets there, also when the winners change their minds" {
+    let g = Grounds.new(9)
+    let (a, b) = (go_to(mut g, 0), go_to(mut g, 0))
+    let old = g.hall_of(a)
+    sunrise(mut g, old)
+    let friend = open_page(mut g)
+    assert g.hear(friend, [2, 1, 99]) && see(mut g, friend, 20).again
+    assert g.hear(a, [2, 0, 97]) && see(mut g, friend, 20).again
+    assert g.hear(b, [2, 0, 98])
+    let p = see(mut g, friend, 60)
+    must(p.playing && p.place is .Carnival && p.own.level == game.ARMED, "${p.place.name()} ${p.own.level}")
+    assert see(mut g, a, 2).present == 2 && g.hall_of(a) == g.hall_of(b)
+}
+test "whoever begins anew does so with those who are already there, and winners keep what they have" {
+    for place in [0u8, 1] {
+        // Two nights at the same place: somebody begins one while nobody is there and a place is kept, and then that one comes back.
+        let g = Grounds.new(10)
+        let gone = go_to(mut g, place, 7)
+        let _ = see(mut g, gone, 200)
+        g.leave(gone)
+        g.rest(100.0)
+        let b = go_to(mut g, place)
+        let a = open_page(mut g, 7)
+        assert see(mut g, a, 2).playing && see(mut g, b, 2).present == 1 && g.hall_of(a) != g.hall_of(b)
+        defeat(mut g, g.hall_of(a))
+        let _ = see(mut g, a, 4)
+        assert g.hear(a, [2, place, 97]) && see(mut g, a, 4).present == 2 && g.hall_of(a) == g.hall_of(b)
+    }
+    let g = Grounds.new(11)
+    let (a, b) = (go_to(mut g, 1), go_to(mut g, 0))
+    g.halls[g.hall_of(b)].world.heroes[0].level = 61
+    sunrise(mut g, g.hall_of(b))
+    let _ = see(mut g, b, 2)
+    assert g.hear(b, [2, 1, 98])
+    let p = see(mut g, b, 4)
+    assert p.place is .Carnival && p.own.level == 61 && p.present == 1
+    defeat(mut g, g.hall_of(a))
+    let _ = see(mut g, a, 4)
+    assert g.hear(a, [2, 1, 97])
+    let q = see(mut g, a, 4)
+    assert q.playing && q.present == 2 && q.clock > game.NIGHT && g.hall_of(a) == g.hall_of(b)
+}
+test "a doubled page does not take the hunter of the other at another place" {
+    let g = Grounds.new(12)
+    let (one, two) = (go_to(mut g, 0, 7), go_to(mut g, 1, 9))
+    g.halls[g.hall_of(two)].visitors[g.seats[two.to_u64()].visitor.to_u64()].token = 7
+    let _ = see(mut g, one, 200)
+    g.leave(one)
+    let back = open_page(mut g, 7)
+    assert see(mut g, back, 2).place is .Graveyard && see(mut g, back, 2).playing && see(mut g, two, 2).playing
+}
+test "after a time in which nobody was there nobody is there" {
+    for odd in 0u64..2 {
+        let g = Grounds.new(13)
+        let a = go_to(mut g, 1, 7)
+        let _ = see(mut g, a, 200 + odd)
+        g.leave(a)
+        for _ in 0..3 { g.step() }
+        g.rest(4000.0)
+        let v = open_page(mut g)
+        for _ in 0..4 {
+            let p = see(mut g, v, 1)
+            assert p.present == 0 && p.crowds.all { c => c.present == 0 }
+        }
+    }
+}
+test "the title shows the place it points at, also when all who are there have fallen" {
+    let g = Grounds.new(14)
+    let (a, _) = (go_to(mut g, 1), go_to(mut g, 1))
+    let v = open_page(mut g)
+    g.leave(a)
+    defeat(mut g, g.hall_of(a))
+    let _ = see(mut g, v, 4)
+    assert g.hear(v, [10, 1])
+    let p = see(mut g, v, 40)
+    assert p.present == 1 && p.over && p.place is .Carnival && game.place_of(p.x) is .Carnival
+}
+test "nobody leaves a hunter behind whom nobody leads" {
+    let g = Grounds.new(15)
+    let a = go_to(mut g, 0, 7)
+    let _ = see(mut g, a, 200)
+    g.leave(a)
+    // No page does this: first in, and only then hello.
+    let v = g.enter()
+    assert g.hear(v, [2, 0, 98]) && g.hear(v, [1, VERSION, 224, 1, 14, 1, 7, 0, 0, 0])
+    g.leave(v)
+    for _ in 0..1500 { g.step() }
+    assert g.halls.all { h => h.world.present() == 0 }
+}
+test "nonsense is refused by all halls together" {
+    let g = Grounds.new(8)
+    let v = open_page(mut g)
+    let empty: Vec<u8> = []
+    assert !g.hear(v, empty) && !g.hear(v, [10]) && !g.hear(v, [10, 2]) && !g.hear(v, [10, 1, 1]) && !g.hear(v, [2, 2, 97]) && !g.hear(v, [2]) && !g.hear(v, [11]) && !g.hear(99, [5])
+    assert !g.hear(g.enter(), [1, 9, 224, 1, 14, 1, 1, 0, 0, 0])
+    g.leave(v)
+    g.leave(v)
+    assert !g.hear(v, [5]) && g.visitors() == 1
+}
+/// However people come, go, win, lose and change their minds: nobody is in two places, no hunter is without somebody, and there are not more halls than are needed.
+test "a fair where everybody does as they like stays in order" {
+    for seed in 1u32..5 {
+        let g = Grounds.new(seed)
+        let d = game.Dice { state: seed * 77 }
+        let there: Vec<u32> = []
+        for n in 0..2500 {
+            let what = d.below(40)
+            if what < 3 && there.len() < 9 { there.push(open_page(mut g, d.below(7).to_u8())) }
+            if there.len() > 0 {
+                let i = d.below(there.len())
+                let v = there[i]
+                if what == 4 {
+                    g.leave(v)
+                    let _ = try there.remove(i)
+                } else if what < 9 { assert g.hear(v, [2, d.below(2).to_u8(), 97]) } else if what < 11 { assert g.hear(v, [10, d.below(2).to_u8()]) } else if what == 11 { assert g.hear(v, [5]) } else if what == 12 { assert g.hear(v, [6, d.below(2).to_u8()]) } else if what == 13 && g.halls[g.hall_of(v)].world.place is .Graveyard && g.halls[g.hall_of(v)].world.phase is .Night && g.halls[g.hall_of(v)].world.heroes.len() > 0 { sunrise(mut g, g.hall_of(v)) } else if what == 14 { defeat(mut g, g.hall_of(v)) }
+            }
+            if n % 400 == 399 { g.rest(d.between(0.0, 400.0)) }
+            for _ in 0..if what == 20 { 200u64 } else { 2 } { g.step() }
+            // In order?
+            assert g.visitors() == there.len() && there.len() == g.seats.count { s => s.here }
+            let seated: u64 = 0
+            for h in g.halls {
+                seated += h.visitors()
+                let owners: Vec<u64> = []
+                for v in h.visitors { if v.here { if v.hero is .Some(slot) { owners.push(slot) } } }
+                for a in h.away { owners.push(a.slot) }
+                for k in 0..h.world.heroes.len() { must(owners.count { o => o == k } == if h.world.heroes[k].here { 1u64 } else { 0 }, "$seed $n: hunter $k") }
+                assert owners.all { o => o < h.world.heroes.len() }
+            }
+            assert seated == there.len()
+            for v in there {
+                let s = g.seats[v.to_u64()]
+                assert s.here && g.halls[s.hall].visitors[s.visitor.to_u64()].here
+            }
+            must(g.halls.len() <= 12, "$seed $n: ${g.halls.len()} halls")
+            if there.len() > 0 { let _ = see(mut g, there[0], 2) }
+        }
+    }
+}

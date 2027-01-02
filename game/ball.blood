@@ -108,7 +108,8 @@ pub fn World.invited(w: World, i: u64) -> bool { w.at_ball(w.heroes[i].x, w.hero
 /// One step of it, or a look whether it is time.
 pub fn World.hold_ball(mut w: World) {
     if w.ball.since == 0 {
-        if w.ball.held < NIGHTLY && w.clock >= w.ball.next && w.ticks % BEAT == 0 { w.open_ball() }
+        // Only the dead of the graveyard dance; at the carnival they have enough to do.
+        if w.place is .Graveyard && w.ball.held < NIGHTLY && w.clock >= w.ball.next && w.ticks % BEAT == 0 { w.open_ball() }
         return
     }
     w.ball.since += 1
@@ -138,7 +139,7 @@ pub fn World.hold_ball(mut w: World) {
 
 priv fn World.open_ball(mut w: World) {
     // Not while one of the three is about, nor shortly before, nor while a house stands open.
-    if w.houses.len() > 0 || (w.foes.any { f => f.boss }) || (w.bosses < 3 && w.clock + 28.0 > w.next_boss().hour()) { return }
+    if w.houses.len() > 0 || (w.foes.any { f => f.boss }) || (w.clock + 28.0 > w.boss_hour()) { return }
     let able: Vec<u64> = []
     for i in 0..w.heroes.len() { if w.heroes[i].standing() && w.heroes[i].armed() && !w.heroes[i].paused { able.push(i) } }
     if able.len() == 0 { return }
@@ -162,7 +163,7 @@ priv fn World.open_ball(mut w: World) {
     }
     w.ball = Ball { since: 1, number: w.dice.below(30), x, y, lead, held: w.ball.held + 1, next: w.dice.between(430.0, 500.0) }
     for i in 0..w.foes.len() { if !w.foes[i].boss && w.at_ball(w.foes[i].x, w.foes[i].y) { w.invite(i) } }
-    for i in 0..w.shots.len() { if w.shots[i].form is .Spit | .Drop && w.at_ball(w.shots[i].x, w.shots[i].y) { w.shots[i].gone = true } }
+    for i in 0..w.shots.len() { if w.shots[i].form.foul() && w.at_ball(w.shots[i].x, w.shots[i].y) { w.shots[i].gone = true } }
     for i in 0..w.heroes.len() {
         w.heroes[i].kept = 0
         w.heroes[i].right = 0

@@ -49,6 +49,9 @@ pub struct SeenFoe {
     struck: bool
     hasted: bool
     buried: bool
+    /// Only of those at the carnival: which picture after those of the walk, 0 is none, and how many pixels above the ground.
+    pose: u64
+    up: f64
     life: f64
 }
 /// `age` is 0..1 of its life; of a raven 1 while it dives on the staked, else 0.
@@ -69,12 +72,17 @@ pub struct Name { slot: u64, level: i64, slain: u32, fallen: bool, x: f64, y: f6
 pub struct Picture {
     beat: u32
     phase: game.Phase
-    /// Seconds until the next night, if someone has asked for it.
+    place: game.Place
+    /// Seconds until the next night, if someone has asked for it, and where it is going to be.
     next: Option<i64>
+    then: game.Place
     clock: f64
     night: u64
     visitors: u64
     present: u64
+    /// Which of the nights that go on at once this is, and how each place looks from the title.
+    hall: u64
+    crowds: Vec<Crowd>
     /// The middle of the view, whole pixels.
     x: f64
     y: f64
@@ -106,7 +114,7 @@ pub struct Picture {
 }
 
 pub fn Picture.new() -> Picture {
-    Picture { beat: 0, phase: .Night, next: .None, clock: 0.0, night: 1, visitors: 1, present: 0, x: 0.0, y: 0.0, playing: false, asleep: true, over: false, again: false, own: Own {}, news: false, build: game.Build.new(), offer_number: 0, offer: [], heroes: [], foes: [], shots: [], finds: [], events: [], names: [], deeds: [], bosses: 0, held: 0.0, tally: [], ball: .None, houses: [], calls: [] }
+    Picture { beat: 0, phase: .Night, place: .Graveyard, next: .None, then: .Graveyard, clock: 0.0, night: 1, visitors: 1, present: 0, hall: 0, crowds: Vec.filled(game.Place.count(), Crowd {}), x: 0.0, y: 0.0, playing: false, asleep: true, over: false, again: false, own: Own {}, news: false, build: game.Build.new(), offer_number: 0, offer: [], heroes: [], foes: [], shots: [], finds: [], events: [], names: [], deeds: [], bosses: 0, held: 0.0, tally: [], ball: .None, houses: [], calls: [] }
 }
 
 priv fn r8(b: [u8], mut at: u64) -> u8 {
@@ -142,6 +150,8 @@ pub fn read(b: [u8], mut p: Picture) {
     p.asleep = has(flags, 3)
     p.over = has(flags, 4)
     p.again = has(flags, 5)
+    p.place = if has(more, 2) { .Carnival } else { .Graveyard }
+    p.then = if has(more, 3) { .Carnival } else { .Graveyard }
     p.beat = r32(b, mut at)
     p.phase = match r8(b, mut at) {
         0 => .Night
@@ -154,6 +164,12 @@ pub fn read(b: [u8], mut p: Picture) {
     p.night = r16(b, mut at).to_u64()
     p.visitors = r16(b, mut at).to_u64()
     p.present = r16(b, mut at).to_u64()
+    p.hall = r8(b, mut at).to_u64()
+    for i in 0..p.crowds.len() {
+        let present = r16(b, mut at).to_u64()
+        let hour = r16(b, mut at)
+        p.crowds[i] = Crowd { present, hour: if hour == 65535 { -1.0 } else { hour.to_f64() } }
+    }
     p.x = r32(b, mut at).to_i32().to_f64()
     p.y = r32(b, mut at).to_i32().to_f64()
     if p.playing {
@@ -178,8 +194,9 @@ pub fn read(b: [u8], mut p: Picture) {
         let x = p.x + r_place(b, mut at)
         let y = p.y + r_place(b, mut at)
         let f = r8(b, mut at)
-        let kind = game.Kind.values()[(what.to_u32() & 31).to_u64()]
-        p.foes.push(SeenFoe { id, kind, x, y, left: has(what, 5), elite: has(what, 6), boss: kind.breed().boss, burning: has(f, 0), envenomed: has(f, 1), chilled: has(f, 2), frozen: has(f, 3), marked: has(f, 4), struck: has(f, 5), hasted: has(f, 6), buried: has(f, 7), life: if has(what, 7) { r_part(b, mut at) } else { 1.0 } })
+        let kind = game.Kind.values()[std.num.min((what.to_u32() & 31).to_u64(), game.Kind.count() - 1)]
+        let does = if kind.home() is .Carnival { r8(b, mut at).to_u32() } else { 0u32 }
+        p.foes.push(SeenFoe { id, kind, x, y, left: has(what, 5), elite: has(what, 6), boss: kind.breed().boss, burning: has(f, 0), envenomed: has(f, 1), chilled: has(f, 2), frozen: has(f, 3), marked: has(f, 4), struck: has(f, 5), hasted: has(f, 6), buried: has(f, 7), pose: (does & 15).to_u64(), up: (does >> 4).to_f64() * LIFT, life: if has(what, 7) { r_part(b, mut at) } else { 1.0 } })
     }
     p.shots.clear()
     for _ in 0..r16(b, mut at) {
