@@ -1,7 +1,7 @@
 /// One night and all who are in it or look at it. Which hall somebody sits in is decided in grounds.blood.
 namespace wire
 
-pub const VERSION: u8 = 4
+pub const VERSION: u8 = 5
 /// Every this many steps of the world a visitor gets a picture of it.
 priv const BEAT: u64 = 2
 /// Seconds from the first who wants another night until it begins.

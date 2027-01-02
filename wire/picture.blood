@@ -113,6 +113,7 @@ priv fn tell_self(w: game.World, slot: u64, mut out: std.bytes.Bytes) {
     out.push_byte((flag(h.paused, 0) | flag(h.quick > 0.0, 1) | flag(h.house > 0, 2) | flag(h.on > 0, 3) | flag(w.company(slot), 4)).to_u8())
     out.push_byte(std.f64.ceil(std.f64.min(h.hoarse, 12.0) * 20.0).to_u8())
     out.push_byte(h.welds.to_u8())
+    out.push_byte(std.num.clamp(h.given, 0, 255).to_u8())
 }
 
 /// Things are told as one number: weapons first, then gifts.

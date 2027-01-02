@@ -1,0 +1,88 @@
+namespace game
+
+priv fn n_of(t: Thing) -> u64 { t.number() }
+priv fn made(chain: [Thing]) -> Build {
+    let b = Build.new()
+    for t in chain { b.raise(t) }
+    for i in 1..chain.len() { assert b.fuse(chain[0], chain[i]) }
+    b
+}
+
+test "what is fused is found, each with the weapon that sets it off" {
+    let r = Record.new()
+    assert r.found() == 0 && !r.note(Build.new()) && combos() == 25 + 3 + 1128
+    let (goose, might, piano) = (n_of(.Weapon(.Goose)), n_of(.Gift(.Might)), n_of(.Weapon(.Piano)))
+    let b = made([.Weapon(.Goose), .Gift(.Might), .Weapon(.Piano), .Weapon(.Bats)])
+    assert r.note(b) && !r.note(b)
+    // The goose sets off the blood and the piano, the piano the bats.
+    assert r.tried(goose, might) && r.tried(goose, piano) && r.tried(piano, n_of(.Weapon(.Bats))) && r.pairs() == 3
+    assert !r.tried(piano, goose) && !r.tried(might, piano) && !r.tried(goose, n_of(.Weapon(.Bats)))
+    assert r.mates(piano) == 2 && r.mates(goose) == 2 && r.mates(might) == 1 && r.longest.len() == 4
+    // The other way round it is another thing, but the same pair.
+    assert r.note(made([.Weapon(.Piano), .Weapon(.Goose)]))
+    assert r.tried(piano, goose) && r.pairs() == 3 && r.longest.len() == 4
+    // Gifts alone follow each other.
+    assert r.note(made([.Gift(.Luck), .Gift(.Nine), .Gift(.Clock)])) && r.pairs() == 5 && r.tried(n_of(.Gift(.Luck)), n_of(.Gift(.Nine))) && r.tried(n_of(.Gift(.Nine)), n_of(.Gift(.Clock)))
+}
+
+test "bonds and reactions are found by what the record knows already" {
+    let r = Record.new()
+    let b = Build.new()
+    for _ in 0..BOND_LEVEL {
+        b.raise(.Weapon(.Storm))
+        b.raise(.Weapon(.Skulls))
+    }
+    let _ = r.weigh(feats(), b, Around {})
+    assert r.knows(.TeslaCrown) && r.bonds() == 1 && !r.knows(.Prism) && r.reactions() == 0
+    r.total[Deed.Steam.place()] = 12
+    r.total[Deed.Shatters.place()] = 1
+    assert r.reactions() == 2 && r.reacted(.Steam) == 12 && r.reacted(.Burst) == 0 && r.found() == 3
+}
+
+test "everything there is can be found, and it is read back as it was" {
+    let r = Record.new()
+    for a in 0..THINGS {
+        for b in 0..THINGS {
+            if a == b || (a >= Weapon.count() && b < Weapon.count()) { continue }
+            let _ = r.note(made([thing_of(a), thing_of(b)]))
+        }
+    }
+    assert r.pairs() == PAIRS
+    for n in 0..THINGS { assert r.mates(n) == THINGS - 1 }
+    let long: Vec<Thing> = []
+    for n in 0..THINGS { long.push(thing_of(n)) }
+    assert r.note(made(long)) && r.longest.len() == THINGS
+    let s = Record.read(r.write())
+    assert s.fused == r.fused && s.longest == r.longest && s.won.len() == 0 && s.write() == r.write()
+}
+
+test "chains are kept beside the rest, and nonsense among them does no harm" {
+    let r = Record.read("slain=7/7/7 rings goose>piano>bats goose>might ")
+    assert r.won == ["rings"] && r.total[Deed.Slain.place()] == 7 && r.pairs() == 3 && r.longest.len() == 3
+    assert r.write() == Record.read(r.write()).write()
+    for word in ["goose>", ">", ">goose", "goose>goose", "might>goose", "goose>nobody", "goose>piano>goose", "might>luck>bell", "a>b>c"] {
+        let odd = Record.read("$word rings")
+        must(odd.pairs() == 0 && odd.longest.len() == 0 && odd.won == ["rings"], word)
+    }
+    // Two pages of one browser lose nothing of each other.
+    let o = Record.read("bell>fang bell>fang>rime>storm")
+    r.join(o)
+    assert r.pairs() == 6 && r.longest.len() == 4
+    o.join(Record.read("goose>piano"))
+    assert o.pairs() == 4 && o.longest.len() == 4
+}
+
+test "every reaction has its name, says what it takes, and happens with what stands beside it" {
+    for x in Reaction.values() {
+        assert x.title().len() > 3 && x.of().len() > 5 && x.does().ends_with(".")
+        let (one, other) = x.halves()
+        let w = arena([(one, 8), (other, 8)], 30, 900.0)
+        for _ in 0..12 {
+            let _ = calm(mut w, 2.0)
+            if w.foes.len() < 20 { ring(mut w, 20, 900.0) }
+        }
+        let r = Record.new()
+        let _ = r.hear(w.heroes[0].account())
+        must(r.reacted(x) > 0, x.name())
+    }
+}

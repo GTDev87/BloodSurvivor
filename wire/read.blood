@@ -29,6 +29,8 @@ pub struct Own {
     /// Seconds until the next order, and how many times something can still be fused here.
     hoarse: f64 = 0.0
     welds: u64 = 0
+    /// Levels that were given for coming late: so many stay with them.
+    given: i64 = 0
 }
 @derive(Copy)
 pub struct SeenHero { slot: u64, x: f64, y: f64, turn: f64, walking: bool, ward: bool, fallen: bool, paused: bool, choosing: bool, dancing: bool, running: bool, bold: bool, floor: u64, life: f64, raised: f64 }
@@ -337,6 +339,7 @@ priv fn read_own(b: [u8], mut at: u64) -> Own {
     o.company = has(f, 4)
     o.hoarse = r8(b, mut at).to_f64() / 20.0
     o.welds = r8(b, mut at).to_u64()
+    o.given = r8(b, mut at).to_i64()
     o
 }
 

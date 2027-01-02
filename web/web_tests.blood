@@ -244,3 +244,73 @@ test "all of the dead begin and end their steps together" {
     // First there is only one.
     assert alone.len() > 0 && alone[0] > game.TAP && alone[0] < game.TAP + game.BEAT
 }
+
+priv fn holding(things: Vec<(game.Thing, i64)>) -> App {
+    let a = App.new("", Best {}, game.Record.new(), true, 1, 0.0)
+    a.playing = true
+    for (t, n) in things { for _ in 0..n { a.build.raise(t) } }
+    a
+}
+test "the dex shows first what is awake tonight, then what is nearest" {
+    let a = holding([(.Weapon(.Ray), 2), (.Weapon(.Ravens), 5), (.Weapon(.Storm), 3), (.Gift(.Splinter), 2)])
+    let order = a.bonds_in_order()
+    assert order.len() == game.Bond.count() && order[0] == .Thunderbirds && order[1] == .Prism
+    a.leafed = .Bonds
+    let page = a.dex_page()
+    let (awake, near, far) = (std.text.find(page, "Old Norse God") ?? 9999999, std.text.find(page, ">Prism") ?? 9999999, std.text.find(page, "Undertow") ?? 0)
+    assert awake < near && near < far && page.contains("Crimson Ray 2/3") && page.contains("<u>awake</u>") && page.contains("0 of 1156")
+}
+test "the dex shows what has been fused, what it is called, and what is still to try" {
+    let a = holding([(.Weapon(.Goose), 2), (.Weapon(.Piano), 2), (.Weapon(.Bell), 1)])
+    assert a.build.fuse(.Weapon(.Goose), .Weapon(.Piano)) && a.record.note(a.build)
+    a.leafed = .Fusions
+    a.looked = game.Weapon.Piano.tag()
+    let page = a.dex_page()
+    assert page.contains("Piano-Dropping Goose") && page.contains("Where the goose hits, a piano falls.") && page.contains("fused to 1 of 47") && page.contains("Not tried yet: 46")
+    a.looked = game.Weapon.Bell.tag()
+    assert !a.dex_page().contains("Piano-Dropping Goose") && a.dex_page().contains("where that one hits, <b>a bell tolls</b>")
+    a.leafed = .Reactions
+    assert a.dex_page().contains("Fire and frost")
+    assert a.dex_name() == "Combo-Dex 1/1156"
+}
+/// The bench of a house where somebody else is as well, with these of one's own on the table.
+priv fn at_the_bench(mut a: App, own: Vec<Vec<(game.Thing, i64)>>) -> str {
+    let p = wire.Picture.new()
+    let lots: Vec<wire.SeenLot> = []
+    for k in 0..own.len() { lots.push(wire.SeenLot { id: k.to_u16(), by: a.own.slot, things: own[k].clone() }) }
+    p.houses.push(wire.SeenHouse { id: 1, x: 0.0, y: 0.0, left: 20.0, age: 5.0, mine: true, lots: move lots })
+    a.shelf.clear()
+    a.shelf.push(move p)
+    a.bench_page(0, [], a.build.heads(), true)
+}
+test "the bench offers only what can be done, and says what becomes of things on the table" {
+    let six: Vec<(game.Thing, i64)> = []
+    for k in [game.Weapon.Fang, .Stake, .Goose, .Piano, .Bell, .Ray, .Ravens] { six.push((.Weapon(k), 1)) }
+    let a = holding(six)
+    assert a.build.fuse(.Weapon(.Fang), .Weapon(.Stake))
+    a.chosen = [game.Weapon.Fang.tag()]
+    // All six places are taken: what is in one stays in one.
+    let page = at_the_bench(mut a, [])
+    assert !page.contains("data-do='apart'") && page.contains("There is no place free to take it apart.") && page.contains("data-do='lay'")
+    let _ = a.build.take_out(.Weapon(.Ray))
+    assert at_the_bench(mut a, [[(.Weapon(.Ray), 1)]]).contains("data-do='apart'")
+    // One place and two that want to go there.
+    assert at_the_bench(mut a, [[(.Weapon(.Ray), 1)]]).contains("yours, take it back")
+    page = at_the_bench(mut a, [[(.Weapon(.Ray), 1)], [(.Weapon(.Reaper), 2)]])
+    assert page.contains("yours, take it back") && page.contains("yours, but not all of this finds a place again")
+    a.build.raise(.Weapon(.Skulls))
+    page = at_the_bench(mut a, [[(.Weapon(.Ray), 1)]])
+    assert !page.contains("take it back") && page.contains("yours, but its place is taken")
+    // No room on the table.
+    let many: Vec<Vec<(game.Thing, i64)>> = []
+    for _ in 0..game.TABLE { many.push([(.Gift(.Luck), 1)]) }
+    page = at_the_bench(mut a, many)
+    assert page.contains("The table is full.") && !page.contains("data-do='lay'")
+    // Most of what one has learnt stays, whether one was given it or not, and one is told why there is no button.
+    for (level, given) in [(1i64, 7i64), (10, 0)] {
+        a.own.level = level
+        a.own.given = given
+        page = at_the_bench(mut a, [])
+        assert page.contains("At least 7 levels stay with you") && !page.contains("data-do='lay'")
+    }
+}

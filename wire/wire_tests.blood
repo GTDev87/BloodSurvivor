@@ -537,6 +537,8 @@ test "a safe house, its table, and what is done there" {
     h.world.heroes[other].x += 5000.0
     assert watch(mut h, v, 2).houses.len() == 0
     h.world.houses.push(game.House { id: 70007, x: 200.0, y: 100.0, lots: [] })
+    // A lamp that is lit is an opening, and each one cools the bench.
+    h.world.doors = 1
     h.world.heroes[slot].x = 200.0
     h.world.heroes[slot].y = 120.0
     let p = watch(mut h, v, 4)
@@ -737,7 +739,7 @@ test "a page from before the carnival is told once that it is too old, and not h
     assert told == 1
     let w = h.enter()
     // Those after it load themselves again when they are hung up on.
-    for other in [0u8, 3, VERSION + 1] { assert !h.hear(w, [1, other, 224, 1, 14, 1]) }
+    for other in [0u8, 3, 4, VERSION + 1] { assert !h.hear(w, [1, other, 224, 1, 14, 1]) }
 }
 test "whoever holds a telephone upright hears of those who come from the side" {
     let h = Hall.new(20)

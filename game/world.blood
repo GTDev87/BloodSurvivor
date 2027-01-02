@@ -58,7 +58,7 @@ pub enum Sign {
     Weld
     /// a: slot of the hero, b: links of the chain that was made
     Fused
-    /// Taken from the table; a: slot of whoever has it now, b: number of the thing
+    /// Taken from the table; a: slot of whoever has it now, b: number of the thing, and `THINGS` more if it came home, found no place and is strength now
     Given
     /// a: slot of the hero, b: order
     Order
@@ -154,11 +154,12 @@ pub struct Hero {
     right: u64 = 0
     row: u64 = 0
     hit: u64 = 0
-    /// One more than the number of the safe house this hunter is in, and the last one they were in (house.blood).
+    /// One more than the number of the safe house this hunter is in, and which time houses opened when they last were in one (house.blood).
     house: u64 = 0
-    last_house: u32 = 0
-    /// How many times they can still fuse something there.
+    last_door: u64 = 0
+    /// How many times they can still fuse something there, and how many levels they were given for coming late.
     welds: u64 = 0
+    given: i64 = 0
     /// One more than the slot of whoever carries this one (squad.blood).
     on: u64 = 0
     /// Seconds until they can call out again, and for which they run, or are hurt less.

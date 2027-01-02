@@ -35,7 +35,7 @@ pub fn World.attack(mut w: World, i: u64) {
         let twice = k is .Storm && w.heroes[i].build.weapons[a] == MAX_LEVEL
         if twice || w.dice.chance(w.heroes[i].traits.echo) { w.heroes[i].arms[a].again = 0.2 }
     }
-    for g in 0..Gift.count() { w.heroes[i].pauses[g] = std.f64.max(w.heroes[i].pauses[g] - STEP * hurry, 0.0) }
+    for g in Gift.values() { w.heroes[i].pauses[g.tag()] = std.f64.max(w.heroes[i].pauses[g.tag()] - STEP * if g.steady() { 1.0 } else { hurry }, 0.0) }
 }
 
 /// One dagger, stake or splinter of ice.

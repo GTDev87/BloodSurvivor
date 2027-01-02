@@ -13,7 +13,7 @@ priv const HOURS: [f64; 6] = [150.0, 225.0, 390.0, 490.0, 690.0, 790.0]
 /// At least so long between two of them, and before the next boss.
 priv const APART: f64 = 45.0
 /// So much may lie on one table, and so many times one hunter can fuse something in one house: then the bench is too hot.
-priv const TABLE: u64 = 12
+pub const TABLE: u64 = 12
 pub const WELDS: u64 = 3
 
 /// Something on the table: one thing, or several that are fused.
@@ -59,8 +59,9 @@ pub fn World.keep_houses(mut w: World) {
                 w.houses[k].left = STAY
                 w.tell(.House, w.houses[k].x, w.houses[k].y, 1.0, STAY)
             }
-            if w.heroes[i].last_house != w.houses[k].id {
-                w.heroes[i].last_house = w.houses[k].id
+            // Once for all houses that are open at the same time: nobody finds a cool bench by going from one to the other.
+            if w.heroes[i].last_door != w.doors {
+                w.heroes[i].last_door = w.doors
                 w.heroes[i].welds = WELDS
                 w.count(i, .Sheltered)
             }
@@ -126,7 +127,7 @@ priv fn World.close_house(mut w: World, k: u64) {
     for lot in house.lots {
         let i = lot.by
         if i < w.heroes.len() && w.heroes[i].here && w.heroes[i].name == lot.name {
-            w.heroes[i].build.put_in(lot.things)
+            if !w.heroes[i].build.bring_home(lot.things) { w.tell(.Given, w.heroes[i].x, w.heroes[i].y, i.to_f64(), (THINGS + lot.things[0].0.number()).to_f64()) }
             w.changed(i)
         }
     }
@@ -184,9 +185,7 @@ pub fn World.work(mut w: World, i: u64, what: Work, a: u64, b: u64) {
         }
         .Part => if !w.heroes[i].build.part(thing_of(a)) { return }
         .Lay => {
-            let (weapons, _) = w.heroes[i].build.places()
-            // Nobody goes back out there with empty hands.
-            if (w.heroes[i].build.head(a) < Weapon.count() && weapons < 2) || w.houses[k].lots.len() >= TABLE { return }
+            if !w.heroes[i].build.may_lay(thing_of(a), staying(w.heroes[i].level, w.heroes[i].given)) || w.houses[k].lots.len() >= TABLE { return }
             let things = w.heroes[i].build.take_out(thing_of(a))
             let id = w.id()
             let name = w.heroes[i].name.clone()
@@ -195,7 +194,8 @@ pub fn World.work(mut w: World, i: u64, what: Work, a: u64, b: u64) {
         .Take => {
             let .Some(n) = w.houses[k].lots.find_index { l => l.id % 65536 == a.to_u32() } else { return }
             let by = w.houses[k].lots[n].by
-            if by != i && !w.heroes[i].build.fits(w.houses[k].lots[n].things) { return }
+            // One's own as well: what has been taken meanwhile may have its place.
+            if !w.heroes[i].build.fits(w.houses[k].lots[n].things) { return }
             let .Some(lot) = w.houses[k].lots.try_remove(n) else { return }
             w.heroes[i].build.put_in(lot.things)
             if by != i {

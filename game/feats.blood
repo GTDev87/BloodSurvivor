@@ -221,7 +221,7 @@ pub fn feats() -> Vec<Feat> {
     all
 }
 
-priv fn Goal.key(g: Goal) -> str {
+pub fn Goal.key(g: Goal) -> str {
     match g {
         .Ever(d, n) => "ever-${d.name()}-$n"
         .Once(d, n) => "once-${d.name()}-$n"
@@ -471,8 +471,11 @@ pub struct Record {
     seen: Vec<u64>
     /// The keys of what is achieved.
     won: Vec<str>
+    /// What has been fused (dex.blood): for every two things whether the second has gone off where the first hit, and the longest chain.
+    fused: Vec<bool>
+    longest: Vec<u64>
 }
-pub fn Record.new() -> Record { Record { total: Vec.filled(tallied(), 0), most: Vec.filled(tallied(), 0), seen: Vec.filled(tallied(), 0), won: [] } }
+pub fn Record.new() -> Record { Record { total: Vec.filled(tallied(), 0), most: Vec.filled(tallied(), 0), seen: Vec.filled(tallied(), 0), won: [], fused: Vec.filled(THINGS * THINGS, false), longest: [] } }
 
 /// Takes in a new tally. True: this is another hunter than last time. A tally only grows, and the first of every hunter is all zeros, so
 /// a smaller number says so; after a reload the same one goes on, and nothing counts twice.
@@ -495,6 +498,8 @@ pub fn Record.join(mut r: Record, o: Record) {
         r.most[i] = std.num.max(r.most[i], o.most[i])
     }
     for key in o.won { if !r.has(key) { r.won.push(key.clone()) } }
+    for k in 0..r.fused.len() { if o.fused[k] { r.fused[k] = true } }
+    if o.longest.len() > r.longest.len() { r.longest = o.longest.clone() }
 }
 
 pub fn Record.has(r: Record, key: str) -> bool { r.won.any { k => k == key } }
@@ -576,7 +581,7 @@ pub fn Record.weigh(mut r: Record, all: [Feat], b: Build, at: Around) -> Vec<u64
     fresh
 }
 
-/// As one line of text: `slain=total/most/seen` for every number, then the keys.
+/// As one line of text: `slain=total/most/seen` for every number, then the keys, then what has been fused.
 pub fn Record.write(r: Record) -> str {
     let out = ""
     for i in 0..r.total.len() {
@@ -585,12 +590,14 @@ pub fn Record.write(r: Record) -> str {
         out.push("$name=${r.total[i]}/${r.most[i]}/${r.seen[i]} ")
     }
     for k in r.won { out.push("$k ") }
+    out.push(r.write_chains())
     out
 }
 /// Reads it back. What it does not know it leaves out.
 pub fn Record.read(text: str) -> Record {
     let r = Record.new()
     for word in std.text.split(text, " ") {
+        if r.read_chain(word) { continue }
         let sides = std.text.split(word, "=")
         if sides.len() == 1 && word.len() > 0 && !r.has(word) { r.won.push(word.clone()) }
         if sides.len() != 2 { continue }

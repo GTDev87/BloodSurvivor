@@ -1,0 +1,158 @@
+/// The Combo-Dex on the page: everything that goes together, and what of it has been found. It opens from the pause, so what one has tonight stands first.
+namespace web
+
+/// Which book is open.
+@derive(Copy, Eq)
+pub enum Book { Feats, Dex }
+/// The leaves of this one.
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Leaf { Bonds, Fusions, Reactions }
+
+priv fn Leaf.title(l: Leaf) -> str {
+    match l {
+        .Bonds => "Bonds"
+        .Fusions => "Fusions"
+        .Reactions => "Reactions"
+    }
+}
+/// How much of a leaf is found, and how much there is.
+priv fn App.filled(a: App, l: Leaf) -> (u64, u64) {
+    match l {
+        .Bonds => (a.record.bonds(), game.Bond.count())
+        .Fusions => (a.record.pairs(), game.PAIRS)
+        .Reactions => (a.record.reactions(), game.Reaction.count())
+    }
+}
+/// What stands on the button that opens it.
+pub fn App.dex_name(a: App) -> str { "Combo-Dex ${a.record.found()}/${game.combos()}" }
+
+/// What the own hunter has fused is found.
+pub fn App.note_fused(mut a: App) needs { Page } { if a.record.note(a.build) { a.write_down() } }
+
+/// Opens it where there is something to see: at what is fused tonight, if anything is.
+pub fn App.open_dex(mut a: App) needs { Page } {
+    a.reading = a.may_read()
+    a.volume = .Dex
+    let most: u64 = 0
+    for h in a.build.heads() {
+        let n = a.build.chain(h).len()
+        if n > most {
+            most = n
+            a.looked = h
+        }
+    }
+    a.say("click", 1.0, 0.0, 1.0)
+}
+/// A key or a click while it is open.
+pub fn App.turn_leaf(mut a: App, what: str) needs { Page } {
+    let many = Leaf.count()
+    let (to, thing) = (a.leafed.tag(), a.looked)
+    if what == "left" { to = (to + many - 1) % many }
+    if what == "right" { to = (to + 1) % many }
+    for l in Leaf.values() { if what == l.name() { to = l.tag() } }
+    if what.starts_with("see-") { thing = std.num.min(std.num.parse_u64(what[4..what.len()]) ?? thing, game.THINGS - 1) }
+    if what is "dex" | "escape" | "enter" { a.reading = false } else if to == a.leafed.tag() && thing == a.looked { return }
+    a.leafed = Leaf.values()[to]
+    a.looked = thing
+    a.say("click", 1.0, 0.0, 1.0)
+}
+
+pub fn App.dex(mut a: App) needs { Page } {
+    let found = a.record.found()
+    if !a.changed("screen", "dex ${a.leafed.name()} ${a.looked} $found ${a.things()} ${a.record.longest.len()}") { return }
+    Page.html("screen", a.dex_page())
+}
+pub fn App.dex_page(a: App) -> str {
+    let found = a.record.found()
+    let out = "<div class='sheet book dex'><header><h2>Combo-Dex</h2><div class='sum'><span>$found of ${game.combos()}</span><div><i style='width:${share(found, game.combos())}%'></i></div></div></header><nav>"
+    for l in Leaf.values() {
+        let (have, all) = a.filled(l)
+        out.push("<button data-do='${l.name()}' class='${if l == a.leafed { "open" } else { "" }}${if have == all { " done" } else { "" }}' aria-pressed='${l == a.leafed}'>${l.title()} <em>$have/$all</em></button>")
+    }
+    out.push("</nav><div id='leaf' class='${a.leafed.name()}'>")
+    out.push(match a.leafed {
+        .Bonds => a.all_bonds()
+        .Fusions => a.all_fusions()
+        .Reactions => a.all_reactions()
+    })
+    out.push("</div><div class='row'><button class='main' data-do='dex'>Back</button></div></div>")
+    out
+}
+
+// ---- bonds ----
+
+/// Those that are awake first, then those of which one has a half, the nearest first; then the others, in their order.
+pub fn App.bonds_in_order(a: App) -> Vec<game.Bond> {
+    let list: Vec<(i64, game.Bond)> = []
+    for b in game.Bond.values() {
+        let (one, other) = b.halves()
+        let (x, y) = (a.build.level(one), a.build.level(other))
+        let need = game.BOND_LEVEL * 2 - std.num.min(x, game.BOND_LEVEL) - std.num.min(y, game.BOND_LEVEL)
+        list.push(((need * 100) + b.tag().to_i64(), b))
+    }
+    list.sort_by_key { x => x.0 }
+    list.map { x => x.1 }
+}
+priv fn App.all_bonds(a: App) -> str {
+    let out = ""
+    for b in a.bonds_in_order() {
+        let (one, other) = b.halves()
+        let awake = a.build.bound(b)
+        let near = a.build.level(one) > 0 || a.build.level(other) > 0
+        out.push("<div class='feat${if a.record.knows(b) { " got" } else { "" }}${if awake { " new" } else { "" }}'>${a.icon(.Seal, b.tag())}<div><b>${b.title()}${if awake { " <u>awake</u>" } else { "" }}</b><span class='of'>${a.half(one, near && !awake)} + ${a.half(other, near && !awake)}</span><span>${b.does()}</span></div></div>")
+    }
+    "<p class='hint'>A bond awakens by itself as soon as both of its halves are at level ${game.BOND_LEVEL}.</p>$out"
+}
+/// One of the two, and how far it has come if that matters now.
+priv fn App.half(a: App, t: game.Thing, count: bool) -> str {
+    let n = std.num.min(a.build.level(t), game.BOND_LEVEL)
+    "<i class='mine${if a.build.level(t) > 0 { " have" } else { "" }}'>${t.title()}${if count { " $n/${game.BOND_LEVEL}" } else { "" }}</i>"
+}
+
+// ---- fusions ----
+
+priv fn App.all_fusions(a: App) -> str {
+    let n = a.looked
+    let t = game.thing_of(n)
+    let out = "<div class='shelf'>"
+    for k in 0..game.THINGS {
+        let mates = a.record.mates(k)
+        out.push("<button class='spot${if mates > 0 { " got" } else { "" }}${if a.build.owns(k) { " have" } else { "" }}${if k == n { " open" } else { "" }}' data-do='see-$k' aria-pressed='${k == n}' aria-label='${escape(game.thing_of(k).title())}, $mates of ${game.THINGS - 1}'>${a.icon_of(game.thing_of(k))}${if mates > 0 { "<em>$mates</em>" } else { "" }}</button>")
+    }
+    out.push("</div><div class='about'>")
+    if a.record.pairs() == 0 { out.push("<p class='hint'>Any two things can be made into one at the bench of a safe house. Pick one here to see what it would do.</p>") }
+    out.push("<div class='head'>${a.icon_of(t)}<div><b>${t.title()}</b><span>fused to ${a.record.mates(n)} of ${game.THINGS - 1}</span></div></div>")
+    out.push("<p>Behind ${if t is .Weapon(_) { "another weapon" } else { "a weapon" }}: where that one hits, <b>${t.lands()}</b>.</p>")
+    // What it has done so far, in front and behind.
+    for k in 0..game.THINGS {
+        for chain in [[n, k], [k, n]] {
+            if !a.record.tried(chain[0], chain[1]) { continue }
+            let words = game.chain_words(chain)
+            out.push("<div class='combo'>${a.links(chain, false)}<div><b>${game.chain_title(chain)}</b><span>${if words.len() > 0 { words[0].clone() } else { "" }}</span></div></div>")
+        }
+    }
+    let rest = ""
+    let (left, lit): (u64, bool) = (0, false)
+    for k in 0..game.THINGS {
+        if k == n || a.record.tried(n, k) || a.record.tried(k, n) { continue }
+        left += 1
+        if a.build.owns(k) { lit = true }
+        rest.push("<span class='${if a.build.owns(k) { "have" } else { "" }}'>${a.icon_of(game.thing_of(k))}</span>")
+    }
+    if left > 0 { out.push("<p class='hint'>Not tried yet: $left.${if lit { " What you have with you tonight is lit." } else { "" }}</p><div class='rest'>$rest</div>") }
+    out.push("</div>")
+    if a.record.longest.len() > 2 { out.push("<div class='chain'><p class='hint'>The longest you ever had, ${a.record.longest.len()} in one</p>${a.links(a.record.longest, false)}<b>${game.chain_title(a.record.longest)}</b></div>") }
+    out
+}
+
+// ---- reactions ----
+
+priv fn App.all_reactions(a: App) -> str {
+    let out = ""
+    for x in game.Reaction.values() {
+        let times = a.record.reacted(x)
+        let (one, other) = x.halves()
+        out.push("<div class='feat${if times > 0 { " got" } else { "" }}'><span class='links'><span>${a.icon_of(one)}</span><span class='link'>${a.icon_of(other)}</span></span><div><b>${x.title()}</b><span class='of'>${x.of()}${if times > 0 { ", ${if times == 1 { "once" } else { "${game.grouped(times.to_i64())} times" }} so far" } else { "" }}</span><span>${x.does()}</span></div></div>")
+    }
+    "<p class='hint'>Your attacks leave marks on the dead: they burn, freeze and rot. Some of these do not go well together, and it does not matter who brought them.</p>$out"
+}

@@ -102,7 +102,7 @@ pub fn App.links(a: App, chain: [u64], levels: bool) -> str {
     out.push("</span>")
     out
 }
-/// What a chain does, and how much stronger and larger it makes all that is in it.
+/// What a chain does, and how much stronger and larger it makes the weapons in it.
 pub fn App.effects_of(a: App, chain: [u64]) -> str {
     let out = ""
     let words = game.chain_words(chain)
@@ -111,7 +111,7 @@ pub fn App.effects_of(a: App, chain: [u64]) -> str {
     for i in 0..shown { out.push("<p>${words[i]}</p>") }
     if words.len() > shown { out.push("<p>And ${words.len() - shown} more, one after the other.</p>") }
     let (strong, large) = game.chain_strength(chain.len())
-    if strong > 0 { out.push("<p class='gain'>All of it $strong% stronger and $large% larger</p>") }
+    if strong > 0 && chain[0] < game.Weapon.count() { out.push("<p class='gain'>Its weapons are $strong% stronger and $large% larger</p>") }
     out
 }
 
@@ -136,7 +136,7 @@ pub fn App.house_sheet(mut a: App) needs { Page } {
     a.part("bench-time", if left < 0.0 { 1.0 } else { left / game.STAY })
     for i in 0..ideas.len() { a.class("idea$i", "pick", i == a.pick) }
 }
-priv fn App.bench_page(a: App, n: u64, ideas: Vec<(game.Thing, game.Thing)>, heads: Vec<u64>, company: bool) -> str {
+pub fn App.bench_page(a: App, n: u64, ideas: Vec<(game.Thing, game.Thing)>, heads: Vec<u64>, company: bool) -> str {
     let last = a.shelf.len() - 1
     let out = "<div class='bench'><header><h2>Safe house</h2><div id='bench-time'><i></i></div><b id='bench-left'></b><span class='welds'>${if a.own.welds == 0 { "The bench is too hot to fuse more" } else if a.own.welds == 1 { "One more to fuse" } else { "${a.own.welds} to fuse" }}</span><button class='quiet' data-do='bench'>Close</button></header>"
     if ideas.len() > 0 {
@@ -154,11 +154,11 @@ priv fn App.bench_page(a: App, n: u64, ideas: Vec<(game.Thing, game.Thing)>, hea
     out.push("<div class='stock'><div class='things'>")
     for h in heads {
         let there = a.chosen.any { c => c == h }
-        out.push("<button class='tile${if there { " chosen" } else { "" }}' data-do='thing-$h' aria-pressed='$there' aria-label='${game.chain_title(a.build.chain(h))}'>${a.links(a.build.chain(h), true)}</button>")
+        out.push("<button class='tile${if there { " chosen" } else { "" }}' data-do='thing-$h' aria-pressed='$there' aria-label='${escape(game.chain_title(a.build.chain(h)))}'>${a.links(a.build.chain(h), true)}</button>")
     }
     out.push("</div><div class='plan'>")
     if a.chosen.len() == 0 {
-        out.push("<p>${if a.own.welds == 0 { "You have fused enough here. Taking things apart still works, and the next house has a cool bench." } else if heads.len() < 2 { "One thing alone cannot be fused. Yet." } else { "Pick any two of your things to make one of them. A fused one takes a single place, and it can be fused again." }}</p>")
+        out.push("<p>${if a.own.welds == 0 { "You have fused enough for now. Things can still be taken apart, and when the lamps are lit the next time the bench is cool again." } else if heads.len() < 2 { "One thing alone cannot be fused. Yet." } else { "Pick any two of your things to make one of them. A fused one takes a single place, and it can be fused again." }}</p>")
     } else if a.chosen.len() == 1 {
         let chain = a.build.chain(a.chosen[0])
         out.push("<b>${game.chain_title(chain)}</b>")
@@ -169,27 +169,36 @@ priv fn App.bench_page(a: App, n: u64, ideas: Vec<(game.Thing, game.Thing)>, hea
                 .Gift(g) => g.does()
             }}</p>")
         }
-        let (weapons, _) = a.build.places()
         let row = ""
-        if chain.len() > 1 { row.push("<button class='quiet' data-do='apart'>Take it apart</button>") }
-        if company && !(chain[0] < game.Weapon.count() && weapons < 2) { row.push("<button class='quiet' data-do='lay'>Lay it on the table</button>") }
+        // What cannot be done has no button, and says why.
+        let apart = a.build.clone()
+        if apart.part(game.thing_of(chain[0])) { row.push("<button class='quiet' data-do='apart'>Take it apart</button>") } else if chain.len() > 1 { out.push("<p>There is no place free to take it apart.</p>") }
+        let full = a.shelf[last].houses[n].lots.len() >= game.TABLE
+        let stay = game.staying(a.own.level, a.own.given)
+        let may = a.build.may_lay(game.thing_of(chain[0]), stay)
+        if company && may && full { out.push("<p>The table is full.</p>") } else if company && may { row.push("<button class='quiet' data-do='lay'>Lay it on the table</button>") }
+        // Who would ask otherwise why there is no button?
+        if company && !may { out.push(if a.build.may_lay(game.thing_of(chain[0]), 0) { "<p>At least $stay levels stay with you, so you cannot lay this down.</p>" } else { "<p>Your last weapon stays with you.</p>" }) }
         if row.len() > 0 { out.push("<div class='row'>$row</div>") }
     } else {
         let chain = a.together(a.chosen[0], a.chosen[1])
         out.push("<b>${game.chain_title(chain)}</b>${a.effects_of(chain)}")
-        out.push(if a.own.welds > 0 { "<div class='row'><button class='main' data-do='weld'>Fuse them</button></div>" } else { "<p>The bench is too hot. The next house has another.</p>" })
+        out.push(if a.own.welds > 0 { "<div class='row'><button class='main' data-do='weld'>Fuse them</button></div>" } else { "<p>The bench is too hot. When the lamps are lit the next time it is cool again.</p>" })
     }
     out.push("</div>")
     if company || a.shelf[last].houses[n].lots.len() > 0 {
         out.push("<div class='table'><h3>On the table</h3><div class='lots'>")
+        // What of one's own would still find a place, one after the other, if the lamp went out now.
+        let home = a.build.clone()
         for lot in a.shelf[last].houses[n].lots {
             let chain: Vec<u64> = []
             for (t, _) in lot.things { chain.push(t.number()) }
             let mine = lot.by == a.own.slot
-            let room = mine || a.build.fits(lot.things)
+            let room = a.build.fits(lot.things)
+            let stays = !mine || home.bring_home(lot.things)
             let marks = ""
             for (_, level) in lot.things { marks.push("${if marks.len() > 0 { "+" } else { "" }}$level") }
-            out.push("<button class='lot${if room { "" } else { " full" }}' data-do='lot-${lot.id}'>${a.links(chain, false)}<div><b>${game.chain_title(chain)}</b><span>${if mine { "yours, take it back" } else if room { "level $marks, from ${escape(a.called(lot.by))}" } else { "you have no room for it" }}</span></div></button>")
+            out.push("<button class='lot${if room { "" } else { " full" }}' data-do='lot-${lot.id}'>${a.links(chain, false)}<div><b>${game.chain_title(chain)}</b><span>${if mine && stays { "yours, take it back" } else if mine && room { "yours, but not all of this finds a place again: take it back, or it becomes strength when the lamp goes out" } else if mine { "yours, but its place is taken: it becomes strength when the lamp goes out" } else if room { "level $marks, from ${escape(a.called(lot.by))}" } else { "you have no room for it" }}</span></div></button>")
         }
         if a.shelf[last].houses[n].lots.len() == 0 { out.push("<p>Pick something of yours and lay it here. Whoever is in the house can take it.</p>") }
         out.push("</div></div>")
@@ -214,8 +223,13 @@ pub fn App.on_fused(mut a: App, e: game.Event, own: bool) needs { Page } {
     let words = game.chain_words(chain)
     a.tell(.Big, "<div class='note fused'>${a.links(chain, false)}<div><b>${game.chain_title(chain)}</b><span>${if words.len() > 0 { words[words.len() - 1].clone() } else { "" }}</span></div></div>", 3.0)
 }
-/// Somebody has taken something from the table.
+/// Somebody has taken something from the table, or their own has come home and found no place.
 pub fn App.on_given(mut a: App, e: game.Event, own: bool) needs { Page } {
+    if e.b >= game.THINGS.to_f64() {
+        let t = game.thing_of(std.num.min(e.b.to_u64() - game.THINGS, game.THINGS - 1))
+        if own { a.tell(.Small, "<div class='note small gold'>${a.icon_of(t)}<div><b>${t.title()} found no place</b><span>It is strength now.</span></div></div>", 4.0) }
+        return
+    }
     let t = game.thing_of(std.num.min(e.b.to_u64(), game.THINGS - 1))
     a.show(Show { what: .Wave, x: e.x, y: e.y - 6.0, a: 40.0, life: 0.4, tint: 0xf7b23e })
     a.hear_at("chest", e.x, e.y, if own { 0.8 } else { 0.3 }, 1.2)

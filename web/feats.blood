@@ -50,7 +50,7 @@ pub fn App.achieve(mut a: App, tally: [u64], now: f64) needs { Page } {
 pub fn App.award(mut a: App) -> bool needs { Page } {
     if !a.playing { return false }
     let hour = std.f64.floor(std.f64.max(a.now + a.midnight, 0.0) / 3600000.0).to_u64() % 24
-    let around = game.Around { others: std.num.max(a.present, 1) - 1, hour, name: a.name.clone(), reading: a.reading && !a.over && a.bosses_seen.len() > 0 }
+    let around = game.Around { others: std.num.max(a.present, 1) - 1, hour, name: a.name.clone(), reading: a.reading && a.volume is .Feats && !a.over && a.bosses_seen.len() > 0 }
     let fresh = a.record.weigh(a.feats, a.build, around)
     for i in fresh {
         a.tonight.push(i)
@@ -180,7 +180,7 @@ priv fn App.entry(a: App, i: u64) -> str {
     out
 }
 priv fn way(have: u64, need: u64, said: str) -> str { "<div class='way'><div><i style='width:${share(have, need)}%'></i></div><em>$said</em></div>" }
-priv fn share(have: u64, need: u64) -> u64 { std.num.min(have, need) * 100 / std.num.max(need, 1) }
+pub fn share(have: u64, need: u64) -> u64 { std.num.min(have, need) * 100 / std.num.max(need, 1) }
 
 // ---- the pictures ----
 

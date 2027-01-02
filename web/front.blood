@@ -92,7 +92,7 @@ pub fn App.front(mut a: App, dt: f64) needs { Page } {
     // The new life of a picture that is gone: slain and bosses are counted from the pictures as they are shown.
     a.bosses_seen.clear()
     if a.shelf.len() > 0 { for f in a.shelf[0].foes { if f.boss { a.bosses_seen.push((f.kind, f.life)) } } }
-    if a.reading { a.book() } else { a.over_world(now) }
+    if !a.reading { a.over_world(now) } else if a.volume is .Dex { a.dex() } else { a.book() }
     // News waits behind cards and sheets.
     if now is .Play | .House {
         a.notes(dt)
@@ -101,7 +101,7 @@ pub fn App.front(mut a: App, dt: f64) needs { Page } {
         if now is .Fallen { a.toasts.retain { t => t.big } }
         a.html("toast", "")
     }
-    a.proclaim(dt, now is .Play, now is .End || a.reading)
+    a.proclaim(dt, now is .Play, now is .End || (a.reading && a.volume is .Feats))
     a.keep()
 }
 priv fn App.over_world(mut a: App, now: Screen) needs { Page } {
@@ -270,7 +270,7 @@ priv fn App.owning(a: App) -> str {
 }
 
 priv fn App.halt(mut a: App) needs { Page } {
-    a.html("screen", "<div class='sheet'><h2>Paused</h2>${if a.present > 1 { "<p>The night goes on, and the dead still find you.</p>" } else { "" }}${a.owning()}<div class='row'><button class='main' data-do='enter'>Back into the night</button><button class='quiet' data-do='feats'>${a.book_name()}</button><button class='quiet' data-do='m'>Sound: ${if a.quiet { "off" } else { "on" }}</button></div></div>")
+    a.html("screen", "<div class='sheet'><h2>Paused</h2>${if a.present > 1 { "<p>The night goes on, and the dead still find you.</p>" } else { "" }}${a.owning()}<div class='row'><button class='main' data-do='enter'>Back into the night</button><button class='quiet' data-do='dex'>${a.dex_name()}</button><button class='quiet' data-do='feats'>${a.book_name()}</button><button class='quiet' data-do='m'>Sound: ${if a.quiet { "off" } else { "on" }}</button></div></div>")
 }
 
 priv fn App.down(mut a: App) needs { Page } {

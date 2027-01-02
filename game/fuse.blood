@@ -1,12 +1,13 @@
 /// Fusing. Any two things can be made into one, and what comes of it with a third, without end. Each goes on doing what it did; but where the first one
 /// hits the second goes off as well, where that one hits the third, and so on: a goose that drops pianos that burst into bats.
-/// A chain takes one place, however long it is, and every link makes all of it larger and stronger.
+/// A chain takes one place, however long it is, and the first links make all of it a little larger and stronger.
 namespace game
 
-/// What every link adds to the strength and the size of all of them, and how many links are counted for the size.
-priv const STRONGER: f64 = 0.03
-priv const LARGER: f64 = 0.06
-priv const LARGEST: u64 = 12
+/// What every further link adds to the strength and the size of all weapons in a chain, and how many of them count for it. Little, and not for long: a place that is free and
+/// a second way to hit are worth enough by themselves. A size that grows with every link decides the night.
+priv const STRONGER: f64 = 0.02
+priv const LARGER: f64 = 0.03
+priv const COUNTED: u64 = 6
 /// The strength of what goes off where another one hits, as a part of what it does by itself.
 priv const LINK: f64 = 0.45
 
@@ -99,17 +100,45 @@ pub fn Build.take_out(mut b: Build, x: Thing) -> Vec<(Thing, i64)> {
 /// Is there a place for these?
 pub fn Build.fits(b: Build, things: Vec<(Thing, i64)>) -> bool {
     let (weapons, gifts) = b.places()
+    // Whatever is new among them stays one chain, and a chain that has a weapon takes the place of one.
+    let (arms, any) = (false, false)
     for (t, _) in things {
         if b.level(t) > 0 { continue }
-        // Whatever is new among them stays one chain, and a chain takes the place of its first.
-        return if t is .Weapon(_) { weapons < SLOTS } else { gifts < SLOTS }
+        any = true
+        if t is .Weapon(_) { arms = true }
     }
-    true
+    !any || if arms { weapons < SLOTS } else { gifts < SLOTS }
 }
-/// Puts them in: levels add up, and what goes beyond the last level is strength. What is new stays fused as it was.
+/// How many levels all of it has together.
+pub fn Build.learnt(b: Build) -> i64 {
+    let sum: i64 = 0
+    for n in 0..THINGS { sum += b.level(thing_of(n)) }
+    sum
+}
+/// How much of what the others have learnt a latecomer is given.
+pub const CAUGHT_UP: f64 = 0.7
+/// How many levels have to stay with a hunter of this level: as many as they were given for coming late, and as many as somebody new would be given.
+/// Else one could lay everything down, go, come back as somebody new, and take it again.
+pub fn staying(level: i64, given: i64) -> i64 { std.num.max((level.to_f64() * CAUGHT_UP).to_i64(), given) }
+/// May this be laid on the table? Nobody goes back out there with empty hands, and so many levels stay. What has become strength has stayed as well.
+pub fn Build.may_lay(b: Build, x: Thing, stay: i64) -> bool {
+    if !b.owns(x.number()) { return false }
+    let chain = b.chain(x.number())
+    let (weapons, _) = b.places()
+    if is_weapon(chain[0]) && weapons < 2 { return false }
+    let sum: i64 = 0
+    for n in chain { sum += b.level(thing_of(n)) }
+    b.learnt() + b.surges - sum >= stay
+}
+/// Puts them in: levels add up, and what goes beyond the last level is strength. What is new stays fused as it was; if the weapon in front was owned
+/// already, the next one among them goes there.
 pub fn Build.put_in(mut b: Build, things: Vec<(Thing, i64)>) {
+    let order: Vec<(Thing, i64)> = []
+    let front = things.find_index { x => x.0 is .Weapon(_) && b.level(x.0) == 0 }
+    if front is .Some(k) { order.push(things[k]) }
+    for k in 0..things.len() { if front != .Some(k) { order.push(things[k]) } }
     let last: Option<u64> = .None
-    for (t, level) in things {
+    for (t, level) in order {
         let had = b.level(t)
         let sum = had + level
         b.surges += std.num.max(sum - MAX_LEVEL, 0)
@@ -121,6 +150,17 @@ pub fn Build.put_in(mut b: Build, things: Vec<(Thing, i64)>) {
         if last is .Some(k) { b.next[k] = (t.number() + 1).to_u8() }
         last = .Some(t.number())
     }
+}
+
+/// Comes home from the table. If its place is taken by now it is strength instead, as much as levels beyond the last: nobody owns more than there are places for.
+/// False: there was none.
+pub fn Build.bring_home(mut b: Build, things: Vec<(Thing, i64)>) -> bool {
+    if b.fits(things) {
+        b.put_in(things)
+        return true
+    }
+    for (t, level) in things { if b.level(t) > 0 { b.put_in([(t, level)]) } else { b.surges += level } }
+    false
 }
 
 /// Up to three pairs worth trying, for whoever does not know where to begin: other ones in every house.
@@ -163,13 +203,14 @@ pub fn World.weld(mut w: World, i: u64) {
     for n in b.heads() {
         let chain = b.chain(n)
         if !is_weapon(n) && chain.len() > 1 { w.heroes[i].loose.push(n.to_u8()) }
-        let more = (chain.len() - 1).to_f64()
-        let size = 1.0 + LARGER * std.f64.min(more, LARGEST.to_f64())
+        let more = std.num.min(chain.len() - 1, COUNTED).to_f64()
+        let size = 1.0 + LARGER * more
         for k in chain {
             if !is_weapon(k) { continue }
             w.heroes[i].arms[k].boost = 1.0 + STRONGER * more
+            // A ring or a cloud has no size but its reach.
+            w.heroes[i].arms[k].spec.reach *= if w.heroes[i].arms[k].spec.size > 0.0 { 1.0 + (size - 1.0) * 0.4 } else { size }
             w.heroes[i].arms[k].spec.size *= size
-            w.heroes[i].arms[k].spec.reach *= 1.0 + (size - 1.0) * 0.4
         }
     }
 }
@@ -189,7 +230,8 @@ priv fn Arm.pause(a: Arm, k: Weapon) -> f64 {
 /// The same for a gift that has become part of a weapon.
 priv fn Gift.pause(g: Gift) -> f64 {
     match g {
-        .Frenzy | .Stride => 2.0
+        .Frenzy => 3.0
+        .Stride => 4.0
         .Twins | .Ricochet | .Eye | .Kin | .Clock => 1.8
         .Thirst | .Cruelty | .Spite | .Might => 1.0
         .Heart | .Luck => 5.0
@@ -200,6 +242,9 @@ priv fn Gift.pause(g: Gift) -> f64 {
         .Swell | .Catalyst => 1.8
     }
 }
+
+/// What helps the hunter and not the blow: haste does not bring it back any sooner, or it would never end.
+pub fn Gift.steady(g: Gift) -> bool { g is .Heart | .Stride | .Frenzy }
 
 /// Something of weapon `k` has hit at this place: whatever hangs on it goes off.
 pub fn World.follow(mut w: World, i: u64, k: Weapon, f: Foe, turn: f64, gen: u8) {
@@ -382,8 +427,8 @@ priv fn World.act_out(mut w: World, i: u64, g: Gift, k: Weapon, f: Foe, turn: f6
             w.around(i, k, x, y, 26.0 * t.size, harm * 0.5, 0.3, 1, -40.0)
             w.heal(i, 1.0 + 0.2 * n)
         }
-        // The deeper the wound, the harder the next blow.
-        .Cruelty => w.around(i, k, x, y, 6.0, harm + std.f64.min((f.most - f.life) * 0.08, harm * 8.0), 0.8, 1, 0.0)
+        // The deeper the wound, the harder the next blow, as far as it has been learnt.
+        .Cruelty => w.around(i, k, x, y, 6.0, harm + std.f64.min((f.most - f.life) * 0.08, harm * 0.25 * n), 0.8, 1, 0.0)
         .Eye => {
             let most: f64 = 0.0
             let at = (x, y)
@@ -606,7 +651,7 @@ pub fn chain_title(chain: [u64]) -> str {
 }
 
 /// What happens where something hits.
-priv fn Thing.lands(t: Thing) -> str {
+pub fn Thing.lands(t: Thing) -> str {
     match t {
         .Weapon(w) => match w {
             .Fang => "daggers burst out"
@@ -692,8 +737,8 @@ priv fn listed(all: Vec<str>) -> str {
     }
     out
 }
-/// How much stronger and larger a chain of so many is than its links would be alone.
+/// How much stronger and larger the weapons in a chain of so many are than they would be alone.
 pub fn chain_strength(links: u64) -> (i64, i64) {
-    let more = (links - 1).to_f64()
-    (std.f64.round(STRONGER * more * 100.0).to_i64(), std.f64.round(LARGER * std.f64.min(more, LARGEST.to_f64()) * 100.0).to_i64())
+    let more = std.num.min(links - 1, COUNTED).to_f64()
+    (std.f64.round(STRONGER * more * 100.0).to_i64(), std.f64.round(LARGER * more * 100.0).to_i64())
 }

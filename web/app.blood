@@ -118,6 +118,10 @@ pub struct App {
     /// Is the book of them open, and at which chapter?
     reading: bool
     chapter: u64
+    /// Or is it the other book (dex.blood), at which leaf, and with a look at which thing?
+    volume: Book
+    leafed: Leaf
+    looked: u64
     /// Milliseconds from the last midnight, on the clock of whoever plays, to the moment from which `now` is counted.
     midnight: f64
 }
@@ -219,6 +223,9 @@ pub fn App.new(name: str, best: Best, move record: game.Record, quiet: bool, tok
         written: 0.0
         reading: false
         chapter: 0
+        volume: .Feats
+        leafed: .Bonds
+        looked: 0
         midnight
     }
     a.remember()
@@ -317,6 +324,7 @@ pub fn App.receive(mut a: App, message: [u8], now: f64) needs { Page } {
             a.offer = p.offer.clone()
             a.offer_number = p.offer_number
             a.build = p.build.clone()
+            a.note_fused()
             a.pick = std.num.min(a.pick, 2)
         }
         a.correct(p.own, entered)
@@ -508,9 +516,10 @@ pub fn App.act(mut a: App, what: str) needs { Page } {
         return
     }
     if what == "help" { return }
-    if a.reading { return a.leaf(what) }
+    if a.reading { return if a.volume is .Dex { a.turn_leaf(what) } else { a.leaf(what) } }
     if what == "feats" {
         a.reading = a.may_read()
+        a.volume = .Feats
         // Some are only there for those who read.
         a.award()
         a.say("click", 1.0, 0.0, 1.0)
@@ -550,6 +559,7 @@ pub fn App.act(mut a: App, what: str) needs { Page } {
         return
     }
     if !a.paused && !a.over { if a.bench(what) { return } }
+    if what == "dex" && a.paused { return a.open_dex() }
     if what is "escape" | "pause" || (a.paused && what is "enter") { a.pause(!a.paused) }
 }
 

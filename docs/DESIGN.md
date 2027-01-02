@@ -56,22 +56,22 @@ Might (Black Blood: damage), Frenzy (haste), Twins (Twin Souls: more of everythi
 There are 48 things, so 1128 pairs, and chains of any length. No list says what comes of them; four rules do (`game/fuse.blood`):
 
 1. **Everything goes on doing what it did.** Whoever fuses loses nothing.
-2. **Where one hits, the next goes off.** A weapon goes off right there with a bit less than half its strength (`LINK`), and what it hits sets off the one behind it. A gift does what it stands for: Volatile explodes, Twins lets the hit happen again, Clock stops them, every ninth hit counts for nine. A chain of gifts alone hangs on every weapon there is.
-3. **Every link makes all of it stronger and larger**, 3% and 6%.
+2. **Where one hits, the next goes off.** A weapon goes off right there with a bit less than half its strength (`LINK`), and what it hits sets off the one behind it. A gift does what it stands for: Volatile explodes, Twins and Clock let it all happen again, Grip holds them, every ninth hit counts for nine. What stands for the hunter and not for the hit, like a moment in which nothing hurts, rests for seconds that no haste makes shorter (`Gift.steady`). A chain of gifts alone hangs on every weapon there is.
+3. **The first six things that are joined to a chain make the weapons in it a little stronger and larger**, each by 2% and 3% (`STRONGER`, `LARGER`, `COUNTED`).
 4. **A chain takes one place.** What is freed takes something new, which can be fused as well.
 
-Two things keep it from running away: a link needs its rest before it goes off again, and what goes off by itself is weaker. The name is worked out as well: a "Piano-Dropping Goose" is still short, from eight links on it is "Heaven-Piercing", and from ten on "Super Galaxy". The bench has up to three ideas, other ones in every house, for whoever does not know where to begin; the key 1, 2 or 3 is enough. A chain can be taken apart again as far as there is room.
+Three things keep it from running away: a link needs its rest before it goes off again, what goes off by itself is weaker, and after the sixth nothing more is added to strength and size. It was 3% without end and 6% up to the twelfth once: everything in one chain hit half as hard again, covered three times the ground, and three nights in four were won by it. The name is worked out as well: a "Piano-Dropping Goose" is still short, from eight links on it is "Heaven-Piercing", and from ten on "Super Galaxy". The bench has up to three ideas, other ones in every house, for whoever does not know where to begin; the key 1, 2 or 3 is enough. A chain can be taken apart again as far as there is room.
 
 ## Safe houses
 
 Six times a night at most (`HOURS` in `game/house.blood`), between the bosses, a lamp is lit near every group of hunters. In its light nothing dead can enter, nobody is hurt and nobody hits; an arrow says where it is.
 
 - **It waits** 45 seconds for the first step inside, and from then on it lasts **thirty seconds**. Whoever is alone, or all inside together, stops the night with it. No boss comes while one is open.
-- **The bench.** Up to three times in one house two things can be fused. Then it is too hot.
-- **The table.** Whatever one has, single or fused, can be laid down, and anybody in the house can take it. Levels add up, and what goes beyond the tenth is strength for good. What nobody wanted goes back to its owner when the lamp goes out. Nobody can give away their last weapon.
+- **The bench.** Up to three times two things can be fused, then it is too hot. That counts for all houses that are open at once: whoever runs over to the lamp of others finds no cold bench there.
+- **The table.** Whatever one has, single or fused, can be laid down, and anybody in the house can take it. Levels add up, and what goes beyond the tenth is strength for good. What nobody wanted goes back to its owner when the lamp goes out. Nobody can give away their last weapon, nor more than three tenths of what they have learnt: a latecomer is given seven tenths (`CAUGHT_UP`), so nobody gains by laying everything down and coming back as somebody new. What a latecomer was given stays with them altogether. Whoever is full lays something down first and then takes: if nobody takes theirs, it comes home as strength, because six places are six.
 - **It is a rest:** wounds close, and when it is over the dead are thrown back and one has two and a half seconds.
 
-Bots alone in the night, 48 nights each: with nothing fused they won 42% (before there were houses it was 41%), with one pair in every house 65%, with whatever they could 85%. Four of them won all of 16 nights, as they always did.
+Bots alone in the night, the same 40 nights each: with nothing fused they won 22% in the graveyard and 12% at the carnival, with one pair in every house 42% and 38%, with whatever they could 40% and 40%. So it is well worth fusing, and not worth fusing everything just because one can. Other nights give other numbers, easily ten points more or less: compare only what was played with the same seeds. Three of them together won 10 of 12.
 
 ## Bonds (order of `game.Bond` and of the seals)
 
@@ -175,7 +175,7 @@ Whatever hits hard is shown first, for about half a second, on the ground: a lan
 
 **Houses** there are caravans, between two promenades, and open at the same hours. **The ball** is only in the graveyard.
 
-**How hard it is.** Bots alone in the night, with one pair fused in every house: they win 60% of the nights in the graveyard (48 of 80) and 45% at the carnival (43 of 96), at the same level in the same minute. There it is lost anywhere from the fourth act to the last number, most often in the eleventh act. Three of them together win all of 16 nights in the graveyard and 13 of 16 at the carnival.
+**How hard it is.** Bots alone in the night win less often there than in the graveyard as long as they fuse nothing, and about as often once they do (the numbers are under "Safe houses"), at the same level in the same minute. It is lost anywhere from the fourth act to the last number, most often in the eleventh act.
 
 ## What nobody expects
 
@@ -198,6 +198,16 @@ Everything in this game teaches one thing: the dead come for you, and you walk a
 - **The server counts** (`game/tally.blood`), the browser remembers: there are no accounts, so whoever clears the browser's storage begins anew. A page that is loaded again in the middle of a night counts nothing twice.
 - **Only what one has done oneself.** Time passes only with a weapon in hand. A boss belongs to all who were out there for a minute, a dawn to all who were for five. The levels a latecomer is given do not count as risen.
 - Whoever changes what an achievement asks for makes a new one of it: it is kept under that name (`Goal.key`).
+
+## The Combo-Dex
+
+What goes together, and what of it one has found so far (`game/dex.blood`, `web/dex.blood`). A button on the pause opens it; left and right turn its three leaves.
+
+- **Bonds**, all 25, with what each does and which two it takes. Those that are awake tonight stand first, then those of which one holds a half, the nearest first, with the levels both have reached.
+- **Fusions:** a shelf with all 48 things. Picking one says what it does behind another, what has come of it so far under which name, and which of the 47 others have not been tried; what one has with one tonight is lit. Below stands the longest chain one ever had, whoever made it. In a chain it is the last weapon before it that sets something off, so that is the pair that counts, and each pair counts once, whichever of the two is in front.
+- **Reactions**, three of them, and how often each has happened.
+
+That makes 25 + 1128 + 3 = 1156. Nothing in it is hidden: what has not been found is only dark. It is kept with the achievements in the browser, as words like `goose>piano`; bonds and reactions are read from what the achievements know already, so whoever played before finds theirs there. What had been fused before there was a dex nobody wrote down.
 
 ## Pictures
 

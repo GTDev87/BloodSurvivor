@@ -21,7 +21,7 @@
 #own .icon { --u: calc(var(--px) * .75); } #own .seals .icon { --u: calc(var(--px) * .5); }
 #own .links > span { position: relative; }
 /* What is fused hangs together: the first one large, the others small behind it. The longer the chain, the closer they stand. */
-.links { display: flex; align-items: flex-end; } .links > span { flex: 0 1 auto; min-width: 0; } .links > span:last-child { flex: none; } .links .link { margin-left: calc(-3 * var(--px)); }
+.links { display: flex; align-items: flex-end; max-width: 100%; } .links > span { flex: 0 1 auto; min-width: 0; } .links > span:last-child { flex: none; } .links .link { margin-left: calc(-3 * var(--px)); }
 #own .link .icon { --u: calc(var(--px) * .5); } #own .link em { display: none; }
 #own > div { flex-wrap: wrap; max-width: 44vw; } #own .links { max-width: calc(110 * var(--px)); }
 #own em { position: absolute; right: 0; bottom: calc(-1 * var(--px)); font-size: max(12px, calc(var(--small) * .8)); color: var(--bright); text-shadow: 1px 1px 0 var(--ink), -1px 1px 0 var(--ink), 1px -1px 0 var(--ink), -1px -1px 0 var(--ink); }
@@ -72,7 +72,7 @@
 #screen .gain { color: #aaff5a; }
 .table { display: grid; gap: calc(3 * var(--px)); width: calc(118 * var(--px)); } .lots { display: grid; gap: calc(2 * var(--px)); } .lots p { color: var(--dull); }
 .lot { display: flex; gap: calc(4 * var(--px)); align-items: center; text-align: left; padding: calc(2 * var(--px)) calc(3 * var(--px)); background: #2b2030; color: var(--pale); min-height: 40px; } .lot:hover { background: #3a2c49; } .lot .icon { --u: calc(var(--px) * .5); } .lot span { color: var(--dull); } .lot b, .lot div > span { display: block; } .lot.full { opacity: .55; }
-.chains { display: grid; gap: calc(4 * var(--px)); width: 100%; } .chain { display: grid; justify-items: center; gap: calc(2 * var(--px)); } .chain .icon { --u: calc(var(--px) * .75); } #screen .chain b { color: #c8ff8a; }
+.chains { display: grid; gap: calc(4 * var(--px)); width: 100%; } .chain { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: calc(2 * var(--px)); } .chain .icon { --u: calc(var(--px) * .75); } #screen .chain b { color: #c8ff8a; }
 .note.fused { border-color: #6bc84a; } .note.fused b { color: #c8ff8a; } .note .links { display: flex; flex: none; max-width: calc(70 * var(--px)); } .note .links, .note .links span { margin-top: 0; } .note .link .icon { --u: calc(var(--px) * .75); }
 
 /* ---- news ---- */
@@ -154,12 +154,14 @@
 .card .bond.wakes { padding: calc(3 * var(--px)); background: #3a2a14; } .card .bond.wakes .icon { --u: calc(var(--px) * .75); opacity: 1; }
 .wakes b { color: var(--gold) !important; } .card .wakes span { color: var(--pale); }
 
-.sheet { display: grid; justify-items: center; gap: calc(6 * var(--px)); max-width: min(94%, calc(330 * var(--px))); max-height: 94%; overflow-y: auto; padding: calc(9 * var(--px)) calc(12 * var(--px)); background: #17111ff2; box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(2 * var(--px)) var(--ink); text-align: center; pointer-events: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.sheet { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: calc(6 * var(--px)); max-width: min(94%, calc(330 * var(--px))); max-height: 94%; overflow-y: auto; padding: calc(9 * var(--px)) calc(12 * var(--px)); background: #17111ff2; box-shadow: 0 0 0 var(--px) var(--line), 0 0 0 calc(2 * var(--px)) var(--ink); text-align: center; pointer-events: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .sheet h2 { font: calc(var(--title) * .8)/1 var(--font-title) !important; }
 #screen .lost h2 { color: var(--red); } #screen .dawn h2 { color: var(--gold); }
 .sheet h3 { color: var(--gold); }
 /* On a small screen the sheet scrolls, but its button stays in reach. */
-.sheet .row { margin-top: calc(3 * var(--px)); position: sticky; bottom: calc(-9 * var(--px)); width: 100%; padding: calc(4 * var(--px)) 0 calc(9 * var(--px)); margin-bottom: calc(-9 * var(--px)); background: linear-gradient(#17111f00, #17111f 30%); }
+.sheet .row { margin-top: calc(3 * var(--px)); position: sticky; bottom: calc(-9 * var(--px)); width: 100%; padding: calc(4 * var(--px)) 0 calc(9 * var(--px)); margin-bottom: calc(-9 * var(--px)); background: linear-gradient(#17111f00, #17111f 30%); column-gap: calc(3 * var(--px)); }
+/* Four of them stand side by side on a desktop, whatever they count. */
+.sheet .row .quiet { padding-inline: calc(6 * var(--px)); }
 .owning { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(84 * var(--px)), 1fr)); gap: calc(4 * var(--px)) calc(8 * var(--px)); width: 100%; text-align: left; }
 .owning > div, .bonds .bond { display: flex; gap: calc(4 * var(--px)); align-items: center; }
 .owning > div > div { flex: 1; }
@@ -207,6 +209,19 @@
 .way { display: flex; align-items: center; gap: calc(4 * var(--px)); margin-top: calc(2 * var(--px)); } .way > div { flex: 1; height: calc(2 * var(--px)); background: #33273f; } .way em { color: var(--dull); white-space: nowrap; }
 .book .row { position: static; margin: 0; padding: 0; background: none; }
 
+/* ---- the Combo-Dex ---- */
+.hint { grid-column: 1 / -1; color: var(--dull); text-align: center; } .feat .of { color: var(--pale); } .mine { font-style: normal; color: var(--dull); } .mine.have { color: #c8ff8a; }
+.feat u { text-decoration: none; color: var(--ink); background: var(--gold); padding: 0 calc(2 * var(--px)); margin-left: calc(2 * var(--px)); } .feat > .links { display: flex; flex: none; margin: 0; } .feat > .links span { margin-top: 0; } .feat > .links .icon { --u: calc(var(--px) * .75); } .feat:not(.got) > .links { filter: grayscale(1) brightness(.45); }
+#leaf.fusions { grid-template-columns: auto minmax(0, 1fr); gap: calc(4 * var(--px)) calc(6 * var(--px)); }
+.shelf { display: grid; grid-template-columns: repeat(8, auto); gap: var(--px); align-content: start; }
+.spot { position: relative; display: grid; place-items: center; padding: calc(.5 * var(--px)); background: #120d19; } .spot .icon { --u: calc(var(--px) * .75); filter: grayscale(1) brightness(.5); } .spot:hover { background: #33273f; }
+.spot.got { background: #2b2030; } .spot.got .icon { filter: none; } .spot.have { box-shadow: inset 0 0 0 max(1px, calc(.5 * var(--px))) #6bc84a; } .spot.open { background: #a81824; } .spot.open .icon { filter: none; }
+.spot em { position: absolute; right: var(--px); bottom: 0; color: var(--gold); text-shadow: 1px 1px 0 var(--ink), -1px 1px 0 var(--ink), 1px -1px 0 var(--ink), -1px -1px 0 var(--ink); }
+.about { display: grid; gap: calc(3 * var(--px)); align-content: start; min-width: 0; } .head, .combo { display: flex; gap: calc(4 * var(--px)); align-items: center; } .head span, .combo b, .combo div > span { display: block; } .head span { color: var(--dull); } #screen .about p b { color: #c8ff8a; }
+.combo { padding: calc(2 * var(--px)) calc(3 * var(--px)); background: #2b2030; box-shadow: inset var(--px) 0 0 #6bc84a; } .combo > div { flex: 1; min-width: 0; } #screen .combo b { color: #c8ff8a; } .combo .links { flex: none; } .combo .icon { --u: calc(var(--px) * .75); }
+.about .hint { text-align: left; } .rest { display: flex; flex-wrap: wrap; } .rest .icon { --u: calc(var(--px) * .5); filter: grayscale(1) brightness(.45); } .rest .have .icon { filter: none; }
+#leaf > .chain { grid-column: 1 / -1; }
+
 /* Upright or narrow: the cards lie one below the other. */
 @media (max-aspect-ratio: 1/1) {
   .title { font-size: calc(var(--title) * .75); }
@@ -221,7 +236,7 @@
   #toast { padding-top: calc(88 * var(--px)); } .note { max-width: 94%; }
   .deeds > div { grid-template-columns: auto 40% 1fr auto; }
   #feat { bottom: calc(env(safe-area-inset-bottom) + 34 * var(--px)); }
-  .sheet.book { height: 94%; padding: calc(6 * var(--px)); } #leaf { grid-template-columns: 1fr; }
+  .sheet.book { height: 94%; padding: calc(6 * var(--px)); } #leaf, #leaf.fusions { grid-template-columns: minmax(0, 1fr); } .shelf { grid-template-columns: repeat(8, 1fr); } .spot { padding: calc(2 * var(--px)) 0; }
   .bench { max-height: 66%; } .bench header { flex-wrap: wrap; } .bench h2 { flex: 1; } #bench-time { order: 1; flex: 1 0 100%; } .ideas, .stock { grid-template-columns: 1fr; } .table { width: 100%; }
   #own > div { max-width: 70vw; }
 }

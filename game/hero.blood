@@ -104,8 +104,9 @@ pub fn World.join(mut w: World, move name: str, place: Place = .Graveyard) -> u6
     }
     let h = w.fresh_hero(move name)
     // Whoever is late gets most of what the others have learnt, as levels to choose.
-    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), 1) }
+    if many > 0.0 { h.owed = std.num.max((sum / many * CAUGHT_UP).to_i64(), 1) }
     h.level = h.owed
+    h.given = if many > 0.0 { h.owed } else { 0 }
     let slot = w.heroes.len()
     for i in 0..w.heroes.len() {
         if !w.heroes[i].here {

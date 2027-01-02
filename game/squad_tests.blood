@@ -163,6 +163,111 @@ test "whatever is new stays fused when it changes hands" {
     assert !c.fits([(.Weapon(.Goose), 3)]) && c.fits([(.Weapon(.Fang), 3)]) && c.fits([(.Gift(.Might), 3)])
 }
 
+test "what has lost its first weapon on the way finds another one for the front" {
+    let b = Build.new()
+    b.raise(.Weapon(.Goose))
+    b.put_in([(.Weapon(.Goose), 3), (.Gift(.Might), 2), (.Weapon(.Piano), 2), (.Weapon(.Bats), 1)])
+    let (might, piano, bats) = (Thing.Gift(.Might).number(), Weapon.Piano.tag(), Weapon.Bats.tag())
+    must(b.chain(might) == [piano, might, bats] && b.places() == (2, 0) && b.has(.Goose) == 4, "${b.chain(might)}")
+    // So it takes the place of a weapon, and there has to be one.
+    let c = Build.new()
+    for k in 0..SLOTS { c.raise(.Weapon(Weapon.values()[k])) }
+    assert !c.fits([(.Weapon(.Fang), 1), (.Gift(.Might), 2), (.Weapon(.Piano), 2)]) && c.fits([(.Weapon(.Fang), 1), (.Gift(.Might), 2)])
+}
+
+test "nobody finds a cool bench by going from one house to the next and back" {
+    let w = squad(2)
+    w.heroes[1].x = 430.0
+    w.clock = 150.0
+    for _ in 0..20 { if w.houses.len() == 0 { w.step() } }
+    if w.houses.len() == 1 { w.houses.push(House { id: w.id(), x: w.houses[0].x + 400.0, y: w.houses[0].y, lots: [] }) }
+    for k in 0..6 { w.learn(0, .Gift(Gift.values()[k])) }
+    for turn in 0..6 {
+        w.heroes[0].x = w.houses[turn % 2].x
+        w.heroes[0].y = w.houses[turn % 2].y
+        w.step()
+        for idea in w.heroes[0].build.ideas(turn) { w.work(0, .Fuse, idea.0.number(), idea.1.number()) }
+    }
+    assert w.heroes[0].tally[Deed.Fused.place()] == WELDS && w.heroes[0].tally[Deed.Sheltered.place()] == 1
+}
+
+test "nobody gains by leaving everything on the table and coming back as somebody new" {
+    for company in [1u64, 2] {
+        let w = sheltering(company)
+        for i in 0..company {
+            for n in 0..12 { for _ in 0..4 { w.learn(i, if n < 5 { .Weapon(Weapon.values()[n]) } else { .Gift(Gift.values()[n]) }) } }
+            w.heroes[i].level = w.heroes[i].build.learnt()
+        }
+        let before = w.heroes[0].build.learnt()
+        for n in 0..THINGS { w.work(0, .Lay, n, 0) }
+        let down = before - w.heroes[0].build.learnt()
+        must(down > 0 && down <= before * 3 / 10 + 1, "$down of $before laid down")
+        let anew = w.join("anew")
+        w.heroes[anew].x = w.houses[0].x
+        w.heroes[anew].y = w.houses[0].y
+        assert w.houses[0].lots.len() > 0
+        w.leave(0)
+        w.fate(anew)
+        w.step()
+        for lot in w.houses[0].lots.clone() { w.work(anew, .Take, (lot.id % 65536).to_u64(), 0) }
+        let b = w.heroes[anew].build
+        must(b.learnt() + b.surges <= before + 1, "$before levels became ${b.learnt() + b.surges}")
+    }
+}
+
+test "what one was given for coming late one cannot give away" {
+    let w = sheltering(1)
+    for n in 0..12 { for _ in 0..3 { w.learn(0, if n < 5 { .Weapon(Weapon.values()[n]) } else { .Gift(Gift.values()[n]) }) } }
+    w.heroes[0].level = 44
+    let before = w.heroes[0].build.learnt()
+    for visit in 0..3 {
+        let late = w.join("late")
+        w.heroes[late].x = w.houses[0].x
+        w.heroes[late].y = w.houses[0].y
+        w.fate(late)
+        let had = w.heroes[late].build.learnt()
+        must(w.heroes[late].given == 30 && had >= 25, "${w.heroes[late].given} given, $had learnt")
+        w.step()
+        for n in 0..THINGS { w.work(late, .Lay, n, 0) }
+        for lot in w.houses[0].lots.clone() { w.work(0, .Take, (lot.id % 65536).to_u64(), 0) }
+        assert w.heroes[0].build.learnt() == before && w.heroes[0].build.surges == 0
+        // What has been learnt since then may go.
+        if visit == 0 {
+            for _ in 0..7 { w.learn(late, .Weapon(.Goose)) }
+            w.work(late, .Lay, Weapon.Goose.tag(), 0)
+            assert w.houses[0].lots.len() == 1 && w.heroes[late].build.has(.Goose) == 0
+            w.work(late, .Take, (w.houses[0].lots[0].id % 65536).to_u64(), 0)
+        }
+        w.leave(late)
+    }
+    // Whoever has been there from the start gives what they like, but not their last weapon.
+    assert w.heroes[0].given == 0 && w.heroes[0].build.may_lay(.Weapon(.Fang), 0) && !Build.new().may_lay(.Weapon(.Fang), 0)
+}
+
+test "whoever is full can still exchange, and nobody owns more than there are places for" {
+    let w = sheltering(2)
+    for i in 0..2 {
+        w.heroes[i].build = Build.new()
+        for k in 0..SLOTS { w.learn(i, .Weapon(Weapon.values()[i * SLOTS + k])) }
+    }
+    // Both lay one down, and each takes the other's.
+    for i in 0..2 { w.work(i, .Lay, i * SLOTS + 1, 0) }
+    for lot in w.houses[0].lots.clone() { w.work(1 - lot.by, .Take, (lot.id % 65536).to_u64(), 0) }
+    must(w.houses[0].lots.len() == 0 && w.heroes[0].build.owns(SLOTS + 1) && w.heroes[1].build.owns(1), "${w.houses[0].lots.len()} lots are left")
+    for i in 0..2 { assert w.heroes[i].build.places() == (SLOTS, 0) }
+    // Now one of them wants it all: the five of the other, and then their own again.
+    for k in 1..SLOTS { w.work(0, .Lay, if k == 1 { SLOTS + 1 } else { k }, 0) }
+    for k in 1..SLOTS { w.work(1, .Lay, if k == 1 { 1 } else { SLOTS + k }, 0) }
+    must(w.houses[0].lots.len() == 10, "${w.houses[0].lots.len()} lots")
+    for mine in [false, true] { for lot in w.houses[0].lots.clone() { if (lot.by == 0) == mine { w.work(0, .Take, (lot.id % 65536).to_u64(), 0) } } }
+    must(w.heroes[0].build.places() == (SLOTS, 0) && w.houses[0].lots.len() == 5, "${w.heroes[0].build.places()}")
+    let told = calm(mut w, STAY + 1.0)
+    // What finds no place at home is strength, and one is told so.
+    assert told.count { e => e.what is .Given && e.a == 0.0 && e.b >= THINGS.to_f64() } == 5
+    must(w.houses.len() == 0 && w.heroes[0].build.places() == (SLOTS, 0) && w.heroes[0].build.surges == 5, "${w.heroes[0].build.surges}")
+    assert w.heroes[1].build.places() == (1, 0) && w.heroes[1].build.surges == 0
+}
+
 test "orders are for company, and they need a breath" {
     let alone = squad(1)
     alone.order(0, .Run)

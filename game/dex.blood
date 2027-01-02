@@ -1,0 +1,145 @@
+/// The Combo-Dex: what goes together, and which of it one browser has seen so far. Bonds and reactions are known from the rest of the record (feats.blood);
+/// what was fused to what is kept here.
+namespace game
+
+/// Two marks that meet on one of the dead (blows.blood).
+@derive(Copy, Eq, std.Name, std.Variants, std.EnumTag)
+pub enum Reaction { Steam, Burst, Shatter }
+
+/// Any two things can be fused, in whatever order.
+pub const PAIRS: u64 = THINGS * (THINGS - 1) / 2
+/// Everything that can be in it.
+pub fn combos() -> u64 { Bond.count() + Reaction.count() + PAIRS }
+
+pub fn Reaction.title(r: Reaction) -> str {
+    match r {
+        .Steam => "Steam"
+        .Burst => "Bad Air"
+        .Shatter => "Broken Ice"
+    }
+}
+/// What has to meet.
+pub fn Reaction.of(r: Reaction) -> str {
+    match r {
+        .Steam => "Fire and frost"
+        .Burst => "Fire and venom"
+        .Shatter => "Ice and a heavy blow"
+    }
+}
+pub fn Reaction.does(r: Reaction) -> str {
+    match r {
+        .Steam => "Whoever burns and is chilled as well goes up in steam, and it scalds everybody around."
+        .Burst => "Whoever burns with enough venom in them explodes."
+        .Shatter => "Whoever is frozen shatters under a heavy or critical hit, and the splinters hurt the rest."
+    }
+}
+/// Weapons that bring what it takes.
+pub fn Reaction.halves(r: Reaction) -> (Thing, Thing) {
+    match r {
+        .Steam => (.Weapon(.Pyre), .Weapon(.Rime))
+        .Burst => (.Weapon(.Pyre), .Weapon(.Miasma))
+        .Shatter => (.Weapon(.Rime), .Weapon(.Stake))
+    }
+}
+priv fn Reaction.deed(r: Reaction) -> Deed {
+    match r {
+        .Steam => .Steam
+        .Burst => .Bursts
+        .Shatter => .Shatters
+    }
+}
+
+pub fn Record.knows(r: Record, b: Bond) -> bool { r.has(Goal.Bound(b).key()) }
+/// How often it has happened in all nights together.
+pub fn Record.reacted(r: Record, x: Reaction) -> u64 { r.total[x.deed().place()] }
+
+/// Whose hits set off number `i` of a chain: those of the last weapon before it, and in a chain of gifts alone whoever comes before it.
+priv fn setter(chain: [u64], i: u64) -> u64 {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if thing_of(chain[k]) is .Weapon(_) { return chain[k] }
+    }
+    chain[i - 1]
+}
+/// Can there be such a chain? A weapon is in front if there is one, and nothing is in it twice.
+priv fn sound(chain: [u64]) -> bool {
+    if chain.len() < 2 || chain.len() > THINGS { return false }
+    for i in 0..chain.len() {
+        if chain[i] >= THINGS || (chain[0] >= Weapon.count() && chain[i] < Weapon.count()) { return false }
+        for k in 0..i { if chain[k] == chain[i] { return false } }
+    }
+    true
+}
+/// Writes a chain down: every pair in it, and the whole of it if there was none as long. True: something of it is new.
+priv fn Record.enter(mut r: Record, chain: [u64]) -> bool {
+    if !sound(chain) { return false }
+    let fresh = chain.len() > r.longest.len()
+    if fresh {
+        r.longest.clear()
+        for n in chain { r.longest.push(n) }
+    }
+    for i in 1..chain.len() {
+        let k = setter(chain, i) * THINGS + chain[i]
+        if !r.fused[k] { fresh = true }
+        r.fused[k] = true
+    }
+    fresh
+}
+/// Everything that is fused in this build has been seen now.
+pub fn Record.note(mut r: Record, b: Build) -> bool {
+    let fresh = false
+    for h in b.heads() { if r.enter(b.chain(h)) { fresh = true } }
+    fresh
+}
+/// Has `b` gone off where `a` hit?
+pub fn Record.tried(r: Record, a: u64, b: u64) -> bool { r.fused[a * THINGS + b] }
+/// How many of the others this one has been fused to, and how many pairs there have been in all. In which order does not matter.
+pub fn Record.mates(r: Record, n: u64) -> u64 {
+    let out: u64 = 0
+    for k in 0..THINGS { if r.tried(n, k) || r.tried(k, n) { out += 1 } }
+    out
+}
+pub fn Record.pairs(r: Record) -> u64 {
+    let out: u64 = 0
+    for a in 0..THINGS { for b in 0..a { if r.tried(a, b) || r.tried(b, a) { out += 1 } } }
+    out
+}
+pub fn Record.bonds(r: Record) -> u64 { Bond.values().count { b => r.knows(b) } }
+pub fn Record.reactions(r: Record) -> u64 { Reaction.values().count { x => r.reacted(x) > 0 } }
+/// How much of it has been found.
+pub fn Record.found(r: Record) -> u64 { r.bonds() + r.reactions() + r.pairs() }
+
+// ---- as it is kept: `goose>piano`, and the longest chain in one piece ----
+
+priv fn Thing.name(t: Thing) -> str {
+    match t {
+        .Weapon(w) => "${w.name()}"
+        .Gift(g) => "${g.name()}"
+    }
+}
+priv fn spelled(chain: [u64]) -> str {
+    let out = ""
+    for n in chain {
+        if out.len() > 0 { out.push(">") }
+        out.push(thing_of(n).name())
+    }
+    out
+}
+pub fn Record.write_chains(r: Record) -> str {
+    let out = ""
+    let whole = Record.new()
+    let _ = whole.enter(r.longest)
+    for a in 0..THINGS { for b in 0..THINGS { if r.tried(a, b) && !whole.tried(a, b) { out.push("${spelled([a, b])} ") } } }
+    if r.longest.len() > 0 { out.push("${spelled(r.longest)} ") }
+    out
+}
+/// False: this word is no chain.
+pub fn Record.read_chain(mut r: Record, word: str) -> bool {
+    let parts = std.text.split(word, ">")
+    if parts.len() < 2 { return false }
+    let chain: Vec<u64> = []
+    for p in parts { for n in 0..THINGS { if thing_of(n).name() == p { chain.push(n) } } }
+    if chain.len() == parts.len() { let _ = r.enter(chain) }
+    true
+}

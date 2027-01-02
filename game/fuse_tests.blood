@@ -109,6 +109,64 @@ test "a longer chain is stronger and larger" {
     }
 }
 
+priv fn extent(s: Spec) -> f64 { if s.size > 0.0 { s.size } else { s.reach } }
+test "what a chain adds ends with its sixth link, and the page says the same" {
+    let all: Vec<(Thing, i64)> = []
+    for k in Weapon.values() { all.push((.Weapon(k), 2)) }
+    let w = arena(all, 0, 1.0)
+    let sizes: Vec<f64> = []
+    for k in 0..Weapon.count() { sizes.push(extent(w.heroes[0].arms[k].spec)) }
+    for n in 1..Weapon.count() {
+        assert w.heroes[0].build.fuse(.Weapon(.Fang), thing_of(n))
+        w.changed(0)
+        let (strong, large) = chain_strength(n + 1)
+        // Every weapon in it, whether it has a size or only reaches.
+        for k in 0..=n { must(std.f64.abs(w.heroes[0].arms[k].boost - 1.0 - strong.to_f64() / 100.0) < 0.001 && std.f64.abs(extent(w.heroes[0].arms[k].spec) / sizes[k] - 1.0 - large.to_f64() / 100.0) < 0.001, "${Weapon.values()[k].name()} in a chain of ${n + 1}") }
+        assert strong <= 15 && large <= 20 && (n < 7 || (strong, large) == chain_strength(7))
+    }
+}
+
+/// Damage a second to one who hardly falls, by a hunter of level 50. `one`: the first two of these are fused.
+priv fn against_one(owned: Vec<(Thing, i64)>, one: bool) -> f64 {
+    let w = arena(owned, 0, 1.0)
+    w.heroes[0].level = 50
+    if one { assert w.heroes[0].build.fuse(owned[0].0, owned[1].0) }
+    w.changed(0)
+    for _ in 0..40 {
+        w.foes.clear()
+        w.spawn(.Choir, w.heroes[0].x + 50.0, w.heroes[0].y, false)
+        w.foes[0].life = 900000.0
+        w.foes[0].most = 1000000.0
+        let _ = calm(mut w, 0.5)
+    }
+    let sum: f64 = 0.0
+    for d in w.heroes[0].dealt { sum += d }
+    sum / 20.0
+}
+test "no gift that has hardly been learnt decides a night because it is fused" {
+    let worst = ""
+    for k in [Weapon.Storm, .Fang, .Skulls] {
+        for g in Gift.values() {
+            let owned: Vec<(Thing, i64)> = [(.Weapon(k), 8), (.Gift(g), 1), (.Weapon(.Stake), 8), (.Weapon(.Reaper), 8)]
+            let (apart, one) = (against_one(owned, false), against_one(owned, true))
+            if one > apart * 1.6 { worst.push("${chain_title([k.tag(), Thing.Gift(g).number()])}: ${apart.to_i64()} becomes ${one.to_i64()}. ") }
+        }
+    }
+    must(worst.len() == 0, worst)
+}
+test "a heart in a chain is a breath, not a wall" {
+    let w = arena([(.Weapon(.Storm), 8), (.Gift(.Heart), 10), (.Gift(.Stride), 1), (.Gift(.Frenzy), 8)], 20, 100000.0)
+    assert w.heroes[0].build.fuse(.Weapon(.Storm), .Gift(.Heart)) && w.heroes[0].build.fuse(.Weapon(.Storm), .Gift(.Stride))
+    w.changed(0)
+    let (safe, quick): (f64, f64) = (0.0, 0.0)
+    for _ in 0..1200 {
+        let _ = calm(mut w, 0.1)
+        if w.heroes[0].ward > 0.0 { safe += 0.1 }
+        if w.heroes[0].quick > 0.0 { quick += 0.1 }
+    }
+    must(safe > 5.0 && safe < 30.0 && quick > 10.0 && quick < 45.0, "safe for ${safe.to_i64()} s and quick for ${quick.to_i64()} s of 120")
+}
+
 test "every chain has a name and says what it does" {
     let names: Vec<str> = []
     for a in 0..THINGS {
