@@ -28,8 +28,9 @@ pub enum Goal {
     Spotless
     /// So many others in the night.
     Company(u64)
-    /// So many of the six bosses slain in the same night.
+    /// So many bosses slain in the same night, and all three of the carnival in the same show.
     Thrones(u64)
+    Rings
     /// Fallen before the first minute was over.
     Hasty
     /// What only the page can know: out there in the first hour after midnight, under a name the dead know, and with the book open while a boss is about.
@@ -97,7 +98,7 @@ priv fn Chapter.list(c: Chapter) -> Vec<(Goal, str)> {
         ]
         .Carnival => [
             (.Once(.Acts, 1), "Admit One"), (.Once(.Acts, 4), "Front Row Seat"), (.Once(.Acts, 8), "Still in Your Seat"), (.Once(.Acts, 12), "The Grand Finale")
-            (.Ever(.Curtains, 1), "Curtain Call"), (.Ever(.Curtains, 3), "Standing Ovation"), (.Ever(.Curtains, 10), "Ran Away With the Circus"), (.Thrones(6), "Double Bill")
+            (.Ever(.Curtains, 1), "Curtain Call"), (.Ever(.Curtains, 3), "Standing Ovation"), (.Ever(.Curtains, 10), "Ran Away With the Circus"), (.Rings, "Three-Ring Circus")
             (.Slay(.Clown, 2000), "Nobody Laughed"), (.Slay(.Acrobat, 2000), "Without a Net"), (.Slay(.Balloon, 1000), "Party Pooper"), (.Slay(.Mime, 1000), "Famous Last Words")
             (.Slay(.Jack, 1000), "Back in the Box"), (.Slay(.Horse, 500), "Get Off the Carousel"), (.Slay(.Juggler, 400), "Butterfingers"), (.Slay(.Pyramid, 500), "A Pyramid Scheme")
             (.Slay(.FireEater, 400), "Heartburn"), (.Slay(.Stilts, 400), "Timber!"), (.Slay(.Strongman, 250), "Skipped Leg Day")
@@ -235,6 +236,7 @@ priv fn Goal.key(g: Goal) -> str {
         .Spotless => "spotless"
         .Company(n) => "company-$n"
         .Thrones(n) => "thrones-$n"
+        .Rings => "rings"
         .Hasty => "hasty"
         .Midnight => "midnight"
         .Named => "named"
@@ -290,7 +292,8 @@ pub fn Goal.does(g: Goal) -> str {
         .Few(n) => "Hold out for ${span(FEW_FOR)} with no more than $n weapons."
         .Spotless => "See the sun rise without having fallen."
         .Company(n) => "Be out there with ${some(n, "one other hunter", "other hunters")}."
-        .Thrones(n) => "Be there when ${if n == 2 { "two" } else if n == 3 { "three" } else { "all six" }} bosses fall in one night."
+        .Thrones(n) => "Be there when ${if n == 2 { "two" } else { "all three" }} bosses fall in one night."
+        .Rings => "Be there when all three bosses of the carnival fall in one show."
         .Hasty => "Fall before your first minute is over."
         .Midnight => "Be out there in the first hour after midnight, by your own clock."
         .Named => "Hunt under a name that the dead have long known."
@@ -404,9 +407,9 @@ priv fn Goal.omen(g: Goal) -> str {
             .FacedDigger => "Five minutes into the night somebody puts a spade to the ground. The hole is about your size."
             .FacedChoir => "Ten minutes in, the ground begins to sing. Hold out and hear it."
             .FacedCountess => "Fifteen minutes in, the moon turns red and she comes down from it. Behind her lies the morning."
-            .FacedCar => "Three minutes into the show somebody honks behind the tents. There is always room for one more."
-            .FacedWheel => "Six minutes into the show a bolt comes loose, and the largest thing at the fair goes for a walk."
-            .FacedMaster => "Ten minutes into the show the drums roll, and he comes to see who is still in the audience."
+            .FacedCar => "Five minutes into the show somebody honks behind the tents. There is always room for one more."
+            .FacedWheel => "Ten minutes into the show a bolt comes loose, and the largest thing at the fair goes for a walk."
+            .FacedMaster => "Fifteen minutes into the show the drums roll, and he comes to see who is still in the audience."
             _ => g.does()
         }
         .Slay(k, 1) => match k {
@@ -515,6 +518,7 @@ pub fn Goal.way(g: Goal, r: Record, b: Build, at: Around) -> (u64, u64) {
         .Spotless => (if r.seen[Deed.Dawns.place()] > 0 && r.seen[Deed.Falls.place()] == 0 { 1 } else { 0 }, 1)
         .Company(n) => (at.others, n)
         .Thrones(n) => (Kind.values().count { k => k.breed().boss && r.seen[k.place()] > 0 }, n)
+        .Rings => (Kind.values().count { k => k.breed().boss && k.home() is .Carnival && r.seen[k.place()] > 0 }, 3)
         .Hasty => (if r.seen[Deed.Falls.place()] > 0 && r.seen[Deed.Time.place()] < 60 { 1 } else { 0 }, 1)
         // A minute out there, so that it is a night and not a glance at the clock.
         .Midnight => (if at.hour == 0 && r.seen[Deed.Time.place()] >= 60 { 1 } else { 0 }, 1)

@@ -217,7 +217,7 @@ test "the hints say when each boss comes" {
         must((feats().any { f => f.goal.boss() == .Some(k) && f.says(r).starts_with("$word minutes") }), word)
     }
     // At the carnival they count from the first act.
-    for (k, word, n) in [(Kind.ClownCar, "Three", 3.0f64), (.BigWheel, "Six", 6.0), (.Ringmaster, "Ten", 10.0)] {
+    for (k, word, n) in [(Kind.ClownCar, "Five", 5.0f64), (.BigWheel, "Ten", 10.0), (.Ringmaster, "Fifteen", 15.0)] {
         assert std.f64.floor((k.hour() - NIGHT) / 60.0) == n
         must((feats().any { f => f.goal.boss() == .Some(k) && f.says(r).starts_with("$word minutes into the show") }), word)
     }

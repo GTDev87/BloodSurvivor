@@ -18,9 +18,8 @@ pub fn main() fails { std.sys.IoError } {
         let seed = arg(args, 2, 1)
         // What they do in safe houses: 0 nothing, 1 fuse one pair in each, 2 fuse whatever they can.
         let fusing = arg(args, 3, 1)
-        // Where: 0 the graveyard, 1 the carnival straight away, 2 first one and then, if it is won, the other. Of these only the second half is counted by minutes.
-        let way = arg(args, 4, 0)
-        let dawns: f64 = 0.0
+        // Where: 0 the graveyard, 1 the carnival.
+        let fair = arg(args, 4, 0) == 1
         let links: f64 = 0.0
         // By minute: how many nights came so far, and sums over them.
         let reached = Vec.filled<f64>(26, 0.0)
@@ -50,10 +49,9 @@ pub fn main() fails { std.sys.IoError } {
         for n in 0..nights {
             let came = [-1.0f64, -1.0, -1.0, -1.0, -1.0, -1.0]
             let w = game.World.new(((n + seed * 1000) * 7919 + 17).to_u32())
-            for _ in 0..players { let _ = w.join("bot", if way == 1 { .Carnival } else { .Graveyard }) }
+            for _ in 0..players { let _ = w.join("bot", if fair { .Carnival } else { .Graveyard }) }
             let first: Option<u64> = .None
-            let begins = w.ticks
-            while w.phase is .Night && w.clock < if w.place is .Carnival { 2200.0 } else { 1500.0 } {
+            while w.phase is .Night && w.minute() < 25.0 {
                 for h in 0..players {
                     pick(mut w, h)
                     visit(mut w, h, fusing)
@@ -80,13 +78,8 @@ pub fn main() fails { std.sys.IoError } {
                     } }
                 }
                 w.events.clear()
-                if way == 2 && w.phase is .Dawn && w.place is .Graveyard {
-                    dawns += 1.0
-                    w.go_on()
-                    begins = w.ticks
-                }
-                if (w.ticks - begins) % 1800 == 0 && (way != 2 || w.place is .Carnival) {
-                    let m = std.num.min((w.ticks - begins) / 1800, 25)
+                if w.ticks % 1800 == 0 {
+                    let m = std.num.min(w.ticks / 1800, 25)
                     reached[m] += 1.0
                     foes[m] += w.foes.len().to_f64()
                     for h in w.heroes {
@@ -97,11 +90,11 @@ pub fn main() fails { std.sys.IoError } {
             }
             let is_won = if w.phase is .Dawn { 1.0 } else { 0.0 }
             won += is_won
-            if w.place is .Carnival && !(w.phase is .Dawn) { acts[game.act_at(w.clock)] += 1.0 }
+            if fair && !(w.phase is .Dawn) { acts[game.act_at(w.clock)] += 1.0 }
             if first is .Some(k) {
                 begun[k] += 1.0
                 begun_won[k] += is_won
-                begun_time[k] += w.clock / 60.0
+                begun_time[k] += w.minute()
             }
             for h in w.heroes {
                 links += h.build.longest().to_f64() / players.to_f64()
@@ -121,9 +114,9 @@ pub fn main() fails { std.sys.IoError } {
                 }
             }
         }
-        let out = "$nights nights with $players: won ${mean(won * 100.0, if way == 2 { dawns } else { nights.to_f64() })}%${if way == 2 { " of the ${dawns.to_i64()} that got to the carnival" } else { "" }}, falls ${mean(falls, nights.to_f64())} a night, longest chain ${mean(links, nights.to_f64())}, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
+        let out = "$nights nights with $players: won ${mean(won * 100.0, nights.to_f64())}%, falls ${mean(falls, nights.to_f64())} a night, longest chain ${mean(links, nights.to_f64())}, ${took / steps / 100}/10 us a step, slowest ${slowest / 1000} us ($crowded), most shots $shots_most\nminute  nights  level  foes  life%\n"
         for m in 1..26 { if reached[m] > 0.0 { out.push("  $m\t${reached[m].to_i64()}\t${mean(level[m], reached[m])}\t${mean(foes[m], reached[m])}\t${mean(life[m] * 100.0, reached[m])}\n") } }
-        if way > 0 {
+        if fair {
             out.push("lost in act:")
             for n in acts { out.push(" ${n.to_i64()}") }
             out.push("\n")

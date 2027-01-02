@@ -5,9 +5,6 @@ namespace game
 pub const SHARING: f64 = 420.0
 /// So long whoever has new cards before them is safe, unless they choose sooner.
 pub const SHELTER: f64 = 4.0
-/// Nobody comes to the carnival with empty hands: whoever did not fight their way there has so many levels to spend at the gate, and more time for it.
-pub const ARMED: i64 = 40
-priv const GATE: f64 = 12.0
 /// Seconds until the fallen rise by themselves, and that a friend needs to raise them.
 pub const RISING: f64 = 20.0
 pub const RAISING: f64 = 3.0
@@ -56,9 +53,9 @@ pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
         traits: Traits {}
         arms: []
         bonds: Vec.filled(Bond.count(), false)
-        level: w.first_level()
+        level: 1
         blood: 0.0
-        owed: w.first_level()
+        owed: 1
         offer: []
         offer_number: 0
         ward: 0.0
@@ -90,9 +87,6 @@ pub fn World.fresh_hero(mut w: World, move name: str) -> Hero {
     h
 }
 
-/// With what a hunter begins here.
-priv fn World.first_level(w: World) -> i64 { if w.place is .Carnival { ARMED } else { 1 } }
-
 /// Someone walks in. Gives the slot. `place`: where the night is to be if nobody else is there yet.
 pub fn World.join(mut w: World, move name: str, place: Place = .Graveyard) -> u64 {
     // The first to come finds a night that has just begun.
@@ -110,7 +104,7 @@ pub fn World.join(mut w: World, move name: str, place: Place = .Graveyard) -> u6
     }
     let h = w.fresh_hero(move name)
     // Whoever is late gets most of what the others have learnt, as levels to choose.
-    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), w.first_level()) }
+    if many > 0.0 { h.owed = std.num.max((sum / many * 0.7).to_i64(), 1) }
     h.level = h.owed
     let slot = w.heroes.len()
     for i in 0..w.heroes.len() {
@@ -404,8 +398,8 @@ pub fn World.choose(mut w: World, i: u64, number: u8, card: u64) {
     let t = w.heroes[i].offer[card]
     w.heroes[i].idle = 0.0
     // Four seconds in all, however many cards follow one another. Only a first weapon begins them anew: until then
-    // the dead did not mind whoever held it. At the gate of the carnival there is more to choose, and more time.
-    let left = if w.heroes[i].armed() { w.heroes[i].shelter } else if w.place is .Carnival { GATE } else { SHELTER }
+    // the dead did not mind whoever held it.
+    let left = if w.heroes[i].armed() { w.heroes[i].shelter } else { SHELTER }
     w.heroes[i].offer.clear()
     w.heroes[i].owed -= 1
     w.learn(i, t)

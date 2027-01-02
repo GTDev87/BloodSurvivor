@@ -66,15 +66,13 @@ pub fn World.pick_kind(mut w: World) -> Kind {
 pub fn World.spawn(mut w: World, kind: Kind, x: f64, y: f64, elite: bool) {
     if w.foes.len() >= CROWD && !kind.breed().boss { return }
     let b = kind.breed()
-    let m = w.clock / 60.0
-    let show = w.place is .Carnival
-    let t = w.show_time()
+    let m = w.minute()
     // Where hunters stand together, they meet stronger dead.
     let mates = w.mates(x, y) * (1.0 - tender(m))
     let life = if b.boss {
         // Alone a fight of a minute; every further hunter makes it longer.
-        b.life * std.f64.pow(std.num.max(w.standing(), 1).to_f64(), 0.85) * (1.0 + std.f64.max(w.clock - kind.hour(), 0.0) / 60.0 * 0.1) * if show && w.fresh { 0.16 } else { 1.0 }
-    } else { b.life * if show { show_hard(t) * if w.fresh { 0.28 } else { 1.0 } } else { hard(m) } * (1.0 + 0.8 * std.f64.pow(mates, 0.7)) * if elite { 7.0 } else { 1.0 } * w.dice.between(0.85, 1.15) }
+        b.life * std.f64.pow(std.num.max(w.standing(), 1).to_f64(), 0.85) * (1.0 + std.f64.max(w.clock - kind.hour(), 0.0) / 60.0 * 0.1)
+    } else { b.life * hard(m) * (1.0 + 0.8 * std.f64.pow(mates, 0.7)) * if elite { 7.0 } else { 1.0 } * w.dice.between(0.85, 1.15) }
     // Whoever is alone in the night has nobody to lift them up, and is spared a little. For those who are
     // together the night does not wait while they read their cards, so the first minutes hit them less hard.
     let mild = if w.standing() < 2 && w.present() < 2 { 0.85 } else { 1.0 - 0.4 * tender(m) }
@@ -87,8 +85,8 @@ pub fn World.spawn(mut w: World, kind: Kind, x: f64, y: f64, elite: bool) {
         size: b.size * if elite { 1.4 } else { 1.0 }
         life
         most: life
-        speed: b.speed * w.dice.between(0.88, 1.12) * if show { 1.0 + 0.016 * std.f64.min(t, 12.0) } else { 1.0 + 0.012 * std.f64.min(m, 20.0) }
-        harm: b.harm * if show { if w.fresh { 1.2 + 0.2 * t } else { 2.8 + 0.25 * t } } else { 1.0 + 0.11 * m } * (1.0 + 0.07 * std.f64.min(mates, 5.0)) * if elite { 1.4 } else { 1.0 } * mild
+        speed: b.speed * w.dice.between(0.88, 1.12) * (1.0 + 0.012 * std.f64.min(m, 20.0))
+        harm: b.harm * (1.0 + 0.11 * m) * (1.0 + 0.07 * std.f64.min(mates, 5.0)) * if elite { 1.4 } else { 1.0 } * mild
         armour: b.armour * (1.0 + 0.1 * m)
         light: b.light * if elite { 0.3 } else { 1.0 }
         elite
@@ -121,9 +119,9 @@ pub fn Kind.hour(k: Kind) -> f64 {
         .Digger => 300.0
         .Choir => 600.0
         .Countess => 900.0
-        .ClownCar => 1100.0
-        .BigWheel => 1300.0
-        .Ringmaster => 1500.0
+        .ClownCar => NIGHT + 300.0
+        .BigWheel => NIGHT + 600.0
+        .Ringmaster => NIGHT + 900.0
         _ => 0.0
     }
 }
@@ -133,7 +131,7 @@ pub fn World.next_boss(w: World) -> Kind { BOSSES[std.num.min(w.bosses, BOSSES.l
 pub fn World.boss_hour(w: World) -> f64 { if w.bosses < if w.place is .Carnival { 6 } else { 3 } { w.next_boss().hour() } else { std.f64.MAX } }
 
 pub fn World.send_waves(mut w: World) {
-    let m = w.clock / 60.0
+    let m = w.minute()
     let standing = w.standing()
     if standing == 0 { return }
     if w.ticks % 15 == 0 {
@@ -142,7 +140,7 @@ pub fn World.send_waves(mut w: World) {
     }
     let armed = std.num.max(w.heroes.count { h => h.standing() && h.armed() }, 1)
     let show = w.place is .Carnival
-    let want = std.f64.min(if show { show_crowd(w.show_time()) } else { crowd(m) }, CROWD.to_f64() / armed.to_f64())
+    let want = std.f64.min(crowd(m), CROWD.to_f64() / armed.to_f64())
     for h in 0..w.heroes.len() {
         if !w.heroes[h].standing() || w.invited(h) { continue }
         // Twice a second, not for all heroes in the same step.
@@ -161,12 +159,12 @@ pub fn World.send_waves(mut w: World) {
             w.heroes[h].near += 1
             w.spawn(kind, x, y, false)
         }
-        // Twice a minute a ring closes in, and every so often one comes that is worth more.
+        // Twice a minute a ring closes in, at the carnival the stars of the act come on, and every so often one comes that is worth more.
         let beat = turn / 15
-        if show && beat % 32 == 6 && !w.heroes[h].hidden() { w.enter_stars(h) }
+        let all = std.num.max((std.f64.min(12.0 + m * 2.0, 34.0) * part).to_i64(), 5)
+        if show && m > 0.3 && beat % 48 == 30 && !w.heroes[h].hidden() { w.enter_stars(h, all) }
         if !show && m > 1.0 && beat % 60 == 50 && !w.heroes[h].hidden() {
             let kind = w.pick_kind()
-            let all = std.num.max((std.f64.min(12.0 + m * 2.0, 34.0) * part).to_i64(), 5)
             for j in 0..all {
                 let a = std.f64.TAU * j.to_f64() / all.to_f64()
                 let (x, y) = (w.heroes[h].x + std.f64.cos(a) * 345.0, w.heroes[h].y + std.f64.sin(a) * 222.0)

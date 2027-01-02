@@ -138,19 +138,19 @@ All who have the page open and want to go to the same place are there together o
 - **Fallen.** Stand beside a fallen friend for three seconds and they rise; after twenty seconds they rise by themselves beside someone who still stands. The night is lost only when all have fallen.
 - **Calling out.** With others near there are five buttons, or Q E R F and T (`game/squad.blood`). *To me*: a banner, and who stands by it strikes faster and is hurt less. *That one*: the strongest foe about is hurt more by everybody. *Run*: all are faster for three seconds and a half. *Help*: whoever comes first heals both. Ten seconds of breath between two of them. Those far away see an arrow.
 - **The tower.** T climbs on the shoulders of the nearest one, or on top of whoever is there already. The lowest walks, all shoot, and every further hunter makes all of them 12% stronger, up to eight. When one falls, those above stand on the ground again.
-- **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the road goes on to the carnival, or the next night begins among graves, for all, at level one.
+- **A night** lasts fifteen minutes. Slay the countess of the blood moon and the sun rises. Then the road goes on to the carnival, or the next night begins among graves, for all. Either way everybody begins at level one.
 
 ## The Red Carnival
 
 The second place (`game/carnival.blood`, `web/fair.blood`). The graveyard is slow, dark and lonely: a crowd closes in, and one thins it out. The carnival is a **show**: loud, coloured, quick, and everybody who works there has a trick of their own. What one learns in the graveyard is to stay away from what is near; what one learns here is to **see it coming and step aside**.
 
-**How one gets there.** By winning. Until a graveyard has been won the carnival is locked: its door on the title says so, and no end of a night offers it. Whoever was out there when the sun rose, however long, is asked at once and goes on with everything they have: weapons, fused things, levels, the count of the slain. There are 45 seconds to answer, because whoever does not stays behind; a place whose line has just broken goes along, and an answer survives a reload.
+**How one gets there.** By winning. Until a graveyard has been won the carnival is locked: its door on the title says so, and no end of a night offers it. Whoever was out there when the sun rose is asked at once. From then on the door stays open (it is kept in the browser, like the achievements), and one may also begin there.
 
-From then on the door stays open (it is kept in the browser, like the achievements), and one may also begin there: with 40 levels to choose at the gate and twelve seconds in which nobody minds them. The dead they meet are weaker than those who wait for the winners.
+**Everybody begins at level one there**, whoever has just won the graveyard as well. It was different at first: one went on with everything one had, or began with 40 levels to choose at the gate, and then there was nothing but cards for a minute, and nothing left to grow into. Now the carnival runs on the scale of the graveyard: fifteen minutes, bosses at five, ten and fifteen, the same strength and as many of the dead in the same minute, the same blood for a level. What makes it harder is who works there.
 
-**Both places at once** (`wire/grounds.blood`). Since not everybody may go everywhere, several nights can go on at the same time. Everybody who wants to go to the same place is out there together; whoever wants something else than the rest at the end of a night does not vote, but simply goes, and nobody has to wait for them. The title says for each place who is there, and shows the hunters of the one it points at. If friends are only at the carnival and one may go there, it points there by itself.
+**Both places at once** (`wire/grounds.blood`). Since not everybody may go everywhere, several nights can go on at the same time. Everybody who wants to go to the same place is out there together; whoever wants something else than the rest at the end of a night does not vote, but simply goes, and nobody has to wait for them. Those who have just won the graveyard see the show from its first act on, even if others are in the middle of theirs. The title says for each place who is there, and shows the hunters of the one it points at. If friends are only at the carnival and one may go there, it points there by itself.
 
-**The show** has twelve acts of fifty seconds. Each has a title, stars and a colour of its own, a playbill says so, and rockets go up. Its stars are more than three times as frequent as usual and enter every sixteen seconds in formation: clowns all around, acrobats from both sides at once, balloons as a wall, horses in a rank that is already running. After the twelfth act the ringmaster comes, and with him the show ends: ten minutes and his last number.
+**The show** has twelve acts of 75 seconds. Each has a title, stars and a colour of its own, a playbill says so, and rockets go up. Its stars are more than three times as frequent as usual and enter every twenty-four seconds in formation: clowns all around, acrobats from both sides at once, balloons as a wall, horses in a rank that is already running. After the twelfth act the ringmaster comes, and with him the show ends.
 
 **The ground** moves. Every fifth row of plots is a promenade that rolls, one to the east and the next to the west, at about half the pace of a walk. It carries hunters, the dead and spilt blood alike: with it one is quick, against it slow. Between them stand tents, stalls and posts with strings of bulbs.
 
@@ -167,15 +167,15 @@ From then on the door stays open (it is kept in the browser, like the achievemen
 | Fire Eater | 52 | takes a deep breath, then a cone of fire that follows slowly |
 | Man on Stilts | 44 | walks over everything, stops beside you and falls on you, full length |
 | Strongman | 190 | throws whoever stands next to him at you |
-| Clown Car | 150 000 | act 5. Revs, shoots off, overshoots, brakes, and everybody gets out; then pies |
-| Big Wheel | 420 000 | act 9. Came off its axle: rolls over everything, stands, and throws its bulbs about in spirals and rings with a way out |
-| Ringmaster | 1 300 000 | after act 12. The whip, rings of fire to jump through, in his hat and out of it behind you, and every act once more. At half his life the audience wants to see the car again |
+| Clown Car | 3000 | act 5. Revs, shoots off, overshoots, brakes, and everybody gets out; then pies |
+| Big Wheel | 17 000 | act 9. Came off its axle: rolls over everything, stands, and throws its bulbs about in spirals and rings with a way out |
+| Ringmaster | 62 000 | after act 12. The whip, rings of fire to jump through, in his hat and out of it behind you, and every act once more. At half his life the audience wants to see the car again |
 
 Whatever hits hard is shown first, for about half a second, on the ground: a lane, a cone, the shadow of whoever is thrown. What is thrown is slow and bright. That is why it may hurt so much.
 
-**Houses** there are caravans, five of them, between two promenades. **The ball** is only in the graveyard.
+**Houses** there are caravans, between two promenades, and open at the same hours. **The ball** is only in the graveyard.
 
-**How hard it is.** Bots alone in the night, with one pair fused in every house: they win 65% of the nights in the graveyard. Of those who go on to the carnival from there, about a third win that as well; of those who begin there, one in four (9 of 36). Either way it is lost anywhere from the fourth act to the last number, where the ringmaster gets a good share of them.
+**How hard it is.** Bots alone in the night, with one pair fused in every house: they win 60% of the nights in the graveyard (48 of 80) and 45% at the carnival (43 of 96), at the same level in the same minute. There it is lost anywhere from the fourth act to the last number, most often in the eleventh act. Three of them together win all of 16 nights in the graveyard and 13 of 16 at the carnival.
 
 ## What nobody expects
 

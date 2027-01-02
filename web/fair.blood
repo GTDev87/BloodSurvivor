@@ -462,7 +462,7 @@ pub fn App.look_there(mut a: App) {
 pub fn App.places(a: App) -> str {
     if a.again { return "" }
     let out = ""
-    for (place, name, begins) in [(game.Place.Graveyard, "The Graveyard", "Start here. You begin at level 1"), (.Carnival, "The Red Carnival", "Harder. You begin with ${game.ARMED} levels")] {
+    for (place, name, begins) in [(game.Place.Graveyard, "The Graveyard", "Start here"), (.Carnival, "The Red Carnival", "A bit harder, and full of tricks")] {
         let c = a.crowds[place.tag()]
         let there = if c.present == 0 { "" } else if c.hour < 0.0 { "${many(c.present, "hunter", "hunters")} there, between nights" } else { "${many(c.present, "hunter", "hunters")} there, ${clock(c.hour)} in" }
         let open = a.may_enter(place)

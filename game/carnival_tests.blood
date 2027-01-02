@@ -38,46 +38,53 @@ priv fn stand(mut w: World, kind: Kind, dx: f64, dy: f64) -> u64 {
 }
 priv fn tricks(events: [Event], kind: Kind) -> u64 { events.count { e => e.what is .Stunt && e.a == kind.tag().to_f64() } }
 
-test "whoever has won the graveyard goes on to the carnival with all they have" {
+test "everybody begins at the carnival as they do in the graveyard, also whoever comes from there" {
     let w = squad(3)
     w.heroes[1].fallen = 2.0
-    w.heroes[0].life = 5.0
     w.heroes[0].level = 61
-    w.heroes[0].tally[Deed.Far.place()] = 4
-    w.spawn(.Shambler, 50.0, 0.0, false)
-    w.spawn(.Countess, 50.0, 0.0, false)
     w.clock = 930.0
     w.bosses = 3
-    w.die(1, 0, .Fang, 9)
+    w.spawn(.Countess, 50.0, 0.0, false)
+    w.die(0, 0, .Fang, 9)
     assert w.phase is .Dawn
-    let (night, slain) = (w.night, w.heroes[0].slain)
-    let before = w.heroes[2].build.weapons.clone()
-    w.heroes[1].came = 915.0
-    w.go_on()
-    // How long they have been out there is how long they have been out there.
-    assert w.clock - w.heroes[0].came == 930.0 && w.clock - w.heroes[1].came == 15.0
-    assert w.phase is .Night && w.place is .Carnival && w.clock == NIGHT && w.night == night + 1 && w.foes.len() == 0
-    assert w.standing() == 3 && w.heroes[0].level == 61 && w.heroes[0].slain == slain && w.heroes[2].build.weapons == before && w.heroes[0].life == w.heroes[0].traits.life
-    for h in w.heroes { assert place_of(h.x) is .Carnival && std.f64.hypot(h.x - Place.Carnival.middle(), h.y) < 60.0 }
-    let _ = calm(mut w, 1.0)
-    // Carried there is not walked there.
-    assert w.heroes[0].account()[Deed.Far.place()] == 4 && w.heroes[0].account()[Deed.Acts.place()] == 1
-    for f in w.foes { assert f.kind.home() is .Carnival }
-    assert w.foes.len() > 0
-}
-test "whoever begins at the carnival does not come with empty hands" {
-    let w = World.new(3)
-    let _ = w.join("one", .Carnival)
-    let _ = w.join("two", .Graveyard)
-    assert w.place is .Carnival && w.clock == NIGHT && w.heroes[1].owed == ARMED
-    assert w.heroes[0].owed == ARMED && w.heroes[0].level == ARMED && w.heroes[0].offer.len() == 3
+    w.next_night(.Carnival)
+    assert w.phase is .Night && w.place is .Carnival && w.clock == NIGHT && w.minute() == 0.0 && w.foes.len() == 0 && w.standing() == 3
+    for h in w.heroes {
+        assert h.level == 1 && h.owed == 1 && !h.armed() && h.slain == 0 && place_of(h.x) is .Carnival && std.f64.hypot(h.x - Place.Carnival.middle(), h.y) < 60.0
+    }
+    // One card, and the show begins. Whoever comes now has no more than that either.
+    w.deal(0)
     w.choose(0, w.heroes[0].offer_number, 0)
-    assert w.heroes[0].armed() && w.heroes[0].shelter > 10.0
-    w.fate(0)
-    assert w.heroes[0].owed == 0 && !w.heroes[0].sheltered()
-    // After that a night among graves is as it always was.
+    assert w.heroes[0].armed() && w.heroes[0].owed == 0 && !w.heroes[0].choosing()
+    let late = w.join("late", .Graveyard)
+    assert w.place is .Carnival && w.heroes[late].owed == 1 && w.heroes[late].level == 1
+    let _ = calm(mut w, 9.0)
+    assert w.foes.len() > 0 && w.heroes[0].account()[Deed.Acts.place()] == 1
+    for f in w.foes { assert f.kind.home() is .Carnival }
     w.next_night()
-    assert w.place is .Graveyard && w.clock == 0.0 && w.heroes[0].level == 1 && place_of(w.heroes[0].x) is .Graveyard && w.bosses == 0
+    assert w.place is .Graveyard && w.clock == 0.0 && w.minute() == 0.0 && place_of(w.heroes[0].x) is .Graveyard && w.bosses == 0
+}
+test "the same minute is as strong at both places, and blood is worth as much" {
+    let there = World.new(3)
+    let here = World.new(3)
+    let _ = there.join("one", .Carnival)
+    let _ = here.join("one", .Graveyard)
+    for m in 0..15 {
+        there.clock = NIGHT + m.to_f64() * 60.0
+        here.clock = m.to_f64() * 60.0
+        there.foes.clear()
+        here.foes.clear()
+        there.spawn(.Clown, 0.0, 0.0, false)
+        here.spawn(.Shambler, 0.0, 0.0, false)
+        let (a, b) = (there.foes[0], here.foes[0])
+        let (x, y) = (Kind.Clown.breed(), Kind.Shambler.breed())
+        // The dice give each of them a little more or less.
+        let ratio = (a.life / x.life) / (b.life / y.life)
+        assert ratio > 0.7 && ratio < 1.4 && std.f64.abs(a.harm / x.harm - b.harm / y.harm) < 0.0001
+    }
+    for (one, other) in [(Kind.ClownCar, Kind.Digger), (.BigWheel, .Choir), (.Ringmaster, .Countess)] {
+        assert one.hour() == NIGHT + other.hour() && one.breed().blood == other.breed().blood && one.breed().life >= other.breed().life * 0.9
+    }
 }
 test "the three of the carnival come at their hours, and with the ringmaster the show ends" {
     let w = stage()
@@ -105,7 +112,9 @@ test "the three of the carnival come at their hours, and with the ringmaster the
     assert w.phase is .Dawn && w.place is .Carnival && w.boss_hour() > 100000.0
 }
 test "twelve acts, each with a title and with stars of its own" {
-    assert act_at(NIGHT) == 0 && act_at(NIGHT + 49.9) == 0 && act_at(NIGHT + 50.1) == 1 && act_at(NIGHT + SHOW - 0.1) == 11 && act_at(NIGHT + SHOW + 200.0) == 12 && act_at(3.0) == 0
+    assert act_at(NIGHT) == 0 && act_at(NIGHT + ACT - 0.1) == 0 && act_at(NIGHT + ACT + 0.1) == 1 && act_at(NIGHT + 12.0 * ACT - 0.1) == 11 && act_at(NIGHT + 12.0 * ACT + 200.0) == 12 && act_at(3.0) == 0
+    // The ringmaster comes when the last of them is over.
+    assert Kind.Ringmaster.hour() == NIGHT + 12.0 * ACT && act_at(Kind.ClownCar.hour()) == 4 && act_at(Kind.BigWheel.hour()) == 8
     let seen: Vec<str> = []
     for n in 0u64..13 {
         must(act_title(n).len() > 4 && !seen.contains(act_title(n)) && act_stars(n).len() > 0, act_title(n))
@@ -131,7 +140,7 @@ test "at each place only those come who are at home there" {
         w.heroes[0].traits.life = 1000000.0
         for act in 0u64..4 {
             w.heroes[0].life = 1000000.0
-            w.clock = (if place is .Carnival { NIGHT } else { 0.0 }) + act.to_f64() * 180.0 + 20.0
+            w.clock = place.opens() + act.to_f64() * 180.0 + 20.0
             let _ = calm(mut w, 9.0)
             for f in w.foes { must(f.kind.home() == place, "${place.name()}: ${f.kind.name()}") }
             assert w.foes.len() > 10
@@ -187,7 +196,7 @@ test "the caravan stands between two promenades" {
         w.heroes[0].traits.life = 1000000.0
         w.heroes[0].life = 1000000.0
         w.heroes[0].y = seed.to_f64() * 61.0
-        w.clock = 951.0
+        w.clock = NIGHT + 151.0
         let _ = calm(mut w, 0.6)
         must(w.houses.len() == 1, "${w.houses.len()}")
         for a in 0..24 {
@@ -318,23 +327,13 @@ test "nobody dances at the carnival" {
     assert w.ball.since == 0
 }
 
-test "whoever begins there meets weaker dead than those who have won the graveyard" {
-    let w = stage()
-    for kind in [Kind.Clown, .Strongman, .Ringmaster] {
-        w.fresh = true
-        let weak = w.foes[stand(mut w, kind, 300.0, 0.0)]
-        w.fresh = false
-        let strong = w.foes[stand(mut w, kind, 300.0, 0.0)]
-        must(weak.most < strong.most * 0.5 && weak.harm < strong.harm * 0.75, kind.name())
-    }
-}
 test "in every act its stars come on, out of sight and as a troupe" {
     for n in 0u64..13 {
         let w = stage()
         w.clock = NIGHT + n.to_f64() * ACT + 1.0
-        w.enter_stars(0)
+        w.enter_stars(0, 12 + 2 * n.to_i64())
         let stars = act_stars(n)
-        must(w.foes.len() >= 5, "${act_title(n)}: ${w.foes.len()}")
+        must(w.foes.len() >= 4, "${act_title(n)}: ${w.foes.len()}")
         for f in w.foes {
             assert stars.contains(f.kind) || (f.kind is .Clown && stars.contains(.Strongman))
             assert std.f64.abs(f.x - w.heroes[0].x) > 240.0 || std.f64.abs(f.y - w.heroes[0].y) > 135.0

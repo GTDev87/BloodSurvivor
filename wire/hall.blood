@@ -1,12 +1,11 @@
 /// One night and all who are in it or look at it. Which hall somebody sits in is decided in grounds.blood.
 namespace wire
 
-pub const VERSION: u8 = 3
+pub const VERSION: u8 = 4
 /// Every this many steps of the world a visitor gets a picture of it.
 priv const BEAT: u64 = 2
-/// Seconds from the first who wants another night until it begins. Longer after a graveyard that was won: whoever does not answer then stays behind, and has much to lose.
-pub const NEXT: f64 = 12.0
-pub const ONWARDS: f64 = 45.0
+/// Seconds from the first who wants another night until it begins.
+priv const NEXT: f64 = 12.0
 /// Whoever does nothing for so long is led out.
 priv const IDLE: f64 = 300.0
 /// The place of someone whose line broke is kept for so long.
@@ -105,7 +104,7 @@ pub fn Hall.leave(mut h: Hall, visitor: u32) {
     let v = visitor.to_u64()
     if v >= h.visitors.len() || !h.visitors[v].here { return }
     if h.visitors[v].hero is .Some(slot) {
-        // After a dawn the place is kept as well: they may want to go on with all they have.
+        // After a dawn the place is kept as well, so that a page that is loaded again still shows what was won.
         if h.visitors[v].token != 0 && !(h.world.phase is .Lost) && h.world.clock - h.world.heroes[slot].came >= WORTH_KEEPING {
             // They count as pausing, so that the others are not kept waiting nor the world awake.
             let paused = h.world.heroes[slot].paused
@@ -359,8 +358,8 @@ priv fn Hall.wake_idle(mut h: Hall) {
 
 /// Is anybody here who is or was out there this night, or has only just lost the line?
 pub fn Hall.played(h: Hall) -> bool { (h.visitors.any { v => v.here && v.hero is .Some(_) }) || (h.away.any { a => a.gone < KEPT }) }
-/// Is one of those who were out there still on the line, and if asked, have they answered?
-priv fn Hall.in_person(h: Hall, answered: bool) -> bool { h.visitors.any { v => v.here && v.hero is .Some(_) && (v.again || !answered) } }
+/// Is one of those who were out there still on the line?
+priv fn Hall.in_person(h: Hall) -> bool { h.visitors.any { v => v.here && v.hero is .Some(_) } }
 
 /// Where the next night of this hall is going to be: on to the carnival from a graveyard that was won, and after everything else there again. Whoever wants something else goes to another hall.
 pub fn Hall.next_place(h: Hall) -> game.Place { if h.won_graveyard() { .Carnival } else { h.world.place } }
@@ -371,7 +370,7 @@ pub fn Hall.suits(h: Hall, place: game.Place) -> bool {
     if !h.played() { return false }
     if h.world.phase is .Night { return h.world.place == place }
     // With winners who have all lost the line there is nobody to go with.
-    h.next_place() == place && (!h.won_graveyard() || h.in_person(false))
+    h.next_place() == place && (!h.won_graveyard() || h.in_person())
 }
 
 /// After dawn or defeat: the next night begins when all who played want it, or a moment after the first does.
@@ -384,38 +383,35 @@ priv fn Hall.wait_for_night(mut h: Hall) {
         return
     }
     let place = h.next_place()
-    let onwards = h.won_graveyard()
-    if h.next < 0.0 { h.next = if onwards { ONWARDS } else { NEXT } }
+    if h.next < 0.0 { h.next = NEXT }
     h.next -= game.STEP
     let missing = h.visitors.count { v => v.here && !v.again && v.hero is .Some(_) }
-    // Strangers alone do not take away what winners have who have only just lost the line.
-    if onwards && !h.in_person(true) { missing += h.away.count { a => a.gone < KEPT } }
+    // Winners who have only just lost the line are waited for like the others.
+    if h.world.phase is .Dawn { missing += h.away.count { a => a.gone < NEXT } }
     if h.next > 0.0 && missing > 0 { return }
     h.next = -1.0
-    // Whoever has lost the line only just now goes on as well, but nobody who went long ago.
-    for i in 0..h.away.len() { if !onwards || h.away[i].gone >= KEPT { h.away[i].left = 0.0 } }
+    // And if they are not back by then they are taken along, or they would find the carnival locked that they have won.
+    if h.won_graveyard() { for i in 0..h.away.len() { if h.away[i].gone >= KEPT { h.away[i].left = 0.0 } } } else { h.give_up_places() }
     h.forget_away(0.0)
     for i in 0..h.visitors.len() {
         if h.visitors[i].again { continue }
         if h.visitors[i].hero is .Some(slot) { h.world.leave(slot) }
         h.visitors[i].hero = .None
     }
-    // Whoever has just seen the sun rise goes on to the carnival as they are; otherwise all begin anew.
-    if onwards {
-        h.world.go_on()
-        // If none of them goes in person, the dead are those that wait for newcomers.
-        if !h.in_person(true) { h.world.fresh = true }
-    } else { h.world.next_night(place) }
+    h.world.next_night(place)
+    for i in 0..h.away.len() {
+        h.away[i].again = false
+        h.away[i].wish = place
+        h.away[i].paused = false
+        h.world.heroes[h.away[i].slot].paused = true
+        h.world.deal(h.away[i].slot)
+    }
     for i in 0..h.visitors.len() {
         if !h.visitors[i].here || !h.visitors[i].again { continue }
         h.visitors[i].again = false
         h.visitors[i].wish = place
         h.visitors[i].told = 0
-        if h.visitors[i].hero is .Some(slot) {
-            // Whoever was pausing while the others won has answered now.
-            h.world.heroes[slot].paused = false
-            h.world.deal(slot)
-        } else { h.walk_in(i) }
+        if h.visitors[i].hero is .Some(slot) { h.world.deal(slot) } else { h.walk_in(i) }
     }
 }
 

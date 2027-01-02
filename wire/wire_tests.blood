@@ -620,8 +620,7 @@ test "after a dawn the road goes on to the carnival" {
     assert h.hear(b, [2, 1, 98])
     let p = watch(mut h, a, 4)
     assert p.place is .Carnival && p.phase is .Night && p.clock >= game.NIGHT && p.clock < game.NIGHT + 1.0
-    // With all they had.
-    assert p.own.level == 44 && p.playing && game.place_of(p.x) is .Carnival && p.present == 2 && !h.world.fresh
+    assert p.own.level == 1 && p.offer.len() == 3 && p.playing && !p.again && game.place_of(p.x) is .Carnival && p.present == 2
 }
 test "whoever has answered and loses the line has answered" {
     let h = Hall.new(13)
@@ -663,8 +662,9 @@ test "whoever works at the carnival is told with what they are doing" {
     assert high >= 1
 }
 
-test "whoever loads the page again after a dawn, or lost the line just before it, still goes on with all they have" {
-    for early in [false, true] {
+test "whoever loses the line before or after a dawn has won all the same" {
+    // When: before the last blow, after it, or after having answered. How long: back while the others still wait for them, or later.
+    for when in 0u64..3 { for late in [false, true] {
         let h = Hall.new(16)
         let a = hello_again(mut h, 7)
         let b = hello_again(mut h, 8)
@@ -673,25 +673,30 @@ test "whoever loads the page again after a dawn, or lost the line just before it
         h.world.bosses = 3
         h.world.heroes[0].level = 61
         h.world.heroes[1].paused = true
-        if early { h.leave(a) }
+        if when == 0 { h.leave(a) }
         h.world.spawn(.Countess, h.world.heroes[1].x + 60.0, h.world.heroes[1].y, false)
         h.world.die(h.world.foes.len() - 1, 1, .Fang, 0)
         assert watch(mut h, b, 2).phase is .Dawn
-        if !early { h.leave(a) }
-        let _ = watch(mut h, b, 60)
-        if early { assert h.hear(b, [2, 1, 98]) }
-        let _ = watch(mut h, b, 4)
+        if when == 2 { assert h.hear(a, [2, 1, 97]) && watch(mut h, a, 2).again }
+        if when > 0 { h.leave(a) }
+        // The other one goes on meanwhile.
+        assert h.hear(b, [2, 1, 98])
+        let other = watch(mut h, b, if late { 14 * 30 } else { 30 })
+        must(other.phase is .Night == late, "$when $late")
         let back = hello_again(mut h, 7)
         let p = watch(mut h, back, 2)
-        assert p.playing && p.own.level == 61 && p.over == !early
-        if !early { assert h.hear(back, [2, 1, 97]) && h.hear(b, [2, 1, 98]) }
-        let q = watch(mut h, back, 4)
-        assert q.place is .Carnival && q.phase is .Night && q.playing && q.own.level == 61 && q.present == 2
+        must(p.playing && !p.own.paused, "$when $late")
+        if !late && when < 2 {
+            assert p.over && p.phase is .Dawn && p.own.level == 61
+            assert h.hear(back, [2, 1, 97])
+            p = watch(mut h, back, 4)
+        }
+        must(p.place is .Carnival && p.phase is .Night && p.playing && p.own.level == 1 && p.offer.len() == 3 && p.present == 2, "$when $late")
         // Whoever was pausing when the others won has answered, and is awake.
         assert !watch(mut h, b, 2).own.paused
-    }
+    } }
 }
-test "nobody who went long ago is taken along to the carnival" {
+test "nobody who went long ago is waited for, nor taken along to the carnival" {
     let h = Hall.new(17)
     let a = hello_again(mut h, 7)
     assert h.hear(a, [2, 0, 97]) && h.hear(a, [5])
@@ -705,24 +710,18 @@ test "nobody who went long ago is taken along to the carnival" {
     assert p.present == 0
     assert h.hear(b, [2, 1, 98])
     let q = watch(mut h, b, 4)
-    assert q.place is .Carnival && q.present == 1 && q.own.level == game.ARMED && h.world.fresh
+    assert q.place is .Carnival && q.present == 1 && q.own.level == 1 && h.world.present() == 1
 }
-test "strangers wait for those who have won, and these have time to answer" {
+test "strangers who wait go on with those who have won" {
     let h = Hall.new(18)
     let (a, b) = dawn(mut h)
-    let strangers: Vec<u32> = []
-    for _ in 0..3 {
-        let v = hello(mut h)
-        assert h.hear(v, [2, 1, 120])
-        strangers.push(v)
-    }
-    // Strangers alone cannot take away in a moment what the winners have.
-    let p = watch(mut h, a, 30 * 30)
+    for _ in 0..3 { assert h.hear(hello(mut h), [2, 1, 120]) }
+    let p = watch(mut h, a, 8 * 30)
     assert p.phase is .Dawn && p.playing && p.next is .Some(_)
     assert h.hear(a, [2, 1, 97]) && watch(mut h, a, 2).then is .Carnival
     assert h.hear(b, [2, 1, 98])
     let q = watch(mut h, a, 4)
-    assert q.place is .Carnival && q.own.level == 44 && q.present == 5
+    assert q.place is .Carnival && q.own.level == 1 && q.present == 5
 }
 test "a page from before the carnival is told once that it is too old, and not hung up on" {
     let h = Hall.new(19)
@@ -737,7 +736,8 @@ test "a page from before the carnival is told once that it is too old, and not h
     }
     assert told == 1
     let w = h.enter()
-    assert !h.hear(w, [1, 4, 224, 1, 14, 1]) && !h.hear(w, [1, 0, 224, 1, 14, 1])
+    // Those after it load themselves again when they are hung up on.
+    for other in [0u8, 3, VERSION + 1] { assert !h.hear(w, [1, other, 224, 1, 14, 1]) }
 }
 test "whoever holds a telephone upright hears of those who come from the side" {
     let h = Hall.new(20)

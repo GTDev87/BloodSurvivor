@@ -8,10 +8,8 @@ pub const LIGHT: f64 = 88.0
 /// Seconds it lasts once somebody has come, and how long it waits for them.
 pub const STAY: f64 = 30.0
 priv const PATIENCE: f64 = 45.0
-/// When they open, in seconds of the night: between the bosses, and never right before one. In the graveyard, and at the carnival, where it is a caravan.
+/// When they open, in seconds of the night: between the bosses, and never right before one. At the carnival it is a caravan.
 priv const HOURS: [f64; 6] = [150.0, 225.0, 390.0, 490.0, 690.0, 790.0]
-priv const FAIR_HOURS: [f64; 5] = [950.0, 1040.0, 1170.0, 1240.0, 1395.0]
-priv fn World.hours(w: World) -> Vec<f64> { if w.place is .Carnival { FAIR_HOURS.to_vec() } else { HOURS.to_vec() } }
 /// At least so long between two of them, and before the next boss.
 priv const APART: f64 = 45.0
 /// So much may lie on one table, and so many times one hunter can fuse something in one house: then the bench is too hot.
@@ -49,8 +47,7 @@ pub fn World.all_inside(w: World) -> bool {
 
 pub fn World.keep_houses(mut w: World) {
     if w.ticks % 15 == 0 && w.houses.len() == 0 {
-        let hours = w.hours()
-        if w.doors < hours.len() && w.clock >= std.f64.max(hours[w.doors], w.next_door) { w.open_houses() }
+        if w.doors < HOURS.len() && w.clock >= std.f64.max(w.place.opens() + HOURS[w.doors], w.next_door) { w.open_houses() }
     }
     for i in 0..w.heroes.len() {
         w.heroes[i].house = 0

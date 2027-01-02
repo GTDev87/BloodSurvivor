@@ -11,7 +11,7 @@ const come = (n) => new Promise((done) => {
   crowd.push(v); v.ws.binaryType = 'arraybuffer';
   v.ws.onopen = () => {
     v.on = true;
-    v.ws.send(Uint8Array.of(1, 3, 480 & 255, 480 >> 8, 270 & 255, 270 >> 8));
+    v.ws.send(Uint8Array.of(1, 4, 480 & 255, 480 >> 8, 270 & 255, 270 >> 8));
     v.ws.send(v.name);
     done();
   };

@@ -66,7 +66,7 @@ test "the carnival is locked until the graveyard has been won, and then it stays
     let a = App.new("", read_best("9.5 40 2041 0 0 0"), game.Record.new(), true, 1, 0.0)
     assert a.may_enter(.Graveyard) && !a.may_enter(.Carnival)
     let says = a.places()
-    assert says.contains("aria-disabled='true'") && says.contains("Win a night in the graveyard") && !says.contains("${game.ARMED} levels")
+    assert says.contains("aria-disabled='true'") && says.contains("Win a night in the graveyard") && !says.contains("full of tricks")
     // Friends who are there do not open it either.
     a.crowds[1] = wire.Crowd { present: 3, hour: 250.0 }
     assert !a.may_enter(.Carnival) && !a.places().contains("3 hunters")

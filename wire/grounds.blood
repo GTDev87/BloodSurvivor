@@ -69,7 +69,7 @@ priv fn Grounds.seat_for(mut g: Grounds, place: game.Place, now: u64, join: bool
     g.build()
 }
 priv fn Hall.free(h: Hall, join: bool) -> bool { !h.played() && (!join || h.away.len() == 0) }
-/// Whoever begins anew does so with those who are already out there at that place, and not beside them in a night of their own. Winners who go on keep theirs: nobody else there has what they have.
+/// Whoever begins anew does so with those who are already out there at that place, and not beside them in a night of their own. Except for those who have just won the graveyard: they see the show from its first act on.
 priv fn Grounds.elsewhere(g: Grounds, place: game.Place, now: u64) -> Option<u64> {
     if g.halls[now].world.phase is .Night || g.halls[now].next_place() != g.halls[now].world.place { return .None }
     if g.crowd_at(place) is .Some(i) { if i != now && g.halls[i].world.phase is .Night { return .Some(i) } }

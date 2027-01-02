@@ -312,7 +312,7 @@ priv fn App.end(mut a: App) needs { Page } {
     let first = if !won { "" } else if fair { "The ringmaster has taken his bow, and the audience has survived. " } else { "The countess is dust. " }
     let out = "<div class='sheet end ${if won { "dawn" } else { "lost" }}${if fair { " fair" } else { "" }}'><h2>$title</h2><p>${first}You held out ${clock(a.held)}, reached level ${a.own.level} and slew ${game.grouped(a.own.slain.to_i64())}.${if won { "" } else { a.beckon() }}</p>"
     // Winning is not the end of it.
-    if won && !fair { out.push("<p class='fork'>Down the road a fair has been pitched overnight. There is music, and everybody who works there is dead.<br><b>You keep everything you have learnt.</b> It is a good deal harder.${if !a.again && a.next is .Some(_) { "<br><b>Whoever does not answer in time stays behind.</b>" } else { "" }}</p>") }
+    if won && !fair { out.push("<p class='fork'>Down the road a fair has been pitched overnight. There is music, and everybody who works there is dead.<br><b>You begin there at level one again</b>, and it is a bit harder.</p>") }
     let most = 1.0f64
     for d in a.deeds { most = std.f64.max(most, d) }
     out.push("<div class='deeds'>")

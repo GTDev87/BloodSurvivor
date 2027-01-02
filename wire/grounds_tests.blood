@@ -46,7 +46,7 @@ test "both places go on at once, and everybody is with those who are where they 
     for (v, place) in [(a, game.Place.Carnival), (b, .Graveyard), (c, .Carnival), (d, .Graveyard)] {
         let p = see(mut g, v, 4)
         assert p.playing && p.place == place && p.present == 2 && p.visitors == 4 && p.heroes.len() == 2
-        assert p.own.level == if place is .Carnival { game.ARMED } else { 1 }
+        assert p.own.level == 1
     }
     assert g.hall_of(a) == g.hall_of(c) && g.hall_of(b) == g.hall_of(d) && g.hall_of(a) != g.hall_of(b)
 }
@@ -79,10 +79,10 @@ test "after a dawn everybody goes where they want" {
     let q = see(mut g, b, 2)
     assert q.playing && !q.over && q.place is .Graveyard && q.clock < 1.0 && q.own.level == 1 && q.present == 1
     let p = see(mut g, a, 30)
-    assert p.over && p.playing && p.own.level == 44
+    assert p.over && p.playing && p.own.level == 44 && p.then is .Carnival
     assert g.hear(a, [2, 1, 97])
     let r = see(mut g, a, 4)
-    assert r.phase is .Night && r.place is .Carnival && r.own.level == 44 && r.present == 1 && !g.halls[first].world.fresh
+    assert r.phase is .Night && r.place is .Carnival && r.clock < game.NIGHT + 1.0 && r.own.level == 1 && r.present == 1 && r.playing
     assert see(mut g, b, 2).present == 1
 }
 test "after a defeat it is tried again together, or elsewhere" {
@@ -97,13 +97,12 @@ test "after a defeat it is tried again together, or elsewhere" {
             for (v, wish) in [(a, one), (b, two)] {
                 let p = see(mut g, v, 2)
                 must(p.playing && !p.over && p.phase is .Night && p.place.tag().to_u8() == wish && p.present == if one == two { 2u64 } else { 1 }, "$from $one $two: ${p.present}")
-                // Nobody comes to the carnival with empty hands, and nobody brings anything along from a night that was lost.
-                assert p.own.level == if wish == 1 { game.ARMED } else { 1 }
+                assert p.own.level == 1
             }
         }
     }
 }
-test "whoever lost the line after winning still has everything when a friend goes elsewhere" {
+test "whoever lost the line after winning still sees what they have won when a friend goes elsewhere" {
     let g = Grounds.new(5)
     let (a, b) = (go_to(mut g, 0, 7), go_to(mut g, 0, 8))
     let _ = see(mut g, a, 200)
@@ -116,26 +115,25 @@ test "whoever lost the line after winning still has everything when a friend goe
     assert p.playing && p.over && p.own.level == 61
     assert g.hear(back, [2, 1, 97])
     let q = see(mut g, back, 4)
-    assert q.place is .Carnival && q.own.level == 61 && q.playing
+    assert q.place is .Carnival && q.own.level == 1 && q.playing && !q.over
 }
-test "newcomers do not meet the dead that wait for winners who have gone" {
+test "whoever waits with a winner goes on when that one has gone, and the winner still sees what they have won" {
     let g = Grounds.new(6)
     let a = go_to(mut g, 0, 7)
     let _ = see(mut g, a, 200)
     sunrise(mut g, g.hall_of(a))
     let old = g.hall_of(a)
-    // One comes while the winner is still there, and waits with them; the other when they have just gone.
     let c = open_page(mut g)
     assert g.hear(c, [2, 1, 99]) && see(mut g, c, 10).again && g.hall_of(c) == old
     g.leave(a)
-    let b = go_to(mut g, 1)
-    for v in [b, c] {
-        let p = see(mut g, v, 60)
-        assert p.playing && p.place is .Carnival && p.present == 2 && g.hall_of(v) != old && g.halls[g.hall_of(v)].world.fresh
-    }
-    // And the winner comes back to what they have won.
-    let p = see(mut g, open_page(mut g, 7), 2)
-    assert p.playing && p.over && p.place is .Graveyard
+    let p = see(mut g, c, 60)
+    assert p.playing && p.place is .Carnival && p.own.level == 1 && p.present == 1
+    let back = open_page(mut g, 7)
+    let q = see(mut g, back, 2)
+    assert q.playing && q.over && q.place is .Graveyard && q.phase is .Dawn && q.crowds[1].present == 1
+    assert g.hear(back, [2, 1, 97])
+    let r = see(mut g, back, 4)
+    assert r.playing && !r.over && r.place is .Carnival && r.own.level == 1 && r.clock < game.NIGHT + 1.0
 }
 test "whoever comes back finds their hunter, wherever that is" {
     let g = Grounds.new(7)
@@ -159,10 +157,10 @@ test "whoever waits for the carnival gets there, also when the winners change th
     assert g.hear(a, [2, 0, 97]) && see(mut g, friend, 20).again
     assert g.hear(b, [2, 0, 98])
     let p = see(mut g, friend, 60)
-    must(p.playing && p.place is .Carnival && p.own.level == game.ARMED, "${p.place.name()} ${p.own.level}")
+    must(p.playing && p.place is .Carnival && p.own.level == 1, "${p.place.name()} ${p.own.level}")
     assert see(mut g, a, 2).present == 2 && g.hall_of(a) == g.hall_of(b)
 }
-test "whoever begins anew does so with those who are already there, and winners keep what they have" {
+test "whoever begins anew does so with those who are already there, and winners see the show from its first act on" {
     for place in [0u8, 1] {
         // Two nights at the same place: somebody begins one while nobody is there and a place is kept, and then that one comes back.
         let g = Grounds.new(10)
@@ -179,17 +177,17 @@ test "whoever begins anew does so with those who are already there, and winners 
     }
     let g = Grounds.new(11)
     let (a, b) = (go_to(mut g, 1), go_to(mut g, 0))
-    g.halls[g.hall_of(b)].world.heroes[0].level = 61
+    g.halls[g.hall_of(a)].world.clock = game.NIGHT + 500.0
     sunrise(mut g, g.hall_of(b))
     let _ = see(mut g, b, 2)
     assert g.hear(b, [2, 1, 98])
     let p = see(mut g, b, 4)
-    assert p.place is .Carnival && p.own.level == 61 && p.present == 1
+    assert p.place is .Carnival && p.own.level == 1 && p.present == 1 && p.clock < game.NIGHT + 1.0
     defeat(mut g, g.hall_of(a))
     let _ = see(mut g, a, 4)
     assert g.hear(a, [2, 1, 97])
     let q = see(mut g, a, 4)
-    assert q.playing && q.present == 2 && q.clock > game.NIGHT && g.hall_of(a) == g.hall_of(b)
+    assert q.playing && !q.over && q.present == 2 && g.hall_of(a) == g.hall_of(b)
 }
 test "a doubled page does not take the hunter of the other at another place" {
     let g = Grounds.new(12)

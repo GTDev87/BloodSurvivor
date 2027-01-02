@@ -198,6 +198,7 @@ priv fn App.emblem(a: App, g: game.Goal) -> str {
         .Spotless => a.icon(.Sun, 0)
         .Company(_) => a.cut(.Hero, 0, 1, 0)
         .Thrones(_) => a.cut(.Countess, 0, 22, 0)
+        .Rings => a.cut(.Tent, 1, 14, 0)
         .Hasty => a.cut(.Grave, 0, 2, 3)
         .Midnight => a.cut(.Lamp, 0, 0, 0)
         .Named => a.cut(.Hero, 0, 1, 0)

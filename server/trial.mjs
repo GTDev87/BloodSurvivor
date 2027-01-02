@@ -15,7 +15,7 @@ function dial(first) {
   if (first) s.write(first); return line;
 }
 const until = async (what, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await rest(5)) if (await what()) return; throw Error(`waited in vain: ${what}`); };
-const UPGRADE = 'GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n', HELLO = [1, 3, 224, 1, 14, 1];
+const UPGRADE = 'GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n', HELLO = [1, 4, 224, 1, 14, 1];
 const frame = (content, op = 2, last = true) => { const c = Buffer.from(content), mask = randomBytes(4); return Buffer.concat([Buffer.of((last ? 128 : 0) | op, ...(c.length < 126 ? [128 | c.length] : [254, c.length >> 8, c.length & 255])), mask, c.map((b, i) => b ^ mask[i % 4])]); };
 const visit = async () => { const v = dial(UPGRADE); await until(() => v.bytes.includes('\r\n\r\n')); assert.match(v.bytes.toString('latin1'), /^HTTP\/1.1 101 .*s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/s); v.bytes = v.bytes.subarray(v.bytes.indexOf('\r\n\r\n') + 4); v.s.write(frame(HELLO)); return v; };
 /** All frames that have come: [op, content]. */

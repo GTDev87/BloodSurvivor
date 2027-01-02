@@ -1,10 +1,10 @@
-/// The second place: a carnival down the road from the graveyard, where everyone who works is dead. What happens there is a show in twelve acts of fifty seconds.
+/// The second place: a carnival down the road from the graveyard, where everyone who works is dead. What happens there is a show in twelve acts.
 /// Every act has stars of its own, who come in formations and show what they can do; three times somebody comes who is too large for that. It is quicker than the
-/// graveyard, louder, and a good deal harder.
+/// graveyard, louder, and a bit harder: everybody begins with nothing there as well, and it lasts as long (waves.blood).
 namespace game
 
 /// Seconds an act lasts.
-pub const ACT: f64 = 50.0
+pub const ACT: f64 = 75.0
 priv const PROGRAMME: [str; 12] = ["The Gates Open", "Head Over Heels", "Up, Up and Away", "Not a Word", "Room for One More", "Pop Goes the Weasel", "The Runaway Carousel", "Nine Clubs in the Air", "Three Men High", "Playing with Fire", "High Society", "The Grand Parade"]
 
 /// Which act is on at this second of the night, counted from 0; one more than the last when the ringmaster himself is.
@@ -26,10 +26,6 @@ pub fn act_stars(n: u64) -> Vec<Kind> {
         _ => [.Acrobat, .Balloon, .Jack, .Horse, .Juggler, .Pyramid, .FireEater, .Stilts]
     }
 }
-
-/// The strength of the dead there, `t` minutes after the gates have opened.
-pub fn show_hard(t: f64) -> f64 { 64.0 + 58.0 * t + 11.0 * t * t }
-pub fn show_crowd(t: f64) -> f64 { std.f64.min(74.0 + 110.0 * std.f64.min(t, 0.5) + 17.0 * t, 290.0) }
 
 // ---- what everybody can do ----
 
@@ -375,7 +371,7 @@ priv fn World.topple(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f64
                 f.plan = 2
                 f.act = 1.4
                 w.stunt(f, 1, f.way_x, 0.0)
-                w.slam(f.x + f.way_x * 6.0, f.y, f.x + f.way_x * LONG, f.y, 6.0, f.harm * 1.7)
+                w.slam(f.x + f.way_x * 6.0, f.y, f.x + f.way_x * LONG, f.y, 6.0, f.harm * 1.4)
             }
             _ => {
                 f.plan = 0
@@ -494,7 +490,8 @@ priv fn World.announce(mut w: World, mut f: Foe, ux: f64, uy: f64, d: f64) -> (f
         let before = w.foes.len()
         w.spawn(.ClownCar, x, y, false)
         if w.foes.len() > before {
-            w.foes[before].most *= 0.3
+            // It is not what it was, but it has grown with him.
+            w.foes[before].most = f.most * 0.06
             w.foes[before].life = w.foes[before].most
             w.tell(.Boss, x, y, Kind.ClownCar.tag().to_f64(), 1.0)
         }
@@ -584,28 +581,27 @@ priv fn World.call_act(mut w: World, f: Foe) {
 
 // ---- who comes when ----
 
-/// The stars of an act make an entrance near this hunter: all at once, and in order.
-pub fn World.enter_stars(mut w: World, h: u64) {
-    let t = w.show_time()
+priv fn some_of(all: i64, part: i64) -> i64 { std.num.max(all / part, 2) }
+/// The stars of an act make an entrance near this hunter: all at once, and in order. `all`: how many would come if they were clowns.
+pub fn World.enter_stars(mut w: World, h: u64, all: i64) {
     let stars = act_stars(act_at(w.clock))
     let kind = stars[w.dice.below(stars.len())]
-    let more = (t * 0.9).to_i64()
     let side = if w.dice.chance(0.5) { 1.0 } else { -1.0 }
     match kind {
         // From both sides at once.
         .Acrobat => {
-            w.rank(kind, h, 8 + more, side, 24.0)
-            w.rank(kind, h, 8 + more, -side, 24.0)
+            w.rank(kind, h, some_of(all, 3), side, 24.0)
+            w.rank(kind, h, some_of(all, 3), -side, 24.0)
         }
         // A wall of them from one side.
-        .Balloon => w.rank(kind, h, 15 + more, side, 26.0)
-        .Horse => w.rank(kind, h, 5 + more / 2, side, 50.0)
-        .Juggler => w.rank(kind, h, 4 + more / 4, side, 70.0)
-        .Pyramid => w.rank(kind, h, 5 + more / 3, side, 48.0)
-        .FireEater => w.rank(kind, h, 4 + more / 3, side, 60.0)
+        .Balloon => w.rank(kind, h, some_of(all, 2) + 2, side, 26.0)
+        .Horse => w.rank(kind, h, some_of(all, 5), side, 50.0)
+        .Juggler => w.rank(kind, h, some_of(all, 6), side, 70.0)
+        .Pyramid => w.rank(kind, h, some_of(all, 5), side, 48.0)
+        .FireEater => w.rank(kind, h, some_of(all, 6), side, 60.0)
         .Stilts => {
-            w.rank(kind, h, 3 + more / 4, side, 64.0)
-            w.rank(kind, h, 3 + more / 4, -side, 64.0)
+            w.rank(kind, h, some_of(all, 8), side, 64.0)
+            w.rank(kind, h, some_of(all, 8), -side, 64.0)
         }
         .Strongman => {
             w.rank(kind, h, 2, side, 60.0)
@@ -613,7 +609,6 @@ pub fn World.enter_stars(mut w: World, h: u64) {
         }
         // All around.
         _ => {
-            let all = 16 + 2 * more
             for j in 0..all {
                 let a = std.f64.TAU * j.to_f64() / all.to_f64()
                 let (x, y) = (w.heroes[h].x + std.f64.cos(a) * 345.0, w.heroes[h].y + std.f64.sin(a) * 222.0)

@@ -66,7 +66,7 @@ pub fn App.listen(mut a: App) needs { Page } {
         }
     }
     let crowd = if a.shelf.len() > 0 { a.shelf[0].foes.len().to_f64() } else { 0.0 }
-    let heat = if a.asleep || a.paused { 0.0 } else { std.f64.clamp(if a.place is .Carnival { 0.3 + a.hour() / 600.0 * 0.4 } else { a.clock / 780.0 * 0.7 } + crowd / 160.0 * 0.5, 0.0, 1.0) }
+    let heat = if a.asleep || a.paused { 0.0 } else { std.f64.clamp(if a.place is .Carnival { 0.3 + a.hour() / 900.0 * 0.4 } else { a.clock / 780.0 * 0.7 } + crowd / 160.0 * 0.5, 0.0, 1.0) }
     a.heat += (heat - a.heat) * 0.01
     let level = std.f64.round(a.heat * 40.0) / 40.0
     if a.changed("music", "$track $level") { Page.music(track, level.to_f32()) }

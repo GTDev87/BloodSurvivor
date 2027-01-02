@@ -316,7 +316,7 @@ pub struct World {
     dice: Dice
     /// Steps in which something moved.
     ticks: u64
-    /// Seconds of this night. At the carnival it goes on from the end of the graveyard, however anyone got there.
+    /// Seconds of this night. At the carnival they are counted from the end of the graveyard on, so that an hour says where it is (`minute`).
     clock: f64
     night: u32
     place: Place
@@ -337,8 +337,6 @@ pub struct World {
     bosses: u64
     /// Has the ringmaster had his encore?
     encore: bool
-    /// Did this night begin here? Whoever has come to the carnival all the way through the graveyard is stronger, and meets stronger dead.
-    fresh: bool
     ball: Ball
     /// The safe houses that stand, how many times they have opened, and when the next may.
     houses: Vec<House>
@@ -347,9 +345,8 @@ pub struct World {
     calls: Vec<Call>
 }
 
-/// How long it is until the last boss comes: in the graveyard, and after it at the carnival.
+/// How long it is until the last boss comes, at either place.
 pub const NIGHT: f64 = 900.0
-pub const SHOW: f64 = 600.0
 /// Never more foes than this, however many play.
 pub const CROWD: u64 = 2600
 priv const SHOTS: u64 = 3000
@@ -378,7 +375,6 @@ pub fn World.new(seed: u32) -> World {
         ids: 1
         bosses: 0
         encore: false
-        fresh: true
         ball: Ball {}
         houses: []
         doors: 0
@@ -457,8 +453,10 @@ pub fn World.step(mut w: World) {
 /// Seconds in which something moved. Unlike the night's clock it goes on while everybody is in a house.
 pub fn World.time(w: World) -> f64 { w.ticks.to_f64() * STEP }
 
-/// Minutes since the carnival has opened.
-pub fn World.show_time(w: World) -> f64 { (w.clock - NIGHT) / 60.0 }
+/// Minutes since this night has begun, wherever it is.
+pub fn World.minute(w: World) -> f64 { (w.clock - w.place.opens()) / 60.0 }
+/// What the clock says when a night begins there.
+pub fn Place.opens(p: Place) -> f64 { if p is .Carnival { NIGHT } else { 0.0 } }
 
 /// Is the night over?
 pub fn World.judge(mut w: World) {
@@ -475,10 +473,9 @@ priv fn World.clear(mut w: World, place: Place) {
     w.place = place
     w.phase = .Night
     w.since = 0.0
-    w.clock = if place is .Carnival { NIGHT } else { 0.0 }
+    w.clock = place.opens()
     w.bosses = if place is .Carnival { 3 } else { 0 }
     w.encore = false
-    w.fresh = true
     // Another hour every night, without a throw of the dice.
     w.ball = Ball { next: 95.0 + 30.0 * place_hash(w.dice.state.to_i64(), w.night.to_i64(), 94) }
     w.foes.clear()
@@ -489,41 +486,6 @@ priv fn World.clear(mut w: World, place: Place) {
     w.calls.clear()
     w.doors = 0
     w.next_door = 0.0
-}
-
-/// The graveyard is won: everybody goes on to the carnival with all they have, as the same hunters in the same run.
-pub fn World.go_on(mut w: World) {
-    let before = w.clock
-    w.clear(.Carnival)
-    w.fresh = false
-    let n: u64 = 0
-    for i in 0..w.heroes.len() {
-        if !w.heroes[i].here { continue }
-        let a = n.to_f64() * 2.4
-        let far = 12.0 + 9.0 * std.f64.sqrt(n.to_f64())
-        n += 1
-        let (x, y) = clear_of(Place.Carnival.middle() + std.f64.cos(a) * far, std.f64.sin(a) * far, HERO_SIZE)
-        // Carried there is not walked there.
-        w.heroes[i].from_x += x - w.heroes[i].x
-        w.heroes[i].from_y += y - w.heroes[i].y
-        w.heroes[i].x = x
-        w.heroes[i].y = y
-        w.heroes[i].paces.clear()
-        w.heroes[i].walking = false
-        // The gates open at the same moment for all: how long somebody has been out there stays as it was.
-        w.heroes[i].came = NIGHT - (before - w.heroes[i].came)
-        w.heroes[i].fallen = -1.0
-        w.heroes[i].raised = 0.0
-        w.heroes[i].life = w.heroes[i].traits.life
-        w.heroes[i].ward = 4.0
-        w.heroes[i].shelter = SHELTER
-        w.heroes[i].idle = 0.0
-        w.heroes[i].on = 0
-        w.heroes[i].house = 0
-        w.heroes[i].last_house = 0
-        w.gather(i)
-        w.tell(.Enter, x, y, i.to_f64(), 0.0)
-    }
 }
 
 /// A new night for all who are still here: everyone begins anew.
